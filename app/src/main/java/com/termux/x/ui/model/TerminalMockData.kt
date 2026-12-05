@@ -23,10 +23,7 @@ data class TerminalSegment(
 data class TerminalLine(
     val id: Long,
     val segments: List<TerminalSegment> = emptyList(),
-    val spacerHeightRatio: Float = 0f,
-) {
-    val isSpacer: Boolean get() = segments.isEmpty() && spacerHeightRatio > 0f
-}
+)
 
 object TerminalMockData {
 
@@ -38,18 +35,17 @@ object TerminalMockData {
         fun plain(text: String, tone: TerminalTone = TerminalTone.Primary) =
             line(TerminalSegment(text, tone))
 
-        fun gap(ratio: Float = 1.0f) =
-            TerminalLine(id = nextId++, spacerHeightRatio = ratio)
+        fun blank() = TerminalLine(id = nextId++)
 
         return listOf(
             plain("Welcome to Termux!"),
-            gap(1.1f),
+            blank(),
             plain("Docs:        https://termux.dev/docs"),
             plain("Donate:      https://termux.dev/donate"),
             plain("Community:   https://termux.dev/community"),
-            gap(1.1f),
+            blank(),
             plain("Working with packages:"),
-            gap(0.65f),
+            blank(),
             line(
                 TerminalSegment("  - Search:   "),
                 TerminalSegment("pkg search <query>", TerminalTone.Command),
@@ -62,9 +58,9 @@ object TerminalMockData {
                 TerminalSegment("  - Upgrade:  "),
                 TerminalSegment("pkg upgrade", TerminalTone.Command),
             ),
-            gap(1.1f),
+            blank(),
             plain("Subscribing to additional repositories:"),
-            gap(0.65f),
+            blank(),
             line(
                 TerminalSegment("  - Root:     "),
                 TerminalSegment("pkg install root-repo", TerminalTone.Command),
@@ -73,18 +69,24 @@ object TerminalMockData {
                 TerminalSegment("  - X11:      "),
                 TerminalSegment("pkg install x11-repo", TerminalTone.Command),
             ),
-            gap(1.1f),
+            blank(),
             plain("For fixing any repository issues,"),
             plain("try 'termux-change-repo' command."),
-            gap(1.1f),
+            blank(),
             plain("Report issues at https://termux.dev/issues"),
+            blank(),
         )
     }
 
     /**
      * 静态 UI 模拟输出：仅用于演示界面交互，不含真实终端业务逻辑。
      */
-    fun simulateCommand(rawCommand: String, startId: Long): List<TerminalLine>? {
+    fun simulateCommand(
+        rawCommand: String,
+        startId: Long,
+        columns: Int,
+        rows: Int,
+    ): List<TerminalLine>? {
         val cmd = rawCommand.trim()
         if (cmd.equals("clear", ignoreCase = true)) {
             return null
@@ -94,11 +96,9 @@ object TerminalMockData {
         fun line(vararg segments: TerminalSegment) =
             TerminalLine(id = id++, segments = segments.toList())
 
-        fun gap(ratio: Float = 0.7f) =
-            TerminalLine(id = id++, spacerHeightRatio = ratio)
+        fun blank() = TerminalLine(id = id++)
 
         val result = mutableListOf<TerminalLine>()
-        result += gap(0.85f)
         result += line(
             TerminalSegment("$ "),
             TerminalSegment(cmd, TerminalTone.Command),
@@ -106,27 +106,46 @@ object TerminalMockData {
 
         when {
             cmd.isEmpty() -> Unit
+            cmd == "tput cols" -> {
+                result += line(TerminalSegment(columns.toString()))
+            }
+            cmd == "tput lines" -> {
+                result += line(TerminalSegment(rows.toString()))
+            }
+            cmd == "stty size" -> {
+                result += line(TerminalSegment("$rows $columns"))
+            }
             cmd == "help" -> {
                 result += line(TerminalSegment("Preview mode commands:", TerminalTone.Secondary))
                 result += line(
                     TerminalSegment("  "),
+                    TerminalSegment("tput cols", TerminalTone.Command),
+                    TerminalSegment("  Show current terminal columns ($columns)"),
+                )
+                result += line(
+                    TerminalSegment("  "),
+                    TerminalSegment("stty size", TerminalTone.Command),
+                    TerminalSegment("  Show terminal rows and cols ($rows $columns)"),
+                )
+                result += line(
+                    TerminalSegment("  "),
                     TerminalSegment("ls", TerminalTone.Command),
-                    TerminalSegment("        List mock directory"),
+                    TerminalSegment("         List mock directory"),
                 )
                 result += line(
                     TerminalSegment("  "),
                     TerminalSegment("uname -a", TerminalTone.Command),
-                    TerminalSegment("  Show mock system info"),
+                    TerminalSegment("   Show mock system info"),
                 )
                 result += line(
                     TerminalSegment("  "),
                     TerminalSegment("pkg", TerminalTone.Command),
-                    TerminalSegment("       Package manager preview"),
+                    TerminalSegment("        Package manager preview"),
                 )
                 result += line(
                     TerminalSegment("  "),
                     TerminalSegment("clear", TerminalTone.Command),
-                    TerminalSegment("     Reset welcome screen"),
+                    TerminalSegment("      Reset welcome screen"),
                 )
             }
             cmd == "ls" || cmd.startsWith("ls ") -> {
@@ -157,6 +176,7 @@ object TerminalMockData {
                 )
             }
         }
+        result += blank()
         return result
     }
 }
