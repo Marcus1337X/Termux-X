@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="terminal_bg">#141614</color>
+    <color name="title_bar_bg">#272C24</color>
+    <color name="leaf_green">#8CB53F</color>
+</resources>
