@@ -55,13 +55,18 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
 import com.termux.x.ui.components.BottomNavTab
+import com.termux.x.ui.components.CreateFileEntryModal
+import com.termux.x.ui.components.FileToolScreen
 import com.termux.x.ui.components.KeyboardSettingsOverlay
 import com.termux.x.ui.components.SessionManagerOverlay
 import com.termux.x.ui.components.TerminalActivePromptBox
 import com.termux.x.ui.components.TerminalBottomNavBar
 import com.termux.x.ui.components.TerminalOutputRow
-import com.termux.x.ui.components.ToolsMockPlaceholder
 import com.termux.x.ui.components.VirtualKeyboardBar
+import com.termux.x.ui.model.FileEntryType
+import com.termux.x.ui.model.FileNode
+import com.termux.x.ui.model.FileToolMockData
+import com.termux.x.ui.model.FileToolSection
 import com.termux.x.ui.model.TerminalLine
 import com.termux.x.ui.model.TerminalMockData
 import com.termux.x.ui.model.TerminalSessionState
@@ -171,6 +176,13 @@ fun TerminalScreen() {
 
     var focusTrigger by remember { mutableIntStateOf(0) }
     var selectedTab by remember { mutableStateOf(BottomNavTab.Terminal) }
+    var fileToolSection by remember { mutableStateOf(FileToolSection.Directory) }
+    var directoryTree by remember { mutableStateOf(FileToolMockData.initialDirectoryTree()) }
+    var projectTree by remember { mutableStateOf(FileToolMockData.initialProjectTree()) }
+    var directoryPath by remember { mutableStateOf<List<String>>(emptyList()) }
+    var projectPath by remember { mutableStateOf<List<String>>(emptyList()) }
+    var createFileModalProjectOnly by remember { mutableStateOf<Boolean?>(null) }
+    var nextFileNodeId by remember { mutableLongStateOf(100L) }
     var keyboardConfig by remember(context) {
         mutableStateOf(VirtualKeyboardPrefs.load(context))
     }
@@ -388,6 +400,7 @@ fun TerminalScreen() {
                 sessionNumber = activeSessionIndex + 1,
                 sessionLabel = activeSession.name,
                 selectedTab = selectedTab,
+                fileSection = fileToolSection,
                 onSessionClick = {
                     focusManager.clearFocus(force = true)
                     keyboardController?.hide()
@@ -407,6 +420,9 @@ fun TerminalScreen() {
                     keyboardController?.hide()
                     setImeLockedHidden()
                     showKeyboardSettings = true
+                },
+                onSelectFileSection = { section ->
+                    fileToolSection = section
                 },
                 bottomOffsetFromScreen = navBarBottom + NAV_BOTTOM_EXTRA_MARGIN,
             )
@@ -504,10 +520,18 @@ fun TerminalScreen() {
                         }
                     }
                 } else {
-                    ToolsMockPlaceholder(
-                        textStyle = sharedTextStyle,
-                        topPadding = statusBarTop + 8.dp,
-                        horizontalPadding = textHorizontalMargin,
+                    FileToolScreen(
+                        section = fileToolSection,
+                        directoryTree = directoryTree,
+                        projectTree = projectTree,
+                        directoryPath = directoryPath,
+                        projectPath = projectPath,
+                        onDirectoryPathChange = { directoryPath = it },
+                        onProjectPathChange = { projectPath = it },
+                        onRequestCreateEntry = { isProjectRootOnly ->
+                            createFileModalProjectOnly = isProjectRootOnly
+                        },
+                        statusBarTopPadding = statusBarTop,
                     )
                 }
             }
@@ -572,6 +596,45 @@ fun TerminalScreen() {
                 onRequestShowImeWindowMode = setImeAllowShow,
                 onLockImeHidden = setImeLockedHidden,
                 onDismiss = { showSessionManager = false },
+            )
+        }
+
+        // 顶层：文件工具「新建文件/文件夹/项目目录」弹窗（全屏暗色遮罩覆盖底部导航栏）
+        val isCreateProjectOnly = createFileModalProjectOnly
+        if (isCreateProjectOnly != null) {
+            CreateFileEntryModal(
+                isProjectRootOnly = isCreateProjectOnly,
+                onRequestShowImeWindowMode = setImeAllowShow,
+                onCancel = {
+                    createFileModalProjectOnly = null
+                    setImeLockedHidden()
+                },
+                onConfirm = { name, entryType ->
+                    val newNode = FileNode(
+                        id = "file_node_${nextFileNodeId++}",
+                        name = name,
+                        type = entryType,
+                        sizeText = if (entryType == FileEntryType.File) "0 B" else "",
+                    )
+                    when (fileToolSection) {
+                        FileToolSection.Directory -> {
+                            directoryTree = FileToolMockData.addNodeAtPath(
+                                directoryTree,
+                                directoryPath,
+                                newNode,
+                            )
+                        }
+                        FileToolSection.Project -> {
+                            projectTree = FileToolMockData.addNodeAtPath(
+                                projectTree,
+                                projectPath,
+                                newNode,
+                            )
+                        }
+                    }
+                    createFileModalProjectOnly = null
+                    setImeLockedHidden()
+                },
             )
         }
     }

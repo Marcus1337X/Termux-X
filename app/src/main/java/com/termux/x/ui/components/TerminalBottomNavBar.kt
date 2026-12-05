@@ -49,6 +49,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.termux.x.ui.model.FileToolSection
 import com.termux.x.ui.theme.LeafGreenDarkColors
 import kotlin.math.PI
 import kotlin.math.cos
@@ -142,19 +144,20 @@ private fun rememberBottomCornerSafeHorizontalPadding(bottomOffset: Dp = 24.dp):
 }
 
 /**
- * 底部导航栏（参考 2.jpg 与 IMG_20261205_181208.jpg，高度 44.dp，匹配 Leaf Green Dark 配色）：
- * - 左侧：会话胶囊（智能延伸填满左侧可用空间，配合自适应 4 字测量确保任意 Android 16 机型完整展示 4 汉字）
- * - 中间：「终端 / 工具」胶囊（严格水平居中，精炼宽度 96.dp 为两侧留足展示空间）
- * - 右侧：键盘设置胶囊（与左侧对称延伸，居中展示带齿轮键盘图标）
+ * 底部导航栏（高度 44.dp，匹配 Leaf Green Dark 配色，中间「终端 / 工具」胶囊始终严格水平居中）：
+ * - 终端页：左「会话胶囊」 + 中「终端 / 工具」 + 右「键盘设置胶囊」
+ * - 工具页：左「目录胶囊」 + 中「终端 / 工具」 + 右「项目胶囊」（选中项绿色强调，未选中项灰色）
  */
 @Composable
 fun TerminalBottomNavBar(
     sessionNumber: Int,
     sessionLabel: String,
     selectedTab: BottomNavTab,
+    fileSection: FileToolSection,
     onSessionClick: () -> Unit,
     onSelectTab: (BottomNavTab) -> Unit,
     onKeyboardSettingsClick: () -> Unit,
+    onSelectFileSection: (FileToolSection) -> Unit,
     bottomOffsetFromScreen: Dp = 24.dp,
     modifier: Modifier = Modifier,
 ) {
@@ -169,15 +172,33 @@ fun TerminalBottomNavBar(
             .height(NAV_BAR_HEIGHT),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // 左侧会话胶囊：weight(1f)
-        SessionCapsule(
-            sessionNumber = sessionNumber,
-            sessionLabel = sessionLabel,
-            onClick = onSessionClick,
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxHeight(),
-        )
+        if (selectedTab == BottomNavTab.Terminal) {
+            // 终端页左侧：会话胶囊
+            SessionCapsule(
+                sessionNumber = sessionNumber,
+                sessionLabel = sessionLabel,
+                onClick = onSessionClick,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+            )
+        } else {
+            // 工具页左侧：目录模式胶囊（文字在左，文件夹图标徽章在右）
+            FileSectionModeCapsule(
+                label = FileToolSection.Directory.title,
+                isSelected = fileSection == FileToolSection.Directory,
+                badgeOnEnd = true,
+                onClick = { onSelectFileSection(FileToolSection.Directory) },
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+            ) { iconColor ->
+                FileFolderIcon(
+                    color = iconColor,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
 
         Spacer(modifier = Modifier.width(6.dp))
 
@@ -190,13 +211,127 @@ fun TerminalBottomNavBar(
 
         Spacer(modifier = Modifier.width(6.dp))
 
-        // 右侧键盘设置胶囊：weight(1f) 与左侧严格对称，确保中间胶囊居中
-        KeyboardSettingsCapsule(
-            onClick = onKeyboardSettingsClick,
+        if (selectedTab == BottomNavTab.Terminal) {
+            // 终端页右侧：键盘设置胶囊
+            KeyboardSettingsCapsule(
+                onClick = onKeyboardSettingsClick,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+            )
+        } else {
+            // 工具页右侧：项目模式胶囊（代码文件夹图标徽章在左，文字在右）
+            FileSectionModeCapsule(
+                label = FileToolSection.Project.title,
+                isSelected = fileSection == FileToolSection.Project,
+                badgeOnEnd = false,
+                onClick = { onSelectFileSection(FileToolSection.Project) },
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+            ) { iconColor ->
+                ProjectFolderIcon(
+                    color = iconColor,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 工具页底部「目录 / 项目」对称切换胶囊（复刻 01~08.png 底部左右胶囊）。
+ */
+@Composable
+private fun FileSectionModeCapsule(
+    label: String,
+    isSelected: Boolean,
+    badgeOnEnd: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    badgeIcon: @Composable (Color) -> Unit,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val borderColor = if (isSelected) {
+        LeafGreenDarkColors.InputBorder
+    } else {
+        LeafGreenDarkColors.TextSecondary.copy(alpha = 0.28f)
+    }
+    val badgeBg = if (isSelected) {
+        LeafGreenDarkColors.SurfaceContainer
+    } else {
+        LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.45f)
+    }
+    val iconColor = if (isSelected) {
+        LeafGreenDarkColors.CommandHighlight
+    } else {
+        LeafGreenDarkColors.TextSecondary
+    }
+    val textColor = if (isSelected) {
+        LeafGreenDarkColors.TextPrimary
+    } else {
+        LeafGreenDarkColors.TextSecondary
+    }
+
+    Row(
+        modifier = modifier
+            .clip(CircleShape)
+            .background(LeafGreenDarkColors.InputBackground)
+            .border(width = 1.dp, color = borderColor, shape = CircleShape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            )
+            .padding(1.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (!badgeOnEnd) {
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .width(44.dp)
+                    .clip(CircleShape)
+                    .background(badgeBg),
+                contentAlignment = Alignment.Center,
+            ) {
+                badgeIcon(iconColor)
+            }
+        }
+
+        Box(
             modifier = Modifier
                 .weight(1f)
-                .fillMaxHeight(),
-        )
+                .fillMaxHeight()
+                .padding(horizontal = 6.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = label,
+                style = TextStyle(
+                    color = textColor,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 13.sp,
+                    fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+
+        if (badgeOnEnd) {
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .width(44.dp)
+                    .clip(CircleShape)
+                    .background(badgeBg),
+                contentAlignment = Alignment.Center,
+            ) {
+                badgeIcon(iconColor)
+            }
+        }
     }
 }
 
@@ -537,45 +672,3 @@ private fun KeyboardSettingsIcon(
     }
 }
 
-/**
- * 工具页极简模拟占位视图（暂不实现业务逻辑，保持 Leaf Green Dark 风格一致）。
- */
-@Composable
-fun ToolsMockPlaceholder(
-    textStyle: TextStyle,
-    topPadding: Dp,
-    horizontalPadding: Dp,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(
-                top = topPadding,
-                start = horizontalPadding,
-                end = horizontalPadding,
-            ),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(
-            text = "Tools (UI Preview)",
-            style = textStyle.copy(color = LeafGreenDarkColors.CommandHighlight),
-        )
-        Text(
-            text = "  - Package Manager    pkg",
-            style = textStyle,
-        )
-        Text(
-            text = "  - Session Manager    01..N",
-            style = textStyle,
-        )
-        Text(
-            text = "  - Appearance         Leaf Green Dark",
-            style = textStyle,
-        )
-        Text(
-            text = "Business logic is mocked in this preview.",
-            style = textStyle.copy(color = LeafGreenDarkColors.TextSecondary),
-        )
-    }
-}
