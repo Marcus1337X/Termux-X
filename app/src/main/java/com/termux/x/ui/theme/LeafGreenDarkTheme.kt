@@ -13,6 +13,7 @@ import androidx.compose.ui.text.font.FontFamily
  */
 object LeafGreenDarkColors {
     val TerminalBackground = Color(0xFF141614)
+    val SurfaceContainer = Color(0xFF272C24)
     val PrimaryGreen = Color(0xFF8CB53F)
     val InputBorder = Color(0xFF8CB53F)
     val InputBackground = Color(0xFF141614)
@@ -27,7 +28,7 @@ private val LeafGreenDarkColorScheme = darkColorScheme(
     onPrimary = LeafGreenDarkColors.TerminalBackground,
     background = LeafGreenDarkColors.TerminalBackground,
     onBackground = LeafGreenDarkColors.TextPrimary,
-    surface = LeafGreenDarkColors.TerminalBackground,
+    surface = LeafGreenDarkColors.SurfaceContainer,
     onSurface = LeafGreenDarkColors.TextPrimary,
     surfaceVariant = LeafGreenDarkColors.InputBackground,
     onSurfaceVariant = LeafGreenDarkColors.TextSecondary,

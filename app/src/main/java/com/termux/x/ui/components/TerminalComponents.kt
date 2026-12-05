@@ -116,6 +116,8 @@ fun TerminalActivePromptBox(
     value: String,
     onValueChange: (String) -> Unit,
     onSubmit: () -> Unit,
+    autoFocusOnEnter: Boolean,
+    onAutoFocusConsumed: () -> Unit,
     focusTrigger: Int,
     onRequestShowImeWindowMode: () -> Unit,
     textStyle: TextStyle,
@@ -131,15 +133,18 @@ fun TerminalActivePromptBox(
     var isFocused by remember { mutableStateOf(false) }
 
     // 仅在冷启动首次进入时主动拉起一次输入法，不依赖 Manifest 的 stateAlwaysVisible
-    LaunchedEffect(Unit) {
-        onRequestShowImeWindowMode()
-        runCatching { focusRequester.requestFocus() }
-        keyboardController?.show()
-        delay(120L)
-        if (!isFocused) {
+    LaunchedEffect(autoFocusOnEnter) {
+        if (autoFocusOnEnter) {
+            onAutoFocusConsumed()
             onRequestShowImeWindowMode()
             runCatching { focusRequester.requestFocus() }
             keyboardController?.show()
+            delay(120L)
+            if (!isFocused) {
+                onRequestShowImeWindowMode()
+                runCatching { focusRequester.requestFocus() }
+                keyboardController?.show()
+            }
         }
     }
 

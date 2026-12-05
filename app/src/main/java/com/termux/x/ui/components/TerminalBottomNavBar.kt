@@ -1,0 +1,339 @@
+package com.termux.x.ui.components
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.termux.x.ui.theme.LeafGreenDarkColors
+
+enum class BottomNavTab {
+    Terminal,
+    Tools,
+}
+
+/**
+ * 底部导航栏（参考 2.jpg，整体高度严格 28.dp，采用现有 Leaf Green Dark 配色方案）：
+ * - 左侧会话胶囊智能填满屏幕左侧可用空间（左侧多长延伸多长）
+ * - 中间「终端 / 工具」胶囊固定严格水平居中
+ * - 不预留小白条安全区，与屏幕底部融为一体
+ */
+@Composable
+fun TerminalBottomNavBar(
+    sessionNumber: Int,
+    sessionLabel: String,
+    selectedTab: BottomNavTab,
+    onSessionClick: () -> Unit,
+    onSelectTab: (BottomNavTab) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp)
+            .height(28.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // 左侧会话胶囊：weight(1f) 与右侧对称占位配合，左侧多长延伸多长
+        SessionCapsule(
+            sessionNumber = sessionNumber,
+            sessionLabel = sessionLabel,
+            onClick = onSessionClick,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight(),
+        )
+
+        Spacer(modifier = Modifier.width(8.dp))
+
+        // 中间「终端 / 工具」胶囊：固定绝对水平居中
+        ModeSwitchCapsule(
+            selectedTab = selectedTab,
+            onSelectTab = onSelectTab,
+            modifier = Modifier.fillMaxHeight(),
+        )
+
+        Spacer(modifier = Modifier.width(8.dp))
+
+        // 右侧对称空白占位，确保中间胶囊严格居中
+        Spacer(modifier = Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun SessionCapsule(
+    sessionNumber: Int,
+    sessionLabel: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val formattedIndex = remember(sessionNumber) {
+        sessionNumber.toString().padStart(2, '0')
+    }
+
+    Row(
+        modifier = modifier
+            .clip(CircleShape)
+            .background(LeafGreenDarkColors.InputBackground)
+            .border(width = 1.dp, color = LeafGreenDarkColors.InputBorder, shape = CircleShape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            )
+            .padding(1.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // 左侧贴合全高序号徽章（对应 2.jpg 的 "01" 椭圆胶囊）
+        Box(
+            modifier = Modifier
+                .fillMaxHeight()
+                .width(36.dp)
+                .clip(CircleShape)
+                .background(LeafGreenDarkColors.SurfaceContainer),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = formattedIndex,
+                style = TextStyle(
+                    color = LeafGreenDarkColors.CommandHighlight,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
+                maxLines = 1,
+            )
+        }
+
+        // 右侧剩余延伸区域居中显示会话标题
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .padding(horizontal = 6.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = sessionLabel,
+                style = TextStyle(
+                    color = LeafGreenDarkColors.TextPrimary,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Normal,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ModeSwitchCapsule(
+    selectedTab: BottomNavTab,
+    onSelectTab: (BottomNavTab) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val terminalInteraction = remember { MutableInteractionSource() }
+    val toolsInteraction = remember { MutableInteractionSource() }
+
+    Row(
+        modifier = modifier
+            .width(92.dp)
+            .clip(CircleShape)
+            .background(LeafGreenDarkColors.InputBackground)
+            .border(width = 1.dp, color = LeafGreenDarkColors.InputBorder, shape = CircleShape)
+            .padding(2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        val isTerminal = selectedTab == BottomNavTab.Terminal
+        val isTools = selectedTab == BottomNavTab.Tools
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .clip(CircleShape)
+                .background(
+                    if (isTerminal) LeafGreenDarkColors.SurfaceContainer else Color.Transparent,
+                )
+                .clickable(
+                    interactionSource = terminalInteraction,
+                    indication = null,
+                ) { onSelectTab(BottomNavTab.Terminal) },
+            contentAlignment = Alignment.Center,
+        ) {
+            TerminalGlyphIcon(
+                color = if (isTerminal) {
+                    LeafGreenDarkColors.CommandHighlight
+                } else {
+                    LeafGreenDarkColors.TextSecondary
+                },
+                modifier = Modifier.size(width = 16.dp, height = 12.dp),
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .clip(CircleShape)
+                .background(
+                    if (isTools) LeafGreenDarkColors.SurfaceContainer else Color.Transparent,
+                )
+                .clickable(
+                    interactionSource = toolsInteraction,
+                    indication = null,
+                ) { onSelectTab(BottomNavTab.Tools) },
+            contentAlignment = Alignment.Center,
+        ) {
+            ToolsGridIcon(
+                color = if (isTools) {
+                    LeafGreenDarkColors.CommandHighlight
+                } else {
+                    LeafGreenDarkColors.TextSecondary
+                },
+                modifier = Modifier.size(13.dp),
+            )
+        }
+    }
+}
+
+/**
+ * 终端 `>_` 图标（矢量绘制，无阴影/渐变/发光）。
+ */
+@Composable
+private fun TerminalGlyphIcon(
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val strokeWidth = 1.5.dp.toPx()
+        val chevron = Path().apply {
+            moveTo(size.width * 0.14f, size.height * 0.16f)
+            lineTo(size.width * 0.44f, size.height * 0.50f)
+            lineTo(size.width * 0.14f, size.height * 0.84f)
+        }
+        drawPath(
+            path = chevron,
+            color = color,
+            style = Stroke(
+                width = strokeWidth,
+                cap = StrokeCap.Round,
+                join = StrokeJoin.Round,
+            ),
+        )
+        drawLine(
+            color = color,
+            start = Offset(size.width * 0.54f, size.height * 0.84f),
+            end = Offset(size.width * 0.90f, size.height * 0.84f),
+            strokeWidth = strokeWidth,
+            cap = StrokeCap.Round,
+        )
+    }
+}
+
+/**
+ * 工具 2x2 圆角网格图标（复刻 2.jpg 右侧图标）。
+ */
+@Composable
+private fun ToolsGridIcon(
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val strokePx = 1.3.dp.toPx()
+        val gap = size.width * 0.18f
+        val cell = (size.width - gap - strokePx * 2f) / 2f
+        val radius = CornerRadius(1.5.dp.toPx())
+        val stroke = Stroke(width = strokePx)
+        val start = strokePx * 0.5f
+        val second = start + cell + gap + strokePx
+
+        val cellSize = Size(cell, cell)
+        drawRoundRect(color = color, topLeft = Offset(start, start), size = cellSize, cornerRadius = radius, style = stroke)
+        drawRoundRect(color = color, topLeft = Offset(second, start), size = cellSize, cornerRadius = radius, style = stroke)
+        drawRoundRect(color = color, topLeft = Offset(start, second), size = cellSize, cornerRadius = radius, style = stroke)
+        drawRoundRect(color = color, topLeft = Offset(second, second), size = cellSize, cornerRadius = radius, style = stroke)
+    }
+}
+
+/**
+ * 工具页极简模拟占位视图（暂不实现业务逻辑，保持 Leaf Green Dark 风格一致）。
+ */
+@Composable
+fun ToolsMockPlaceholder(
+    textStyle: TextStyle,
+    topPadding: androidx.compose.ui.unit.Dp,
+    horizontalPadding: androidx.compose.ui.unit.Dp,
+    modifier: Modifier = Modifier,
+) {
+    androidx.compose.foundation.layout.Column(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(
+                top = topPadding,
+                start = horizontalPadding,
+                end = horizontalPadding,
+            ),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = "Tools (UI Preview)",
+            style = textStyle.copy(color = LeafGreenDarkColors.CommandHighlight),
+        )
+        Text(
+            text = "  - Package Manager    pkg",
+            style = textStyle,
+        )
+        Text(
+            text = "  - Session Manager    01..03",
+            style = textStyle,
+        )
+        Text(
+            text = "  - Appearance         Leaf Green Dark",
+            style = textStyle,
+        )
+        Text(
+            text = "Business logic is mocked in this preview.",
+            style = textStyle.copy(color = LeafGreenDarkColors.TextSecondary),
+        )
+    }
+}

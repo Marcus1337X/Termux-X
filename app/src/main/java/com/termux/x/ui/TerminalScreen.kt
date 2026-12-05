@@ -8,14 +8,16 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
-import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -39,13 +41,17 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.termux.x.ui.components.BottomNavTab
 import com.termux.x.ui.components.TerminalActivePromptBox
+import com.termux.x.ui.components.TerminalBottomNavBar
 import com.termux.x.ui.components.TerminalOutputRow
+import com.termux.x.ui.components.ToolsMockPlaceholder
 import com.termux.x.ui.model.TerminalMockData
 import com.termux.x.ui.model.TermuxGridDefaults
 import com.termux.x.ui.model.computeTermuxGridMetrics
@@ -74,7 +80,6 @@ private suspend fun PointerInputScope.detectSingleFingerTap(onTap: () -> Unit) {
 
         while (true) {
             val event = awaitPointerEvent()
-            // 出现第二根手指（如三指截屏、双指缩放）立即判定为非单指点击
             if (event.changes.size > 1) {
                 validSingleTap = false
                 break
@@ -89,7 +94,6 @@ private suspend fun PointerInputScope.detectSingleFingerTap(onTap: () -> Unit) {
                 break
             }
             if (!change.pressed) {
-                // 仅当正常抬起且未被系统 Cancel/消费时才触发点击
                 if (validSingleTap && change.changedToUp()) {
                     onTap()
                 }
@@ -129,6 +133,9 @@ fun TerminalScreen() {
     var commandText by remember { mutableStateOf("") }
     var nextLineId by remember { mutableLongStateOf(1000L) }
     var focusTrigger by remember { mutableIntStateOf(0) }
+    var sessionNumber by remember { mutableIntStateOf(1) }
+    var selectedTab by remember { mutableStateOf(BottomNavTab.Terminal) }
+    var pendingInitialAutoFocus by remember { mutableStateOf(true) }
 
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
@@ -136,6 +143,7 @@ fun TerminalScreen() {
     val configuration = LocalConfiguration.current
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val activity = remember(context) { context.findActivity() }
 
     val setImeLockedHidden = remember(activity) {
@@ -157,7 +165,6 @@ fun TerminalScreen() {
         }
     }
 
-    // 独立监听输入法收起下降沿：不触发外层 TerminalScreen 重组
     ImeHideGuard(
         onImeHidden = {
             focusManager.clearFocus(force = true)
@@ -165,7 +172,6 @@ fun TerminalScreen() {
         },
     )
 
-    // 提示框外边距与内边距之和等于普通正文水平边距，保持 $ 与正文严格左对齐
     val promptOuterMargin = 4.dp
     val promptInnerPadding = 6.dp
     val textHorizontalMargin = promptOuterMargin + promptInnerPadding
@@ -211,87 +217,126 @@ fun TerminalScreen() {
     }
 
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .background(LeafGreenDarkColors.TerminalBackground)
-            .imePadding()
-            .onSizeChanged { size ->
-                if (size.width > 0 && size.width != viewportWidthPx) {
-                    viewportWidthPx = size.width
-                }
-                if (size.height > 0) {
-                    viewportHeightRef[0] = size.height
-                }
-            }
-            // 仅响应干净的单指轻点，防止三指下滑截屏误拉起输入法
-            .pointerInput(Unit) {
-                detectSingleFingerTap {
-                    setImeAllowShow()
-                    coroutineScope.launch {
-                        listState.animateScrollToItem(latestLineCount)
-                        focusTrigger++
+            .imePadding(),
+    ) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .onSizeChanged { size ->
+                    if (size.width > 0 && size.width != viewportWidthPx) {
+                        viewportWidthPx = size.width
+                    }
+                    if (size.height > 0) {
+                        viewportHeightRef[0] = size.height
                     }
                 }
-            },
-    ) {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                top = statusBarTop + 4.dp,
-                bottom = navBarBottom + 8.dp,
-            ),
+                .then(
+                    if (selectedTab == BottomNavTab.Terminal) {
+                        Modifier.pointerInput(Unit) {
+                            detectSingleFingerTap {
+                                setImeAllowShow()
+                                coroutineScope.launch {
+                                    listState.animateScrollToItem(latestLineCount)
+                                    focusTrigger++
+                                }
+                            }
+                        }
+                    } else {
+                        Modifier
+                    },
+                ),
         ) {
-            items(
-                items = lines,
-                key = { it.id },
-                contentType = { "terminal_output" },
-            ) { line ->
-                TerminalOutputRow(
-                    line = line,
+            if (selectedTab == BottomNavTab.Terminal) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        top = statusBarTop + 4.dp,
+                        bottom = 8.dp,
+                    ),
+                ) {
+                    items(
+                        items = lines,
+                        key = { it.id },
+                        contentType = { "terminal_output" },
+                    ) { line ->
+                        TerminalOutputRow(
+                            line = line,
+                            textStyle = sharedTextStyle,
+                            rowHeight = rowHeightDp,
+                            horizontalPadding = textHorizontalMargin,
+                        )
+                    }
+
+                    item(
+                        key = ACTIVE_PROMPT_KEY,
+                        contentType = "terminal_prompt",
+                    ) {
+                        TerminalActivePromptBox(
+                            value = commandText,
+                            onValueChange = { commandText = it },
+                            onSubmit = {
+                                val submitted = commandText
+                                commandText = ""
+                                val currentRows = metrics.computeRows(viewportHeightRef[0].toFloat())
+                                val output = TerminalMockData.simulateCommand(
+                                    rawCommand = submitted,
+                                    startId = nextLineId,
+                                    columns = metrics.columns,
+                                    rows = currentRows,
+                                )
+                                if (output == null) {
+                                    lines = TerminalMockData.initialWelcomeLines()
+                                } else {
+                                    nextLineId += output.size + 1
+                                    lines = lines + output
+                                }
+                            },
+                            autoFocusOnEnter = pendingInitialAutoFocus,
+                            onAutoFocusConsumed = { pendingInitialAutoFocus = false },
+                            focusTrigger = focusTrigger,
+                            onRequestShowImeWindowMode = setImeAllowShow,
+                            textStyle = sharedTextStyle,
+                            cellWidth = cellWidthDp,
+                            rowHeight = rowHeightDp,
+                            outerHorizontalPadding = promptOuterMargin,
+                            innerHorizontalPadding = promptInnerPadding,
+                        )
+                    }
+                }
+            } else {
+                ToolsMockPlaceholder(
                     textStyle = sharedTextStyle,
-                    rowHeight = rowHeightDp,
+                    topPadding = statusBarTop + 8.dp,
                     horizontalPadding = textHorizontalMargin,
                 )
             }
-
-            item(
-                key = ACTIVE_PROMPT_KEY,
-                contentType = "terminal_prompt",
-            ) {
-                TerminalActivePromptBox(
-                    value = commandText,
-                    onValueChange = { commandText = it },
-                    onSubmit = {
-                        val submitted = commandText
-                        commandText = ""
-                        val currentRows = metrics.computeRows(viewportHeightRef[0].toFloat())
-                        val output = TerminalMockData.simulateCommand(
-                            rawCommand = submitted,
-                            startId = nextLineId,
-                            columns = metrics.columns,
-                            rows = currentRows,
-                        )
-                        if (output == null) {
-                            lines = TerminalMockData.initialWelcomeLines()
-                        } else {
-                            nextLineId += output.size + 1
-                            lines = lines + output
-                        }
-                    },
-                    focusTrigger = focusTrigger,
-                    onRequestShowImeWindowMode = setImeAllowShow,
-                    textStyle = sharedTextStyle,
-                    cellWidth = cellWidthDp,
-                    rowHeight = rowHeightDp,
-                    outerHorizontalPadding = promptOuterMargin,
-                    innerHorizontalPadding = promptInnerPadding,
-                )
-            }
         }
+
+        // 底部导航（28dp 高度，不预留小白条安全区，与屏幕底部融为一体）
+        TerminalBottomNavBar(
+            sessionNumber = sessionNumber,
+            sessionLabel = "会话",
+            selectedTab = selectedTab,
+            onSessionClick = {
+                sessionNumber = if (sessionNumber >= 3) 1 else sessionNumber + 1
+            },
+            onSelectTab = { tab ->
+                selectedTab = tab
+                if (tab == BottomNavTab.Tools) {
+                    focusManager.clearFocus(force = true)
+                    keyboardController?.hide()
+                    setImeLockedHidden()
+                }
+            },
+            modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
+        )
     }
 }
 
