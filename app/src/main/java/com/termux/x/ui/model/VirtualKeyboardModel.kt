@@ -1,5 +1,6 @@
 package com.termux.x.ui.model
 
+import android.content.Context
 import androidx.compose.runtime.Immutable
 
 enum class KeyboardLayoutMode(val label: String, val rows: Int, val columns: Int) {
@@ -64,5 +65,33 @@ data class VirtualKeyboardConfig(
         )
 
         val MODIFIER_KEYS: Set<String> = setOf("CTRL", "ALT", "SHIFT", "FN")
+    }
+}
+
+object VirtualKeyboardPrefs {
+    private const val PREFS_NAME = "termux_x_keyboard_prefs"
+    private const val KEY_LAYOUT_MODE = "layout_mode"
+    private const val KEY_SLOTS = "key_slots"
+    private const val SEPARATOR = "\u001F"
+
+    fun load(context: Context): VirtualKeyboardConfig {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val modeName = prefs.getString(KEY_LAYOUT_MODE, null)
+        val mode = KeyboardLayoutMode.entries.firstOrNull { it.name == modeName }
+            ?: KeyboardLayoutMode.SingleRow
+        val savedRaw = prefs.getString(KEY_SLOTS, null)
+        val keys = savedRaw
+            ?.split(SEPARATOR)
+            ?.takeIf { it.size == 8 }
+            ?: VirtualKeyboardConfig.DEFAULT_KEYS
+        return VirtualKeyboardConfig(layoutMode = mode, keys = keys)
+    }
+
+    fun save(context: Context, config: VirtualKeyboardConfig) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putString(KEY_LAYOUT_MODE, config.layoutMode.name)
+            .putString(KEY_SLOTS, config.keys.joinToString(SEPARATOR))
+            .apply()
     }
 }

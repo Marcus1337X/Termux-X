@@ -11,19 +11,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.union
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -37,10 +34,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -51,10 +51,10 @@ import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.offset
 import com.termux.x.ui.components.BottomNavTab
-import com.termux.x.ui.components.KeyboardSettingsDialog
+import com.termux.x.ui.components.KeyboardSettingsOverlay
 import com.termux.x.ui.components.TerminalActivePromptBox
 import com.termux.x.ui.components.TerminalBottomNavBar
 import com.termux.x.ui.components.TerminalOutputRow
@@ -63,12 +63,19 @@ import com.termux.x.ui.components.VirtualKeyboardBar
 import com.termux.x.ui.model.TerminalMockData
 import com.termux.x.ui.model.TermuxGridDefaults
 import com.termux.x.ui.model.VirtualKeyboardConfig
+import com.termux.x.ui.model.VirtualKeyboardPrefs
 import com.termux.x.ui.model.computeTermuxGridMetrics
 import com.termux.x.ui.theme.LeafGreenDarkColors
 import com.termux.x.ui.theme.TermuxXTheme
 import kotlinx.coroutines.launch
+import kotlin.math.max
 
 private const val ACTIVE_PROMPT_KEY = "terminal_active_prompt"
+
+// 底部导航区域保留高度：导航条 44dp + 底部呼吸留白 6dp + 导航与虚拟键盘间距 6dp = 56dp
+private val NAV_AREA_HEIGHT = 56.dp
+private val NAV_BOTTOM_EXTRA_MARGIN = 6.dp
+private val IME_KEYBOARD_BOTTOM_GAP = 4.dp
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
@@ -113,25 +120,13 @@ private suspend fun PointerInputScope.detectSingleFingerTap(onTap: () -> Unit) {
 }
 
 /**
- * 独立隔离的底部区域（虚拟键盘 + 底部导航 + IME 隐藏守卫）：
- * - 仅此处读取 WindowInsets.isImeVisible，确保键盘切换不重组上方终端列表；
- * - 输入法弹出时：隐藏底部导航，仅显示虚拟键盘紧贴输入法顶边；
- * - 输入法收起时：显示底部导航，且虚拟键盘始终叠加在底部导航正上方；
- * - 监测到输入法从显示变为隐藏时自动清焦点并锁定 ALWAYS_HIDDEN，防止截屏误弹输入法。
+ * 独立隔离的输入法隐藏守卫：
+ * 监测到输入法从显示变为隐藏（下降沿）时自动清除输入框焦点并锁定 ALWAYS_HIDDEN，
+ * 防止截屏浮窗导致窗口焦点抖动时系统误拉起输入法。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TerminalBottomDock(
-    selectedTab: BottomNavTab,
-    keyboardConfig: VirtualKeyboardConfig,
-    activeModifiers: Set<String>,
-    sessionNumber: Int,
-    navBarBottomInset: Dp,
-    bottomExtraMargin: Dp,
-    onKeyPress: (String) -> Unit,
-    onSessionClick: () -> Unit,
-    onSelectTab: (BottomNavTab) -> Unit,
-    onKeyboardSettingsClick: () -> Unit,
+private fun ImeHideGuard(
     onImeHidden: () -> Unit,
 ) {
     val isImeVisible = WindowInsets.isImeVisible
@@ -146,54 +141,20 @@ private fun TerminalBottomDock(
             latestOnImeHidden()
         }
     }
-
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        // 终端页始终显示虚拟键盘：输入法弹出时紧贴输入法，收起时叠加在底部导航之上
-        if (selectedTab == BottomNavTab.Terminal) {
-            VirtualKeyboardBar(
-                config = keyboardConfig,
-                activeModifiers = activeModifiers,
-                onKeyPress = onKeyPress,
-                modifier = Modifier.padding(
-                    top = 4.dp,
-                    bottom = if (isImeVisible) 4.dp else 0.dp,
-                ),
-            )
-        }
-
-        // 输入法弹出时隐藏底部导航，收起时恢复显示
-        if (!isImeVisible) {
-            if (selectedTab == BottomNavTab.Terminal) {
-                Spacer(modifier = Modifier.height(6.dp))
-            }
-            TerminalBottomNavBar(
-                sessionNumber = sessionNumber,
-                sessionLabel = "会话",
-                selectedTab = selectedTab,
-                onSessionClick = onSessionClick,
-                onSelectTab = onSelectTab,
-                onKeyboardSettingsClick = onKeyboardSettingsClick,
-                bottomOffsetFromScreen = navBarBottomInset + bottomExtraMargin,
-                modifier = Modifier.padding(
-                    top = if (selectedTab == BottomNavTab.Terminal) 0.dp else 4.dp,
-                    bottom = bottomExtraMargin,
-                ),
-            )
-        }
-    }
 }
 
 @Composable
 fun TerminalScreen() {
+    val context = LocalContext.current
     var lines by remember { mutableStateOf(TerminalMockData.initialWelcomeLines()) }
     var commandText by remember { mutableStateOf("") }
     var nextLineId by remember { mutableLongStateOf(1000L) }
     var focusTrigger by remember { mutableIntStateOf(0) }
     var sessionNumber by remember { mutableIntStateOf(1) }
     var selectedTab by remember { mutableStateOf(BottomNavTab.Terminal) }
-    var keyboardConfig by remember { mutableStateOf(VirtualKeyboardConfig()) }
+    var keyboardConfig by remember(context) {
+        mutableStateOf(VirtualKeyboardPrefs.load(context))
+    }
     var activeModifiers by remember { mutableStateOf(emptySet<String>()) }
     var showKeyboardSettings by remember { mutableStateOf(false) }
     val initialAutoFocusDoneRef = remember { booleanArrayOf(false) }
@@ -202,7 +163,6 @@ fun TerminalScreen() {
     val coroutineScope = rememberCoroutineScope()
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
-    val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val activity = remember(context) { context.findActivity() }
@@ -225,6 +185,13 @@ fun TerminalScreen() {
             Unit
         }
     }
+
+    ImeHideGuard(
+        onImeHidden = {
+            focusManager.clearFocus(force = true)
+            setImeLockedHidden()
+        },
+    )
 
     val promptOuterMargin = 4.dp
     val promptInnerPadding = 6.dp
@@ -312,135 +279,177 @@ fun TerminalScreen() {
 
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val bottomExtraMargin = 6.dp
+    val imeInsets = WindowInsets.ime
+    val navInsets = WindowInsets.navigationBars
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(LeafGreenDarkColors.TerminalBackground)
-            // 收起键盘时预留底部小白条安全区；弹出键盘时紧贴输入法边缘，无多余缝隙
-            .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars)),
+            .background(LeafGreenDarkColors.TerminalBackground),
     ) {
+        // 底层：固定于底部小白条安全区之上的底部导航栏。
+        // 在 Draw 阶段直接读取实时 imeBottomPx：输入法滑出到导航栏高度瞬间立即无延迟显现，彻底消除视觉卡顿与割裂。
         Box(
             modifier = Modifier
-                .weight(1f)
+                .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .onSizeChanged { size ->
-                    if (size.width > 0 && size.width != viewportWidthPx) {
-                        viewportWidthPx = size.width
-                    }
-                    if (size.height > 0) {
-                        viewportHeightRef[0] = size.height
-                    }
+                .graphicsLayer {
+                    val imeBottomPx = imeInsets.getBottom(this)
+                    val navBottomPx = navInsets.getBottom(this)
+                    val hideThresholdPx = navBottomPx + NAV_AREA_HEIGHT.toPx()
+                    alpha = if (imeBottomPx > hideThresholdPx) 0f else 1f
                 }
-                .then(
-                    if (selectedTab == BottomNavTab.Terminal) {
-                        Modifier.pointerInput(Unit) {
-                            detectSingleFingerTap {
-                                setImeAllowShow()
-                                coroutineScope.launch {
-                                    listState.animateScrollToItem(latestLineCount)
-                                    focusTrigger++
+                .navigationBarsPadding()
+                .padding(bottom = NAV_BOTTOM_EXTRA_MARGIN),
+        ) {
+            TerminalBottomNavBar(
+                sessionNumber = sessionNumber,
+                sessionLabel = "会话",
+                selectedTab = selectedTab,
+                onSessionClick = {
+                    sessionNumber = if (sessionNumber >= 3) 1 else sessionNumber + 1
+                },
+                onSelectTab = { tab ->
+                    selectedTab = tab
+                    if (tab == BottomNavTab.Tools) {
+                        focusManager.clearFocus(force = true)
+                        keyboardController?.hide()
+                        setImeLockedHidden()
+                    }
+                },
+                onKeyboardSettingsClick = {
+                    focusManager.clearFocus(force = true)
+                    keyboardController?.hide()
+                    setImeLockedHidden()
+                    showKeyboardSettings = true
+                },
+                bottomOffsetFromScreen = navBarBottom + NAV_BOTTOM_EXTRA_MARGIN,
+            )
+        }
+
+        // 中层：主内容列（终端内容 + 虚拟键盘）。
+        // 纯 Layout 阶段动态取 max(输入法高度 + 4dp, 小白条 + 导航栏高度)，键盘动画全程 0 次重组且无缝衔接。
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .layout { measurable, constraints ->
+                    val imeBottomPx = imeInsets.getBottom(this)
+                    val navBottomPx = navInsets.getBottom(this)
+                    val navReservedPx = navBottomPx + NAV_AREA_HEIGHT.roundToPx()
+                    val imeReservedPx = if (imeBottomPx > 0) {
+                        imeBottomPx + IME_KEYBOARD_BOTTOM_GAP.roundToPx()
+                    } else {
+                        0
+                    }
+                    val effectiveBottomPx = max(navReservedPx, imeReservedPx)
+                    val childConstraints = constraints.offset(vertical = -effectiveBottomPx)
+                    val placeable = measurable.measure(childConstraints)
+                    layout(constraints.maxWidth, constraints.maxHeight) {
+                        placeable.placeRelative(0, 0)
+                    }
+                },
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .onSizeChanged { size ->
+                        if (size.width > 0 && size.width != viewportWidthPx) {
+                            viewportWidthPx = size.width
+                        }
+                        if (size.height > 0) {
+                            viewportHeightRef[0] = size.height
+                        }
+                    }
+                    .then(
+                        if (selectedTab == BottomNavTab.Terminal) {
+                            Modifier.pointerInput(Unit) {
+                                detectSingleFingerTap {
+                                    setImeAllowShow()
+                                    coroutineScope.launch {
+                                        listState.animateScrollToItem(latestLineCount)
+                                        focusTrigger++
+                                    }
                                 }
                             }
-                        }
-                    } else {
-                        Modifier
-                    },
-                ),
-        ) {
-            if (selectedTab == BottomNavTab.Terminal) {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(
-                        top = statusBarTop + 4.dp,
-                        bottom = 8.dp,
+                        } else {
+                            Modifier
+                        },
                     ),
-                ) {
-                    items(
-                        items = lines,
-                        key = { it.id },
-                        contentType = { "terminal_output" },
-                    ) { line ->
-                        TerminalOutputRow(
-                            line = line,
-                            textStyle = sharedTextStyle,
-                            rowHeight = rowHeightDp,
-                            horizontalPadding = textHorizontalMargin,
-                        )
-                    }
-
-                    item(
-                        key = ACTIVE_PROMPT_KEY,
-                        contentType = "terminal_prompt",
+            ) {
+                if (selectedTab == BottomNavTab.Terminal) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            top = statusBarTop + 4.dp,
+                            bottom = 8.dp,
+                        ),
                     ) {
-                        TerminalActivePromptBox(
-                            value = commandText,
-                            onValueChange = { commandText = it },
-                            onSubmit = submitCurrentCommand,
-                            initialAutoFocusDoneRef = initialAutoFocusDoneRef,
-                            focusTrigger = focusTrigger,
-                            onRequestShowImeWindowMode = setImeAllowShow,
-                            textStyle = sharedTextStyle,
-                            cellWidth = cellWidthDp,
-                            rowHeight = rowHeightDp,
-                            outerHorizontalPadding = promptOuterMargin,
-                            innerHorizontalPadding = promptInnerPadding,
-                        )
+                        items(
+                            items = lines,
+                            key = { it.id },
+                            contentType = { "terminal_output" },
+                        ) { line ->
+                            TerminalOutputRow(
+                                line = line,
+                                textStyle = sharedTextStyle,
+                                rowHeight = rowHeightDp,
+                                horizontalPadding = textHorizontalMargin,
+                            )
+                        }
+
+                        item(
+                            key = ACTIVE_PROMPT_KEY,
+                            contentType = "terminal_prompt",
+                        ) {
+                            TerminalActivePromptBox(
+                                value = commandText,
+                                onValueChange = { commandText = it },
+                                onSubmit = submitCurrentCommand,
+                                initialAutoFocusDoneRef = initialAutoFocusDoneRef,
+                                focusTrigger = focusTrigger,
+                                onRequestShowImeWindowMode = setImeAllowShow,
+                                textStyle = sharedTextStyle,
+                                cellWidth = cellWidthDp,
+                                rowHeight = rowHeightDp,
+                                outerHorizontalPadding = promptOuterMargin,
+                                innerHorizontalPadding = promptInnerPadding,
+                            )
+                        }
                     }
+                } else {
+                    ToolsMockPlaceholder(
+                        textStyle = sharedTextStyle,
+                        topPadding = statusBarTop + 8.dp,
+                        horizontalPadding = textHorizontalMargin,
+                    )
                 }
-            } else {
-                ToolsMockPlaceholder(
-                    textStyle = sharedTextStyle,
-                    topPadding = statusBarTop + 8.dp,
-                    horizontalPadding = textHorizontalMargin,
+            }
+
+            // 虚拟键盘始终显示于终端页底端：弹出输入法时紧贴键盘，收起时稳稳停在底部导航正上方
+            if (selectedTab == BottomNavTab.Terminal) {
+                VirtualKeyboardBar(
+                    config = keyboardConfig,
+                    activeModifiers = activeModifiers,
+                    onKeyPress = handleVirtualKeyPress,
+                    modifier = Modifier.padding(top = 4.dp),
                 )
             }
         }
 
-        // 底部 Dock：弹出输入法隐藏导航仅显示虚拟键盘；收起时虚拟键盘叠加在导航之上
-        TerminalBottomDock(
-            selectedTab = selectedTab,
-            keyboardConfig = keyboardConfig,
-            activeModifiers = activeModifiers,
-            sessionNumber = sessionNumber,
-            navBarBottomInset = navBarBottom,
-            bottomExtraMargin = bottomExtraMargin,
-            onKeyPress = handleVirtualKeyPress,
-            onSessionClick = {
-                sessionNumber = if (sessionNumber >= 3) 1 else sessionNumber + 1
-            },
-            onSelectTab = { tab ->
-                selectedTab = tab
-                if (tab == BottomNavTab.Tools) {
-                    focusManager.clearFocus(force = true)
-                    keyboardController?.hide()
-                    setImeLockedHidden()
-                }
-            },
-            onKeyboardSettingsClick = {
-                focusManager.clearFocus(force = true)
-                keyboardController?.hide()
-                setImeLockedHidden()
-                showKeyboardSettings = true
-            },
-            onImeHidden = {
-                focusManager.clearFocus(force = true)
-                setImeLockedHidden()
-            },
-        )
-    }
-
-    if (showKeyboardSettings) {
-        KeyboardSettingsDialog(
-            currentConfig = keyboardConfig,
-            onDismiss = { showKeyboardSettings = false },
-            onSave = { updatedConfig ->
-                keyboardConfig = updatedConfig
-                showKeyboardSettings = false
-            },
-        )
+        // 顶层：主窗口内半屏键盘设置弹窗（支持点击遮罩、返回键及跟手下拉收起，且准确避让小白条）
+        if (showKeyboardSettings) {
+            KeyboardSettingsOverlay(
+                currentConfig = keyboardConfig,
+                onDismiss = { showKeyboardSettings = false },
+                onSave = { updatedConfig ->
+                    keyboardConfig = updatedConfig
+                    VirtualKeyboardPrefs.save(context, updatedConfig)
+                    showKeyboardSettings = false
+                },
+            )
+        }
     }
 }
 

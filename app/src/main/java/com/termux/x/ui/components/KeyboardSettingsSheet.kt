@@ -1,9 +1,17 @@
 package com.termux.x.ui.components
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -26,10 +34,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,36 +51,44 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.termux.x.ui.model.KeyCategory
 import com.termux.x.ui.model.KeyboardLayoutMode
 import com.termux.x.ui.model.VirtualKeyboardConfig
 import com.termux.x.ui.theme.LeafGreenDarkColors
+import kotlinx.coroutines.launch
 
-private val SheetScrimColor = Color(0x99000000)
 private val SheetPreviewWellBg = Color(0xFF0C0E0C)
 private val SheetTrackBg = Color(0xFF1B1F19)
 private val SheetChipIdleBg = Color(0xFF1D221B)
 private val SheetKeyBorderIdle = Color(0xFF3E473A)
 
 /**
- * 半屏底部弹窗式「键盘设置」（复刻 IMG_20261205_182024.jpg 与 IMG_20261205_182110.jpg）：
- * - 上半部分采用半透明暗色背景遮盖终端画面，点击遮罩关闭；
- * - 更改布局逻辑：先点击「当前布局」中的某个现有按键槽位选中，再点击「可用按键」中的目标按键即可替换。
+ * 主窗口内覆盖式半屏底部弹窗「键盘设置」（复刻 IMG_20261205_182024.jpg 与 IMG_20261205_182110.jpg）：
+ * - 直接运行在 Activity 窗口内，准确应用 navigationBarsPadding 保证底部「保存布局」按钮永远在小白条安全区之上轻松可点；
+ * - 上半部分采用半透明暗色背景遮盖，点击遮罩、按返回键或向下拖动面板均可跟手收起；
+ * - 更改布局逻辑：先点「当前布局」中的某个现有按键槽位选中，再点「可用按键」中的目标按键即可替换；
+ * - 点击「恢复默认」同步重置布局模式、默认 8 键、选中槽位及可用按键分类回「常用」。
  */
 @Composable
-fun KeyboardSettingsDialog(
+fun KeyboardSettingsOverlay(
     currentConfig: VirtualKeyboardConfig,
     onDismiss: () -> Unit,
     onSave: (VirtualKeyboardConfig) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     var draftLayoutMode by remember(currentConfig) { mutableStateOf(currentConfig.layoutMode) }
     var draftKeys by remember(currentConfig) { mutableStateOf(currentConfig.keys.toList()) }
@@ -82,256 +100,352 @@ fun KeyboardSettingsDialog(
     val scrimInteraction = remember { MutableInteractionSource() }
     val sheetInteraction = remember { MutableInteractionSource() }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false,
-            dismissOnBackPress = true,
-            dismissOnClickOutside = true,
-        ),
+    val density = LocalDensity.current
+    val coroutineScope = rememberCoroutineScope()
+    val dismissThresholdPx = with(density) { 88.dp.toPx() }
+    var sheetHeightPx by remember { mutableIntStateOf(with(density) { 520.dp.toPx().toInt() }) }
+
+    // 初始从底部滑入，支持跟手下拉收起与弹回
+    val offsetY = remember { Animatable(with(density) { 520.dp.toPx() }) }
+    var isClosing by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        offsetY.animateTo(
+            targetValue = 0f,
+            animationSpec = tween(durationMillis = 200),
+        )
+    }
+
+    fun animateDismiss(afterDismiss: () -> Unit = onDismiss) {
+        if (isClosing) return
+        isClosing = true
+        coroutineScope.launch {
+            offsetY.animateTo(
+                targetValue = sheetHeightPx.toFloat().coerceAtLeast(1f),
+                animationSpec = tween(durationMillis = 170),
+            )
+            afterDismiss()
+        }
+    }
+
+    fun settleDrag(velocityY: Float) {
+        if (offsetY.value > dismissThresholdPx || velocityY > 750f) {
+            animateDismiss()
+        } else {
+            coroutineScope.launch {
+                offsetY.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMedium,
+                    ),
+                )
+            }
+        }
+    }
+
+    BackHandler(enabled = !isClosing) {
+        animateDismiss()
+    }
+
+    val nestedScrollConnection = remember(dismissThresholdPx) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                // 如果面板已经下拉了一段距离，优先消费向上滑动把面板拖回原位
+                if (available.y < 0f && offsetY.value > 0f) {
+                    val newOffset = (offsetY.value + available.y).coerceAtLeast(0f)
+                    val consumedY = newOffset - offsetY.value
+                    coroutineScope.launch { offsetY.snapTo(newOffset) }
+                    return Offset(0f, consumedY)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset {
+                // 内部可用按键列表滑到顶后继续下拉，无缝接管为跟手下拉收起面板
+                if (available.y > 0f && source == NestedScrollSource.UserInput) {
+                    val newOffset = (offsetY.value + available.y).coerceAtLeast(0f)
+                    coroutineScope.launch { offsetY.snapTo(newOffset) }
+                    return Offset(0f, available.y)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (offsetY.value > 0f) {
+                    settleDrag(available.y)
+                    return available
+                }
+                return Velocity.Zero
+            }
+        }
+    }
+
+    val dragState = rememberDraggableState { delta ->
+        val next = (offsetY.value + delta).coerceAtLeast(0f)
+        coroutineScope.launch { offsetY.snapTo(next) }
+    }
+
+    val scrimAlpha = (1f - (offsetY.value / sheetHeightPx.toFloat().coerceAtLeast(1f)))
+        .coerceIn(0f, 1f) * 0.60f
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = scrimAlpha))
+            .clickable(
+                interactionSource = scrimInteraction,
+                indication = null,
+                onClick = { animateDismiss() },
+            ),
+        contentAlignment = Alignment.BottomCenter,
     ) {
-        Box(
+        Column(
             modifier = Modifier
-                .fillMaxSize()
-                .background(SheetScrimColor)
+                .fillMaxWidth()
+                .onSizeChanged { size ->
+                    if (size.height > 0) sheetHeightPx = size.height
+                }
+                .graphicsLayer {
+                    translationY = offsetY.value
+                }
+                .clip(sheetShape)
+                .background(LeafGreenDarkColors.TerminalBackground)
+                .border(
+                    width = 1.dp,
+                    color = LeafGreenDarkColors.SurfaceContainer,
+                    shape = sheetShape,
+                )
+                .nestedScroll(nestedScrollConnection)
+                .draggable(
+                    state = dragState,
+                    orientation = Orientation.Vertical,
+                    onDragStopped = { velocity -> settleDrag(velocity) },
+                )
                 .clickable(
-                    interactionSource = scrimInteraction,
+                    interactionSource = sheetInteraction,
                     indication = null,
-                    onClick = onDismiss,
-                ),
-            contentAlignment = Alignment.BottomCenter,
+                    onClick = {},
+                )
+                // 准确避让底部系统小白条/三键导航，并加 16dp 留白保证「保存布局」轻松可触控
+                .navigationBarsPadding()
+                .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 16.dp),
         ) {
-            Column(
+            // 顶部下拉把手指示条
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(sheetShape)
-                    .background(LeafGreenDarkColors.TerminalBackground)
-                    .border(
-                        width = 1.dp,
-                        color = LeafGreenDarkColors.SurfaceContainer,
-                        shape = sheetShape,
-                    )
-                    // 拦截弹窗内部点击，防止穿透到遮罩关闭
-                    .clickable(
-                        interactionSource = sheetInteraction,
-                        indication = null,
-                        onClick = {},
-                    )
-                    .navigationBarsPadding()
-                    .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 14.dp),
+                    .padding(vertical = 4.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                // 顶部极简半屏把手指示条
-                Box(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .width(36.dp)
-                            .height(3.dp)
-                            .clip(CircleShape)
-                            .background(LeafGreenDarkColors.SurfaceContainer),
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // 顶部标题栏：键盘设置 + 恢复默认
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = "键盘设置",
-                        style = TextStyle(
-                            color = LeafGreenDarkColors.TextPrimary,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            platformStyle = PlatformTextStyle(includeFontPadding = false),
-                        ),
-                    )
-
-                    val resetInteraction = remember { MutableInteractionSource() }
-                    Row(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .clickable(
-                                interactionSource = resetInteraction,
-                                indication = null,
-                            ) {
-                                draftKeys = VirtualKeyboardConfig.DEFAULT_KEYS
-                                selectedSlotIndex = 0
-                            }
-                            .padding(horizontal = 6.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        ResetArrowIcon(
-                            color = LeafGreenDarkColors.TextSecondary,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Text(
-                            text = "恢复默认",
-                            style = TextStyle(
-                                color = LeafGreenDarkColors.TextSecondary,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 13.sp,
-                                platformStyle = PlatformTextStyle(includeFontPadding = false),
-                            ),
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                // 单行布局 / 双行布局 分段切换胶囊
-                LayoutModeSegmentedToggle(
-                    selectedMode = draftLayoutMode,
-                    onSelectMode = { draftLayoutMode = it },
-                )
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                // 当前布局预览与槽位点击选中区
-                Text(
-                    text = "当前布局",
-                    style = TextStyle(
-                        color = LeafGreenDarkColors.TextPrimary,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 13.sp,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                    ),
-                )
-
-                Spacer(modifier = Modifier.height(6.dp))
-
-                CurrentLayoutPreviewGrid(
-                    layoutMode = draftLayoutMode,
-                    keys = draftKeys,
-                    selectedSlotIndex = selectedSlotIndex,
-                    onSelectSlot = { index -> selectedSlotIndex = index },
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                // 选中状态提示行：↳ ESC 已选中，请选择替换按键
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "↳  ",
-                        style = TextStyle(
-                            color = LeafGreenDarkColors.CommandHighlight,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp,
-                            platformStyle = PlatformTextStyle(includeFontPadding = false),
-                        ),
-                    )
-                    Text(
-                        text = selectedKeyLabel,
-                        style = TextStyle(
-                            color = LeafGreenDarkColors.CommandHighlight,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            platformStyle = PlatformTextStyle(includeFontPadding = false),
-                        ),
-                    )
-                    Text(
-                        text = "  已选中，请选择替换按键",
-                        style = TextStyle(
-                            color = LeafGreenDarkColors.TextSecondary,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp,
-                            platformStyle = PlatformTextStyle(includeFontPadding = false),
-                        ),
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // 分隔线
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(1.dp)
-                        .background(LeafGreenDarkColors.SurfaceContainer),
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // 可用按键分类选择区
-                Text(
-                    text = "可用按键",
-                    style = TextStyle(
-                        color = LeafGreenDarkColors.TextPrimary,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 13.sp,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                    ),
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                KeyCategoryTabs(
-                    selectedCategory = selectedCategory,
-                    onSelectCategory = { selectedCategory = it },
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // 可用按键 4 列网格（点击即替换当前选中槽位）
-                AvailableKeysGrid(
-                    keys = selectedCategory.keys,
-                    highlightedKey = selectedKeyLabel,
-                    onPickKey = { replacementKey ->
-                        if (selectedSlotIndex in draftKeys.indices) {
-                            draftKeys = draftKeys.toMutableList().apply {
-                                this[selectedSlotIndex] = replacementKey
-                            }
-                        }
-                    },
-                )
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                // 底部保存布局主按钮
-                val saveInteraction = remember { MutableInteractionSource() }
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(44.dp)
+                        .width(38.dp)
+                        .height(4.dp)
                         .clip(CircleShape)
-                        .background(LeafGreenDarkColors.SurfaceContainer)
-                        .border(width = 1.dp, color = LeafGreenDarkColors.PrimaryGreen, shape = CircleShape)
+                        .background(LeafGreenDarkColors.TextSecondary.copy(alpha = 0.45f)),
+                )
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // 顶部标题栏：键盘设置 + 恢复默认
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "键盘设置",
+                    style = TextStyle(
+                        color = LeafGreenDarkColors.TextPrimary,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
+                )
+
+                val resetInteraction = remember { MutableInteractionSource() }
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
                         .clickable(
-                            interactionSource = saveInteraction,
+                            interactionSource = resetInteraction,
                             indication = null,
                         ) {
-                            onSave(
-                                VirtualKeyboardConfig(
-                                    layoutMode = draftLayoutMode,
-                                    keys = draftKeys,
-                                ),
-                            )
-                        },
-                    contentAlignment = Alignment.Center,
+                            draftLayoutMode = KeyboardLayoutMode.SingleRow
+                            draftKeys = VirtualKeyboardConfig.DEFAULT_KEYS
+                            selectedSlotIndex = 0
+                            selectedCategory = KeyCategory.Common
+                        }
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
+                    ResetArrowIcon(
+                        color = LeafGreenDarkColors.TextSecondary,
+                        modifier = Modifier.size(14.dp),
+                    )
                     Text(
-                        text = "保存布局",
+                        text = "恢复默认",
                         style = TextStyle(
-                            color = LeafGreenDarkColors.CommandHighlight,
+                            color = LeafGreenDarkColors.TextSecondary,
                             fontFamily = FontFamily.Monospace,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Medium,
+                            fontSize = 13.sp,
                             platformStyle = PlatformTextStyle(includeFontPadding = false),
                         ),
                     )
                 }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // 单行布局 / 双行布局 分段切换胶囊
+            LayoutModeSegmentedToggle(
+                selectedMode = draftLayoutMode,
+                onSelectMode = { draftLayoutMode = it },
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // 当前布局预览与槽位点击选中区
+            Text(
+                text = "当前布局",
+                style = TextStyle(
+                    color = LeafGreenDarkColors.TextPrimary,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 13.sp,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
+            )
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            CurrentLayoutPreviewGrid(
+                layoutMode = draftLayoutMode,
+                keys = draftKeys,
+                selectedSlotIndex = selectedSlotIndex,
+                onSelectSlot = { index -> selectedSlotIndex = index },
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // 选中状态提示行：↳ ESC 已选中，请选择替换按键
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "↳  ",
+                    style = TextStyle(
+                        color = LeafGreenDarkColors.CommandHighlight,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
+                )
+                Text(
+                    text = selectedKeyLabel,
+                    style = TextStyle(
+                        color = LeafGreenDarkColors.CommandHighlight,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
+                )
+                Text(
+                    text = "  已选中，请选择替换按键",
+                    style = TextStyle(
+                        color = LeafGreenDarkColors.TextSecondary,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(LeafGreenDarkColors.SurfaceContainer),
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Text(
+                text = "可用按键",
+                style = TextStyle(
+                    color = LeafGreenDarkColors.TextPrimary,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 13.sp,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            KeyCategoryTabs(
+                selectedCategory = selectedCategory,
+                onSelectCategory = { selectedCategory = it },
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // 可用按键 4 列网格（点击即替换当前选中槽位）
+            AvailableKeysGrid(
+                category = selectedCategory,
+                highlightedKey = selectedKeyLabel,
+                onPickKey = { replacementKey ->
+                    if (selectedSlotIndex in draftKeys.indices) {
+                        draftKeys = draftKeys.toMutableList().apply {
+                            this[selectedSlotIndex] = replacementKey
+                        }
+                    }
+                },
+            )
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // 底部保存布局主按钮
+            val saveInteraction = remember { MutableInteractionSource() }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(46.dp)
+                    .clip(CircleShape)
+                    .background(LeafGreenDarkColors.SurfaceContainer)
+                    .border(width = 1.dp, color = LeafGreenDarkColors.PrimaryGreen, shape = CircleShape)
+                    .clickable(
+                        interactionSource = saveInteraction,
+                        indication = null,
+                    ) {
+                        val updated = VirtualKeyboardConfig(
+                            layoutMode = draftLayoutMode,
+                            keys = draftKeys,
+                        )
+                        animateDismiss { onSave(updated) }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "保存布局",
+                    style = TextStyle(
+                        color = LeafGreenDarkColors.CommandHighlight,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
+                )
             }
         }
     }
@@ -542,12 +656,17 @@ private fun KeyCategoryTabs(
 
 @Composable
 private fun AvailableKeysGrid(
-    keys: List<String>,
+    category: KeyCategory,
     highlightedKey: String,
     onPickKey: (String) -> Unit,
 ) {
-    val rows = remember(keys) { keys.chunked(4) }
+    val rows = remember(category) { category.keys.chunked(4) }
     val scrollState = rememberScrollState()
+
+    // 切换分类或恢复默认时重置网格滚动位置到顶部
+    LaunchedEffect(category) {
+        scrollState.scrollTo(0)
+    }
 
     Column(
         modifier = Modifier
