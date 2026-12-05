@@ -95,6 +95,28 @@ object TerminalMockData {
     }
 
     /**
+     * 文件工具「终端」操作进入指定目录后的标准输出行（复刻 08-终端.png：$ pwd + 真实绝对路径）。
+     */
+    fun directoryJumpLines(
+        targetRealPath: String,
+        startId: Long,
+    ): List<TerminalLine> = listOf(
+        TerminalLine(
+            id = startId,
+            annotatedText = buildTerminalAnnotated(
+                TerminalSegment("$ "),
+                TerminalSegment("pwd", TerminalTone.Command),
+            ),
+        ),
+        TerminalLine(
+            id = startId + 1,
+            annotatedText = buildTerminalAnnotated(
+                TerminalSegment(targetRealPath),
+            ),
+        ),
+    )
+
+    /**
      * 静态 UI 模拟输出：仅用于演示界面交互，不含真实终端业务逻辑。
      */
     fun simulateCommand(
@@ -102,6 +124,7 @@ object TerminalMockData {
         startId: Long,
         columns: Int,
         rows: Int,
+        workingDir: String = FileToolMockData.REAL_HOME_PATH,
     ): List<TerminalLine>? {
         val cmd = rawCommand.trim()
         if (cmd.equals("clear", ignoreCase = true)) {
@@ -171,7 +194,7 @@ object TerminalMockData {
                 )
             }
             cmd == "pwd" -> {
-                result += line(TerminalSegment("/data/data/com.termux/files/home"))
+                result += line(TerminalSegment(workingDir))
             }
             cmd == "whoami" -> {
                 result += line(TerminalSegment("u0_a206"))

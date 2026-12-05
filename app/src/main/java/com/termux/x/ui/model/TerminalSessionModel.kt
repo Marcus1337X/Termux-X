@@ -6,6 +6,7 @@ import androidx.compose.runtime.Immutable
 data class TerminalSessionState(
     val id: Long,
     val name: String = DEFAULT_SESSION_NAME,
+    val workingDir: String = FileToolMockData.REAL_HOME_PATH,
     val lines: List<TerminalLine> = TerminalMockData.initialWelcomeLines(),
     val commandText: String = "",
     val nextLineId: Long = 1000L,

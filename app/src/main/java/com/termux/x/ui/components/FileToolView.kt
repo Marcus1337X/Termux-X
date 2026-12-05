@@ -37,7 +37,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -65,8 +64,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.termux.x.ui.model.FileActionAvailability
 import com.termux.x.ui.model.FileEntryType
 import com.termux.x.ui.model.FileNode
+import com.termux.x.ui.model.FileOperation
 import com.termux.x.ui.model.FileToolMockData
 import com.termux.x.ui.model.FileToolSection
 import com.termux.x.ui.model.FileViewMode
@@ -75,56 +76,60 @@ import com.termux.x.ui.theme.LeafGreenDarkColors
 // 基于现有 LeafGreenDarkColors 派生的低对比度卡片与分隔层级（不硬编码外部主题色）
 private val FileCardSurfaceIdle = LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.40f)
 private val FileCardBorderIdle = LeafGreenDarkColors.TextSecondary.copy(alpha = 0.22f)
+private val FileActionDisabledBg = LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.22f)
+private val FileActionDisabledColor = LeafGreenDarkColors.TextSecondary.copy(alpha = 0.34f)
 private val FilePathBarBg = LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.55f)
 private val FileSelectionUncheckedDot = LeafGreenDarkColors.TextSecondary.copy(alpha = 0.50f)
 private val FileDeleteAccent = Color(0xFFE3A19B)
 
 /**
- * Termux 文件工具主界面（参考 ui/tool-file/ 全部 8 张截图与基础操作逻辑.txt 还原）。
- * 统一继承 Leaf Green Dark 配色，实现目录/项目双模式、列表/4列网格浏览、长按多选与新建入口。
+ * Termux 文件工具主界面（参考 ui/tool-file/ 全部截图与操作执行规则.txt 还原）。
+ * 统一继承 Leaf Green Dark 配色，实现目录/项目双模式、列表/4列网格浏览、长按多选与全部八项操作可用性控制。
  */
 @Composable
 fun FileToolScreen(
     section: FileToolSection,
-    directoryTree: List<FileNode>,
-    projectTree: List<FileNode>,
+    homeTree: List<FileNode>,
     directoryPath: List<String>,
     projectPath: List<String>,
+    selectedIds: Set<String>,
     onDirectoryPathChange: (List<String>) -> Unit,
     onProjectPathChange: (List<String>) -> Unit,
+    onSelectedIdsChange: (Set<String>) -> Unit,
     onRequestCreateEntry: (isProjectRootOnly: Boolean) -> Unit,
+    onFileOperation: (operation: FileOperation, parentHomeSegments: List<String>, selectedNodes: List<FileNode>) -> Unit,
     statusBarTopPadding: Dp,
     modifier: Modifier = Modifier,
 ) {
     var viewMode by remember { mutableStateOf(FileViewMode.List) }
-    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-
     val haptic = LocalHapticFeedback.current
 
-    // 切换目录 / 项目模式时自动清除选中状态
-    LaunchedEffect(section) {
-        selectedIds = emptySet()
-    }
-
-    val currentPathSegments = when (section) {
+    val currentSectionSegments = when (section) {
         FileToolSection.Directory -> directoryPath
         FileToolSection.Project -> projectPath
     }
-    val currentTree = when (section) {
-        FileToolSection.Directory -> directoryTree
-        FileToolSection.Project -> projectTree
+    val currentHomeSegments = remember(section, currentSectionSegments) {
+        FileToolMockData.toHomeSegments(section, currentSectionSegments)
     }
-    val currentEntries = remember(currentTree, currentPathSegments) {
-        FileToolMockData.resolveNodes(currentTree, currentPathSegments)
+    val currentEntries = remember(homeTree, currentHomeSegments) {
+        FileToolMockData.resolveNodes(homeTree, currentHomeSegments)
     }
-    val isSelectionMode = selectedIds.isNotEmpty()
-    val isProjectRoot = section == FileToolSection.Project && currentPathSegments.isEmpty()
 
-    val displayPath = remember(section, currentPathSegments) {
-        if (currentPathSegments.isEmpty()) {
+    // 过滤已失效 ID，保证所选节点始终与当前目录视图一致
+    val selectedNodes = remember(currentEntries, selectedIds) {
+        if (selectedIds.isEmpty()) emptyList() else currentEntries.filter { it.id in selectedIds }
+    }
+    val isSelectionMode = selectedNodes.isNotEmpty()
+    val isProjectRoot = FileToolMockData.isProjectStorageRoot(currentHomeSegments)
+    val availability = remember(selectedNodes, currentHomeSegments) {
+        FileToolMockData.computeActionAvailability(selectedNodes, currentHomeSegments)
+    }
+
+    val displayPath = remember(section, currentSectionSegments) {
+        if (currentSectionSegments.isEmpty()) {
             section.rootDisplayPath
         } else {
-            section.rootDisplayPath + "/" + currentPathSegments.joinToString("/")
+            section.rootDisplayPath + "/" + currentSectionSegments.joinToString("/")
         }
     }
 
@@ -158,18 +163,15 @@ fun FileToolScreen(
     }
 
     fun toggleSelectItem(id: String) {
-        selectedIds = if (id in selectedIds) {
-            selectedIds - id
-        } else {
-            selectedIds + id
-        }
+        val next = if (id in selectedIds) selectedIds - id else selectedIds + id
+        onSelectedIdsChange(next)
     }
 
     // 返回键逻辑：优先退出选择模式 -> 未选择时返回上一级目录
-    BackHandler(enabled = isSelectionMode || currentPathSegments.isNotEmpty()) {
+    BackHandler(enabled = isSelectionMode || currentSectionSegments.isNotEmpty()) {
         when {
-            isSelectionMode -> selectedIds = emptySet()
-            currentPathSegments.isNotEmpty() -> navigateUp()
+            isSelectionMode -> onSelectedIdsChange(emptySet())
+            currentSectionSegments.isNotEmpty() -> navigateUp()
         }
     }
 
@@ -179,130 +181,134 @@ fun FileToolScreen(
             .background(LeafGreenDarkColors.TerminalBackground)
             .padding(top = statusBarTopPadding + 8.dp),
     ) {
-            // 顶部标题栏：文件 ○ 目录 / 文件 ○ 项目 + 右上角列表/网格切换
-            FileToolTopHeader(
-                sectionTitle = section.title,
-                viewMode = viewMode,
-                onToggleViewMode = {
-                    viewMode = if (viewMode == FileViewMode.List) {
-                        FileViewMode.Grid
-                    } else {
-                        FileViewMode.List
-                    }
-                },
-            )
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // 路径栏：~/home 或 ~/project-storage，随目录层级变化，子目录点击返回上一级
-            FilePathBar(
-                section = section,
-                displayPath = displayPath,
-                canNavigateUp = currentPathSegments.isNotEmpty(),
-                onClick = {
-                    if (isSelectionMode) {
-                        selectedIds = emptySet()
-                    } else if (currentPathSegments.isNotEmpty()) {
-                        navigateUp()
-                    }
-                },
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // 中部文件浏览区（点击列表/网格空白处立即退出选择模式）
-            val blankAreaInteraction = remember { MutableInteractionSource() }
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .clickable(
-                        interactionSource = blankAreaInteraction,
-                        indication = null,
-                        enabled = isSelectionMode,
-                        onClick = { selectedIds = emptySet() },
-                    ),
-            ) {
-                if (currentEntries.isEmpty()) {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = "空目录",
-                            style = TextStyle(
-                                color = LeafGreenDarkColors.TextSecondary,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 13.sp,
-                                platformStyle = PlatformTextStyle(includeFontPadding = false),
-                            ),
-                        )
-                    }
-                } else if (viewMode == FileViewMode.List) {
-                    FileListContent(
-                        entries = currentEntries,
-                        isSelectionMode = isSelectionMode,
-                        selectedIds = selectedIds,
-                        onItemClick = { node ->
-                            if (isSelectionMode) {
-                                toggleSelectItem(node.id)
-                            } else if (node.isDirectory) {
-                                enterDirectory(node.name)
-                            }
-                        },
-                        onItemLongClick = { node ->
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            if (!isSelectionMode) {
-                                selectedIds = setOf(node.id)
-                            } else {
-                                toggleSelectItem(node.id)
-                            }
-                        },
-                    )
+        // 顶部标题栏：文件 ○ 目录 / 文件 ○ 项目 + 右上角列表/网格切换
+        FileToolTopHeader(
+            sectionTitle = section.title,
+            viewMode = viewMode,
+            onToggleViewMode = {
+                viewMode = if (viewMode == FileViewMode.List) {
+                    FileViewMode.Grid
                 } else {
-                    FileGridContent(
-                        entries = currentEntries,
-                        isSelectionMode = isSelectionMode,
-                        selectedIds = selectedIds,
-                        onItemClick = { node ->
-                            if (isSelectionMode) {
-                                toggleSelectItem(node.id)
-                            } else if (node.isDirectory) {
-                                enterDirectory(node.name)
-                            }
-                        },
-                        onItemLongClick = { node ->
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            if (!isSelectionMode) {
-                                selectedIds = setOf(node.id)
-                            } else {
-                                toggleSelectItem(node.id)
-                            }
-                        },
+                    FileViewMode.List
+                }
+            },
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // 路径栏：~/home 或 ~/project-storage，随目录层级变化，子目录点击返回上一级
+        FilePathBar(
+            section = section,
+            displayPath = displayPath,
+            canNavigateUp = currentSectionSegments.isNotEmpty(),
+            onClick = {
+                if (isSelectionMode) {
+                    onSelectedIdsChange(emptySet())
+                } else if (currentSectionSegments.isNotEmpty()) {
+                    navigateUp()
+                }
+            },
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // 中部文件浏览区（点击列表/网格空白处立即退出选择模式）
+        val blankAreaInteraction = remember { MutableInteractionSource() }
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .clickable(
+                    interactionSource = blankAreaInteraction,
+                    indication = null,
+                    enabled = isSelectionMode,
+                    onClick = { onSelectedIdsChange(emptySet()) },
+                ),
+        ) {
+            if (currentEntries.isEmpty()) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "空目录",
+                        style = TextStyle(
+                            color = LeafGreenDarkColors.TextSecondary,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 13.sp,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
                     )
                 }
-            }
-
-            // 底部控制区：选择模式显示控制行 + 双排 8 操作栏；正常模式上方显示导航/新建图标组、下方显示「文件」快捷工具栏
-            if (isSelectionMode) {
-                FileSelectionBottomPanel(
-                    selectedCount = selectedIds.size,
-                    onSelectAll = {
-                        selectedIds = currentEntries.map { it.id }.toSet()
+            } else if (viewMode == FileViewMode.List) {
+                FileListContent(
+                    entries = currentEntries,
+                    isSelectionMode = isSelectionMode,
+                    selectedIds = selectedIds,
+                    onItemClick = { node ->
+                        if (isSelectionMode) {
+                            toggleSelectItem(node.id)
+                        } else if (node.isDirectory) {
+                            enterDirectory(node.name)
+                        }
                     },
-                    onCancel = {
-                        selectedIds = emptySet()
+                    onItemLongClick = { node ->
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        if (!isSelectionMode) {
+                            onSelectedIdsChange(setOf(node.id))
+                        } else {
+                            toggleSelectItem(node.id)
+                        }
                     },
                 )
             } else {
-                FileNormalBottomBar(
-                    inSubDirectory = currentPathSegments.isNotEmpty(),
-                    onReturnRootClick = { navigateToRoot() },
-                    onReturnUpClick = { navigateUp() },
-                    onCreateClick = { onRequestCreateEntry(isProjectRoot) },
+                FileGridContent(
+                    entries = currentEntries,
+                    isSelectionMode = isSelectionMode,
+                    selectedIds = selectedIds,
+                    onItemClick = { node ->
+                        if (isSelectionMode) {
+                            toggleSelectItem(node.id)
+                        } else if (node.isDirectory) {
+                            enterDirectory(node.name)
+                        }
+                    },
+                    onItemLongClick = { node ->
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        if (!isSelectionMode) {
+                            onSelectedIdsChange(setOf(node.id))
+                        } else {
+                            toggleSelectItem(node.id)
+                        }
+                    },
                 )
             }
         }
+
+        // 底部控制区：选择模式显示控制行 + 双排 8 操作栏；正常模式上方显示导航/新建图标组、下方显示「文件」快捷工具栏
+        if (isSelectionMode) {
+            FileSelectionBottomPanel(
+                selectedCount = selectedNodes.size,
+                availability = availability,
+                onSelectAll = {
+                    onSelectedIdsChange(currentEntries.map { it.id }.toSet())
+                },
+                onCancel = {
+                    onSelectedIdsChange(emptySet())
+                },
+                onOperationClick = { op ->
+                    onFileOperation(op, currentHomeSegments, selectedNodes)
+                },
+            )
+        } else {
+            FileNormalBottomBar(
+                inSubDirectory = currentSectionSegments.isNotEmpty(),
+                onReturnRootClick = { navigateToRoot() },
+                onReturnUpClick = { navigateUp() },
+                onCreateClick = { onRequestCreateEntry(isProjectRoot) },
+            )
+        }
+    }
 }
 
 @Composable
@@ -786,13 +792,15 @@ private fun FloatingIconActionButton(
 }
 
 /**
- * 选择模式底部控制行 + 双排 8 项操作栏（复刻 05~08.png；操作按钮本阶段仅作 UI 还原）。
+ * 选择模式底部控制行 + 双排 8 项操作栏（复刻 01-操作状态.png，严格区分启用/禁用状态）。
  */
 @Composable
 private fun FileSelectionBottomPanel(
     selectedCount: Int,
+    availability: FileActionAvailability,
     onSelectAll: () -> Unit,
     onCancel: () -> Unit,
+    onOperationClick: (FileOperation) -> Unit,
 ) {
     val selectAllInteraction = remember { MutableInteractionSource() }
     val cancelInteraction = remember { MutableInteractionSource() }
@@ -900,17 +908,37 @@ private fun FileSelectionBottomPanel(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            SelectionActionCard(label = "压缩", modifier = Modifier.weight(1f)) {
-                OpCompressIcon(LeafGreenDarkColors.CommandHighlight, Modifier.size(19.dp))
+            SelectionActionCard(
+                label = "压缩",
+                enabled = availability.compress,
+                onClick = { onOperationClick(FileOperation.Compress) },
+                modifier = Modifier.weight(1f),
+            ) { iconColor ->
+                OpCompressIcon(iconColor, Modifier.size(19.dp))
             }
-            SelectionActionCard(label = "路径", modifier = Modifier.weight(1f)) {
-                OpPathLinkIcon(LeafGreenDarkColors.CommandHighlight, Modifier.size(19.dp))
+            SelectionActionCard(
+                label = "路径",
+                enabled = availability.path,
+                onClick = { onOperationClick(FileOperation.Path) },
+                modifier = Modifier.weight(1f),
+            ) { iconColor ->
+                OpPathLinkIcon(iconColor, Modifier.size(19.dp))
             }
-            SelectionActionCard(label = "属性", modifier = Modifier.weight(1f)) {
-                OpInfoIcon(LeafGreenDarkColors.CommandHighlight, Modifier.size(19.dp))
+            SelectionActionCard(
+                label = "属性",
+                enabled = availability.properties,
+                onClick = { onOperationClick(FileOperation.Properties) },
+                modifier = Modifier.weight(1f),
+            ) { iconColor ->
+                OpInfoIcon(iconColor, Modifier.size(19.dp))
             }
-            SelectionActionCard(label = "终端", modifier = Modifier.weight(1f)) {
-                OpTerminalBoxIcon(LeafGreenDarkColors.CommandHighlight, Modifier.size(19.dp))
+            SelectionActionCard(
+                label = "终端",
+                enabled = availability.terminal,
+                onClick = { onOperationClick(FileOperation.Terminal) },
+                modifier = Modifier.weight(1f),
+            ) { iconColor ->
+                OpTerminalBoxIcon(iconColor, Modifier.size(19.dp))
             }
         }
 
@@ -919,21 +947,38 @@ private fun FileSelectionBottomPanel(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            SelectionActionCard(label = "复制", modifier = Modifier.weight(1f)) {
-                OpCopyIcon(LeafGreenDarkColors.CommandHighlight, Modifier.size(19.dp))
+            SelectionActionCard(
+                label = "复制",
+                enabled = availability.copy,
+                onClick = { onOperationClick(FileOperation.Copy) },
+                modifier = Modifier.weight(1f),
+            ) { iconColor ->
+                OpCopyIcon(iconColor, Modifier.size(19.dp))
             }
-            SelectionActionCard(label = "移动", modifier = Modifier.weight(1f)) {
-                OpMoveScissorsIcon(LeafGreenDarkColors.CommandHighlight, Modifier.size(19.dp))
+            SelectionActionCard(
+                label = "移动",
+                enabled = availability.move,
+                onClick = { onOperationClick(FileOperation.Move) },
+                modifier = Modifier.weight(1f),
+            ) { iconColor ->
+                OpMoveScissorsIcon(iconColor, Modifier.size(19.dp))
             }
-            SelectionActionCard(label = "命名", modifier = Modifier.weight(1f)) {
-                OpRenamePencilIcon(LeafGreenDarkColors.CommandHighlight, Modifier.size(19.dp))
+            SelectionActionCard(
+                label = "命名",
+                enabled = availability.rename,
+                onClick = { onOperationClick(FileOperation.Rename) },
+                modifier = Modifier.weight(1f),
+            ) { iconColor ->
+                OpRenamePencilIcon(iconColor, Modifier.size(19.dp))
             }
             SelectionActionCard(
                 label = "删除",
-                labelColor = FileDeleteAccent,
+                enabled = availability.delete,
+                isDanger = true,
+                onClick = { onOperationClick(FileOperation.Delete) },
                 modifier = Modifier.weight(1f),
-            ) {
-                OpDeleteTrashIcon(FileDeleteAccent, Modifier.size(19.dp))
+            ) { iconColor ->
+                OpDeleteTrashIcon(iconColor, Modifier.size(19.dp))
             }
         }
     }
@@ -942,28 +987,44 @@ private fun FileSelectionBottomPanel(
 @Composable
 private fun SelectionActionCard(
     label: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    labelColor: Color = LeafGreenDarkColors.TextSecondary,
-    icon: @Composable () -> Unit,
+    isDanger: Boolean = false,
+    icon: @Composable (Color) -> Unit,
 ) {
     val cardShape = remember { RoundedCornerShape(14.dp) }
     val interactionSource = remember { MutableInteractionSource() }
+
+    val iconColor = when {
+        !enabled -> FileActionDisabledColor
+        isDanger -> FileDeleteAccent
+        else -> LeafGreenDarkColors.CommandHighlight
+    }
+    val labelColor = when {
+        !enabled -> FileActionDisabledColor
+        isDanger -> FileDeleteAccent
+        else -> LeafGreenDarkColors.TextSecondary
+    }
+    val bgColor = if (enabled) FileCardSurfaceIdle else FileActionDisabledBg
+    val borderColor = if (enabled) FileCardBorderIdle else FileCardBorderIdle.copy(alpha = 0.55f)
 
     Column(
         modifier = modifier
             .height(54.dp)
             .clip(cardShape)
-            .background(FileCardSurfaceIdle)
-            .border(width = 1.dp, color = FileCardBorderIdle, shape = cardShape)
+            .background(bgColor)
+            .border(width = 1.dp, color = borderColor, shape = cardShape)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
-                onClick = {},
+                enabled = enabled,
+                onClick = onClick,
             ),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        icon()
+        icon(iconColor)
         Spacer(modifier = Modifier.height(5.dp))
         Text(
             text = label,
@@ -993,7 +1054,10 @@ private fun hasValidFileExtension(rawName: String): Boolean {
 
 private fun isValidFolderName(rawName: String): Boolean {
     val trimmed = rawName.trim()
-    return trimmed.isNotEmpty() && trimmed.none { it == '/' || it == '\\' }
+    return trimmed.isNotEmpty() &&
+        trimmed != "." &&
+        trimmed != ".." &&
+        trimmed.none { it == '/' || it == '\\' || it == '\u0000' }
 }
 
 /**
@@ -1005,6 +1069,7 @@ private fun isValidFolderName(rawName: String): Boolean {
 @Composable
 fun CreateFileEntryModal(
     isProjectRootOnly: Boolean,
+    existingNames: Set<String> = emptySet(),
     onRequestShowImeWindowMode: () -> Unit,
     onCancel: () -> Unit,
     onConfirm: (name: String, type: FileEntryType) -> Unit,
@@ -1018,12 +1083,15 @@ fun CreateFileEntryModal(
 
     val trimmedName = nameText.trim()
     val isFileMode = selectedType == FileEntryType.File
-    val isNameValid = if (isFileMode) {
+    val isDuplicate = trimmedName.isNotEmpty() && trimmedName in existingNames
+    val isNameFormatValid = if (isFileMode) {
         hasValidFileExtension(trimmedName)
     } else {
         isValidFolderName(trimmedName)
     }
-    val showMissingExtensionWarning = isFileMode && trimmedName.isNotEmpty() && !isNameValid
+    val isNameValid = isNameFormatValid && !isDuplicate
+    val showMissingExtensionWarning = isFileMode && trimmedName.isNotEmpty() && !isNameFormatValid
+    val showInputErrorBorder = showMissingExtensionWarning || isDuplicate
 
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -1181,7 +1249,7 @@ fun CreateFileEntryModal(
                     .background(LeafGreenDarkColors.InputBackground)
                     .border(
                         width = 1.dp,
-                        color = if (showMissingExtensionWarning) {
+                        color = if (showInputErrorBorder) {
                             FileDeleteAccent.copy(alpha = 0.85f)
                         } else {
                             LeafGreenDarkColors.InputBorder
@@ -1225,7 +1293,18 @@ fun CreateFileEntryModal(
                 )
             }
 
-            if (isFileMode) {
+            if (isDuplicate) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "名称已存在",
+                    style = TextStyle(
+                        color = FileDeleteAccent,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
+                )
+            } else if (isFileMode) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = "新建文件必须带有后缀",
