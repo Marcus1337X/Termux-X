@@ -49,18 +49,22 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
 import com.termux.x.ui.components.BottomNavTab
 import com.termux.x.ui.components.KeyboardSettingsOverlay
+import com.termux.x.ui.components.SessionManagerOverlay
 import com.termux.x.ui.components.TerminalActivePromptBox
 import com.termux.x.ui.components.TerminalBottomNavBar
 import com.termux.x.ui.components.TerminalOutputRow
 import com.termux.x.ui.components.ToolsMockPlaceholder
 import com.termux.x.ui.components.VirtualKeyboardBar
+import com.termux.x.ui.model.TerminalLine
 import com.termux.x.ui.model.TerminalMockData
+import com.termux.x.ui.model.TerminalSessionState
 import com.termux.x.ui.model.TermuxGridDefaults
 import com.termux.x.ui.model.VirtualKeyboardConfig
 import com.termux.x.ui.model.VirtualKeyboardPrefs
@@ -146,17 +150,33 @@ private fun ImeHideGuard(
 @Composable
 fun TerminalScreen() {
     val context = LocalContext.current
-    var lines by remember { mutableStateOf(TerminalMockData.initialWelcomeLines()) }
-    var commandText by remember { mutableStateOf("") }
-    var nextLineId by remember { mutableLongStateOf(1000L) }
+
+    // 多会话模拟状态：每个会话独立维护终端输出流、输入文本与名称
+    var sessions by remember {
+        mutableStateOf(listOf(TerminalSessionState(id = 1L)))
+    }
+    var activeSessionId by remember { mutableLongStateOf(1L) }
+    var nextSessionId by remember { mutableLongStateOf(2L) }
+
+    val activeSessionIndex = remember(sessions, activeSessionId) {
+        sessions.indexOfFirst { it.id == activeSessionId }.coerceAtLeast(0)
+    }
+    val activeSession = sessions[activeSessionIndex]
+
+    fun updateActiveSession(transform: (TerminalSessionState) -> TerminalSessionState) {
+        sessions = sessions.map { session ->
+            if (session.id == activeSession.id) transform(session) else session
+        }
+    }
+
     var focusTrigger by remember { mutableIntStateOf(0) }
-    var sessionNumber by remember { mutableIntStateOf(1) }
     var selectedTab by remember { mutableStateOf(BottomNavTab.Terminal) }
     var keyboardConfig by remember(context) {
         mutableStateOf(VirtualKeyboardPrefs.load(context))
     }
     var activeModifiers by remember { mutableStateOf(emptySet<String>()) }
     var showKeyboardSettings by remember { mutableStateOf(false) }
+    var showSessionManager by remember { mutableStateOf(false) }
     val initialAutoFocusDoneRef = remember { booleanArrayOf(false) }
 
     val listState = rememberLazyListState()
@@ -230,31 +250,39 @@ fun TerminalScreen() {
     }
 
     val submitCurrentCommand = {
-        val submitted = commandText
-        commandText = ""
+        val submitted = activeSession.commandText
         if (activeModifiers.isNotEmpty()) {
             activeModifiers = emptySet()
         }
         val currentRows = metrics.computeRows(viewportHeightRef[0].toFloat())
         val output = TerminalMockData.simulateCommand(
             rawCommand = submitted,
-            startId = nextLineId,
+            startId = activeSession.nextLineId,
             columns = metrics.columns,
             rows = currentRows,
         )
-        if (output == null) {
-            lines = TerminalMockData.initialWelcomeLines()
-        } else {
-            nextLineId += output.size + 1
-            lines = lines + output
+        updateActiveSession { session ->
+            if (output == null) {
+                session.copy(
+                    lines = TerminalMockData.initialWelcomeLines(),
+                    commandText = "",
+                )
+            } else {
+                session.copy(
+                    lines = session.lines + output,
+                    commandText = "",
+                    nextLineId = session.nextLineId + output.size + 1,
+                )
+            }
         }
     }
 
-    // 与手机系统输入法组合输入（例如 CTRL + C / ALT + 字母 / SHIFT + 字母）完成操作后自动释放修饰键选中态
+    // 与手机系统输入法组合输入完成操作后自动释放修饰键选中态
     val handleCommandTextChange: (String) -> Unit = { updated ->
-        if (activeModifiers.isNotEmpty() && updated != commandText) {
-            val added = if (updated.length > commandText.length && updated.startsWith(commandText)) {
-                updated.removePrefix(commandText)
+        val prevText = activeSession.commandText
+        if (activeModifiers.isNotEmpty() && updated != prevText) {
+            val added = if (updated.length > prevText.length && updated.startsWith(prevText)) {
+                updated.removePrefix(prevText)
             } else {
                 ""
             }
@@ -264,26 +292,34 @@ fun TerminalScreen() {
             if ("CTRL" in mods && added.length == 1 && added[0].isLetter()) {
                 val ctrlChar = added[0].uppercaseChar()
                 if (ctrlChar == 'L') {
-                    lines = TerminalMockData.initialWelcomeLines()
-                    commandText = ""
+                    updateActiveSession {
+                        it.copy(
+                            lines = TerminalMockData.initialWelcomeLines(),
+                            commandText = "",
+                        )
+                    }
                 } else {
-                    val currentText = commandText
-                    commandText = ""
-                    val comboLine = com.termux.x.ui.model.TerminalLine(
-                        id = nextLineId++,
-                        annotatedText = androidx.compose.ui.text.buildAnnotatedString {
-                            append("$ $currentText^$ctrlChar")
-                        },
-                    )
-                    lines = lines + comboLine
+                    updateActiveSession { session ->
+                        val comboLine = TerminalLine(
+                            id = session.nextLineId,
+                            annotatedText = buildAnnotatedString {
+                                append("$ ${session.commandText}^$ctrlChar")
+                            },
+                        )
+                        session.copy(
+                            lines = session.lines + comboLine,
+                            commandText = "",
+                            nextLineId = session.nextLineId + 1,
+                        )
+                    }
                 }
             } else if ("SHIFT" in mods && added.isNotEmpty()) {
-                commandText += added.uppercase()
+                updateActiveSession { it.copy(commandText = it.commandText + added.uppercase()) }
             } else {
-                commandText = updated
+                updateActiveSession { it.copy(commandText = updated) }
             }
         } else {
-            commandText = updated
+            updateActiveSession { it.copy(commandText = updated) }
         }
     }
 
@@ -302,24 +338,24 @@ fun TerminalScreen() {
             }
             when {
                 key == "ENTER" -> submitCurrentCommand()
-                key == "SPACE" -> commandText += " "
-                key == "BKSP" -> if (commandText.isNotEmpty()) {
-                    commandText = commandText.dropLast(1)
+                key == "SPACE" -> updateActiveSession { it.copy(commandText = it.commandText + " ") }
+                key == "BKSP" -> updateActiveSession {
+                    if (it.commandText.isNotEmpty()) it.copy(commandText = it.commandText.dropLast(1)) else it
                 }
-                key == "TAB" -> commandText += "  "
+                key == "TAB" -> updateActiveSession { it.copy(commandText = it.commandText + "  ") }
                 key.length == 1 && key !in setOf("←", "↓", "↑", "→") -> {
-                    commandText += key
+                    updateActiveSession { it.copy(commandText = it.commandText + key) }
                 }
                 else -> Unit
             }
         }
     }
 
-    val latestLineCount by rememberUpdatedState(lines.size)
+    val latestLineCount by rememberUpdatedState(activeSession.lines.size)
 
-    LaunchedEffect(lines.size) {
-        if (lines.size > TerminalMockData.initialWelcomeLines().size) {
-            listState.animateScrollToItem(lines.size)
+    LaunchedEffect(activeSession.id, activeSession.lines.size) {
+        if (activeSession.lines.size > TerminalMockData.initialWelcomeLines().size) {
+            listState.animateScrollToItem(activeSession.lines.size)
         }
     }
 
@@ -334,7 +370,7 @@ fun TerminalScreen() {
             .background(LeafGreenDarkColors.TerminalBackground),
     ) {
         // 底层：固定于底部小白条安全区之上的底部导航栏。
-        // 在 Draw 阶段直接读取实时 imeBottomPx：输入法滑出到导航栏高度瞬间立即无延迟显现，彻底消除视觉卡顿与割裂。
+        // 在 Draw 阶段直接读取实时 imeBottomPx：输入法滑出到导航栏高度瞬间立即无延迟显现。
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -349,11 +385,14 @@ fun TerminalScreen() {
                 .padding(bottom = NAV_BOTTOM_EXTRA_MARGIN),
         ) {
             TerminalBottomNavBar(
-                sessionNumber = sessionNumber,
-                sessionLabel = "会话",
+                sessionNumber = activeSessionIndex + 1,
+                sessionLabel = activeSession.name,
                 selectedTab = selectedTab,
                 onSessionClick = {
-                    sessionNumber = if (sessionNumber >= 3) 1 else sessionNumber + 1
+                    focusManager.clearFocus(force = true)
+                    keyboardController?.hide()
+                    setImeLockedHidden()
+                    showSessionManager = true
                 },
                 onSelectTab = { tab ->
                     selectedTab = tab
@@ -433,8 +472,8 @@ fun TerminalScreen() {
                         ),
                     ) {
                         items(
-                            items = lines,
-                            key = { it.id },
+                            items = activeSession.lines,
+                            key = { "${activeSession.id}_${it.id}" },
                             contentType = { "terminal_output" },
                         ) { line ->
                             TerminalOutputRow(
@@ -450,7 +489,7 @@ fun TerminalScreen() {
                             contentType = "terminal_prompt",
                         ) {
                             TerminalActivePromptBox(
-                                value = commandText,
+                                value = activeSession.commandText,
                                 onValueChange = handleCommandTextChange,
                                 onSubmit = submitCurrentCommand,
                                 initialAutoFocusDoneRef = initialAutoFocusDoneRef,
@@ -484,7 +523,7 @@ fun TerminalScreen() {
             }
         }
 
-        // 顶层：主窗口内半屏键盘设置弹窗（支持点击遮罩、返回键及跟手下拉收起，且准确避让小白条）
+        // 顶层：主窗口内半屏「键盘设置」弹窗
         if (showKeyboardSettings) {
             KeyboardSettingsOverlay(
                 currentConfig = keyboardConfig,
@@ -497,6 +536,46 @@ fun TerminalScreen() {
                     VirtualKeyboardPrefs.save(context, updatedConfig)
                     showKeyboardSettings = false
                 },
+            )
+        }
+
+        // 顶层：主窗口内半屏「会话管理」弹窗（高度与键盘设置一致，仅可通过下拉手动关闭）
+        if (showSessionManager) {
+            SessionManagerOverlay(
+                sessions = sessions,
+                activeSessionId = activeSession.id,
+                onSelectSession = { id ->
+                    activeSessionId = id
+                },
+                onCreateSession = {
+                    val newId = nextSessionId++
+                    val created = TerminalSessionState(id = newId)
+                    sessions = sessions + created
+                    activeSessionId = newId
+                },
+                onRenameSession = { id, newName ->
+                    sessions = sessions.map { s ->
+                        if (s.id == id) s.copy(name = newName) else s
+                    }
+                },
+                onCloseSession = { id ->
+                    if (sessions.size <= 1) {
+                        val replacementId = nextSessionId++
+                        sessions = listOf(TerminalSessionState(id = replacementId))
+                        activeSessionId = replacementId
+                    } else {
+                        val removeIndex = sessions.indexOfFirst { it.id == id }
+                        val remaining = sessions.filterNot { it.id == id }
+                        sessions = remaining
+                        if (activeSessionId == id) {
+                            val fallbackIndex = (removeIndex - 1).coerceIn(0, remaining.lastIndex)
+                            activeSessionId = remaining[fallbackIndex].id
+                        }
+                    }
+                },
+                onRequestShowImeWindowMode = setImeAllowShow,
+                onLockImeHidden = setImeLockedHidden,
+                onDismiss = { showSessionManager = false },
             )
         }
     }

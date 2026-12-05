@@ -102,11 +102,14 @@ fun KeyboardSettingsOverlay(
 
     val density = LocalDensity.current
     val coroutineScope = rememberCoroutineScope()
+    val unifiedSheetHeight = rememberUnifiedSheetHeight()
     val dismissThresholdPx = with(density) { 88.dp.toPx() }
-    var sheetHeightPx by remember { mutableIntStateOf(with(density) { 520.dp.toPx().toInt() }) }
+    var sheetHeightPx by remember {
+        mutableIntStateOf(with(density) { unifiedSheetHeight.toPx().toInt() })
+    }
 
     // 初始从底部滑入，支持跟手下拉收起与弹回
-    val offsetY = remember { Animatable(with(density) { 520.dp.toPx() }) }
+    val offsetY = remember { Animatable(with(density) { unifiedSheetHeight.toPx() }) }
     var isClosing by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
@@ -207,6 +210,7 @@ fun KeyboardSettingsOverlay(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .height(unifiedSheetHeight)
                 .onSizeChanged { size ->
                     if (size.height > 0) sheetHeightPx = size.height
                 }
@@ -350,6 +354,7 @@ fun KeyboardSettingsOverlay(
                         ),
                     )
                 }
+                Spacer(modifier = Modifier.weight(1f))
             } else {
                 CurrentLayoutPreviewGrid(
                     layoutMode = draftLayoutMode,
@@ -425,7 +430,7 @@ fun KeyboardSettingsOverlay(
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                // 可用按键 4 列网格（点击即替换当前选中槽位）
+                // 可用按键 4 列网格（点击即替换当前选中槽位），自适应填满统一半屏剩余高度
                 AvailableKeysGrid(
                     category = selectedCategory,
                     highlightedKey = selectedKeyLabel,
@@ -436,6 +441,7 @@ fun KeyboardSettingsOverlay(
                             }
                         }
                     },
+                    modifier = Modifier.weight(1f),
                 )
             }
 
@@ -687,6 +693,7 @@ private fun AvailableKeysGrid(
     category: KeyCategory,
     highlightedKey: String,
     onPickKey: (String) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val rows = remember(category) { category.keys.chunked(4) }
     val scrollState = rememberScrollState()
@@ -697,9 +704,8 @@ private fun AvailableKeysGrid(
     }
 
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 124.dp, max = 166.dp)
             .verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
