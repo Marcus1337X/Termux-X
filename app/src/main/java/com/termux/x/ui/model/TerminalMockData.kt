@@ -1,6 +1,11 @@
 package com.termux.x.ui.model
 
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import com.termux.x.ui.theme.LeafGreenDarkColors
 
 enum class TerminalTone {
@@ -15,22 +20,33 @@ fun TerminalTone.toColor(): Color = when (this) {
     TerminalTone.Command -> LeafGreenDarkColors.CommandHighlight
 }
 
+@Immutable
 data class TerminalSegment(
     val text: String,
     val tone: TerminalTone = TerminalTone.Primary,
 )
 
+@Immutable
 data class TerminalLine(
     val id: Long,
-    val segments: List<TerminalSegment> = emptyList(),
+    val annotatedText: AnnotatedString? = null,
 )
+
+private fun buildTerminalAnnotated(vararg segments: TerminalSegment): AnnotatedString =
+    buildAnnotatedString {
+        for (segment in segments) {
+            withStyle(style = SpanStyle(color = segment.tone.toColor())) {
+                append(segment.text)
+            }
+        }
+    }
 
 object TerminalMockData {
 
     fun initialWelcomeLines(): List<TerminalLine> {
         var nextId = 1L
         fun line(vararg segments: TerminalSegment) =
-            TerminalLine(id = nextId++, segments = segments.toList())
+            TerminalLine(id = nextId++, annotatedText = buildTerminalAnnotated(*segments))
 
         fun plain(text: String, tone: TerminalTone = TerminalTone.Primary) =
             line(TerminalSegment(text, tone))
@@ -94,7 +110,7 @@ object TerminalMockData {
 
         var id = startId
         fun line(vararg segments: TerminalSegment) =
-            TerminalLine(id = id++, segments = segments.toList())
+            TerminalLine(id = id++, annotatedText = buildTerminalAnnotated(*segments))
 
         fun blank() = TerminalLine(id = id++)
 

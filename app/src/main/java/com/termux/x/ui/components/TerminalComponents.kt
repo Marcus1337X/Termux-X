@@ -22,54 +22,34 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.text.PlatformTextStyle
-import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import com.termux.x.ui.model.TerminalLine
-import com.termux.x.ui.model.toColor
 import com.termux.x.ui.theme.LeafGreenDarkColors
 import kotlinx.coroutines.delay
 
 /**
- * 终端普通输出行（不使用独立卡片，纯文本流呈现）。
+ * 终端普通输出行（不使用独立卡片，纯文本流呈现，复用预构建 AnnotatedString 与共享 TextStyle）。
  */
 @Composable
 fun TerminalOutputRow(
     line: TerminalLine,
-    fontSize: TextUnit,
-    lineHeight: TextUnit,
+    textStyle: TextStyle,
     rowHeight: Dp,
     horizontalPadding: Dp,
     modifier: Modifier = Modifier,
 ) {
-    val annotated = remember(line.segments) {
-        if (line.segments.isEmpty()) {
-            null
-        } else {
-            buildAnnotatedString {
-                for (segment in line.segments) {
-                    withStyle(style = SpanStyle(color = segment.tone.toColor())) {
-                        append(segment.text)
-                    }
-                }
-            }
-        }
-    }
-
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -77,16 +57,12 @@ fun TerminalOutputRow(
             .padding(horizontal = horizontalPadding),
         contentAlignment = Alignment.CenterStart,
     ) {
-        if (annotated != null) {
+        val text = line.annotatedText
+        if (text != null) {
             Text(
-                text = annotated,
+                text = text,
                 modifier = Modifier.fillMaxWidth(),
-                style = TextStyle(
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = fontSize,
-                    lineHeight = lineHeight,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false),
-                ),
+                style = textStyle,
                 softWrap = true,
             )
         }
@@ -94,10 +70,46 @@ fun TerminalOutputRow(
 }
 
 /**
+ * 独立隔离的闪烁块状光标：仅触发极小区域 draw 重绘，避免引起父布局或列表重组。
+ */
+@Composable
+private fun TerminalBlinkingCursor(
+    shouldBlink: Boolean,
+    width: Dp,
+    height: Dp,
+    modifier: Modifier = Modifier,
+) {
+    val visibleState = remember { mutableStateOf(true) }
+
+    LaunchedEffect(shouldBlink) {
+        visibleState.value = true
+        if (shouldBlink) {
+            while (true) {
+                delay(550L)
+                visibleState.value = !visibleState.value
+            }
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .width(width)
+            .height(height)
+            .drawBehind {
+                if (visibleState.value) {
+                    drawRect(color = LeafGreenDarkColors.InputCursor)
+                }
+            },
+    )
+}
+
+/**
  * 当前活跃命令行的显眼高亮提示框（复刻 1.jpg 与 Terminal-Style.png）。
  *
- * 遵循 Termux 逻辑：全屏仅此唯一当前活跃输入行，原版仅闪烁光标，此处叠加圆角叶绿显眼提示框。
- * 点击屏幕任何位置均自动聚焦选中本行并激活闪烁光标与软键盘。
+ * 遵循 Termux 逻辑：
+ * - 默认启动即聚焦本行、弹出输入法并进入光标闪烁状态；
+ * - 点击屏幕任何位置均自动聚焦本行并弹出输入法；
+ * - 普通输出行不带卡片，仅当前活跃命令行包裹圆角叶绿显眼提示框。
  */
 @Composable
 fun TerminalActivePromptBox(
@@ -105,19 +117,28 @@ fun TerminalActivePromptBox(
     onValueChange: (String) -> Unit,
     onSubmit: () -> Unit,
     focusTrigger: Int,
-    fontSize: TextUnit,
-    lineHeight: TextUnit,
+    textStyle: TextStyle,
     cellWidth: Dp,
     rowHeight: Dp,
     outerHorizontalPadding: Dp,
     innerHorizontalPadding: Dp,
     modifier: Modifier = Modifier,
 ) {
-    val cardShape = RoundedCornerShape(8.dp)
+    val cardShape = remember { RoundedCornerShape(8.dp) }
     val focusRequester = remember { FocusRequester() }
-    val keyboardController = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     var isFocused by remember { mutableStateOf(false) }
-    var cursorVisible by remember { mutableStateOf(true) }
+
+    // 默认进入即聚焦选中并弹出输入法；若冷启动首帧窗口尚未就绪则短延迟补发一次
+    LaunchedEffect(Unit) {
+        runCatching { focusRequester.requestFocus() }
+        keyboardController?.show()
+        delay(120L)
+        if (!isFocused) {
+            runCatching { focusRequester.requestFocus() }
+            keyboardController?.show()
+        }
+    }
 
     LaunchedEffect(focusTrigger) {
         if (focusTrigger > 0) {
@@ -126,26 +147,29 @@ fun TerminalActivePromptBox(
         }
     }
 
-    // 聚焦且输入为空时执行 Termux 风格阶跃闪烁；未聚焦时常亮呈现完整提示框外观
-    LaunchedEffect(isFocused, value) {
-        if (isFocused && value.isEmpty()) {
-            cursorVisible = true
-            while (true) {
-                delay(550L)
-                cursorVisible = !cursorVisible
-            }
+    val promptStyle = remember(textStyle) {
+        textStyle.copy(fontWeight = FontWeight.Medium)
+    }
+    val cursorBrush = remember(value.isEmpty()) {
+        if (value.isEmpty()) {
+            SolidColor(Color.Transparent)
         } else {
-            cursorVisible = true
+            SolidColor(LeafGreenDarkColors.InputCursor)
         }
     }
-
-    val textStyle = TextStyle(
-        color = LeafGreenDarkColors.TextPrimary,
-        fontFamily = FontFamily.Monospace,
-        fontSize = fontSize,
-        lineHeight = lineHeight,
-        platformStyle = PlatformTextStyle(includeFontPadding = false),
-    )
+    val keyboardOptions = remember {
+        KeyboardOptions(
+            keyboardType = KeyboardType.Ascii,
+            autoCorrectEnabled = false,
+            imeAction = ImeAction.Send,
+        )
+    }
+    val keyboardActions = remember(onSubmit) {
+        KeyboardActions(
+            onSend = { onSubmit() },
+            onDone = { onSubmit() },
+        )
+    }
 
     Row(
         modifier = modifier
@@ -162,7 +186,7 @@ fun TerminalActivePromptBox(
     ) {
         Text(
             text = "$ ",
-            style = textStyle.copy(fontWeight = FontWeight.Medium),
+            style = promptStyle,
         )
 
         Box(
@@ -178,29 +202,16 @@ fun TerminalActivePromptBox(
                     .onFocusChanged { state -> isFocused = state.isFocused },
                 singleLine = true,
                 textStyle = textStyle,
-                cursorBrush = if (value.isEmpty()) {
-                    SolidColor(Color.Transparent)
-                } else {
-                    SolidColor(LeafGreenDarkColors.InputCursor)
-                },
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Ascii,
-                    autoCorrectEnabled = false,
-                    imeAction = ImeAction.Send,
-                ),
-                keyboardActions = KeyboardActions(
-                    onSend = { onSubmit() },
-                    onDone = { onSubmit() },
-                ),
+                cursorBrush = cursorBrush,
+                keyboardOptions = keyboardOptions,
+                keyboardActions = keyboardActions,
             )
 
-            // 1.jpg 同款实心叶绿块状终端光标
-            if (value.isEmpty() && cursorVisible) {
-                Box(
-                    modifier = Modifier
-                        .width(cellWidth.coerceAtLeast(4.5.dp))
-                        .height(rowHeight.coerceAtLeast(10.dp))
-                        .background(LeafGreenDarkColors.InputCursor),
+            if (value.isEmpty()) {
+                TerminalBlinkingCursor(
+                    shouldBlink = isFocused,
+                    width = cellWidth.coerceAtLeast(4.5.dp),
+                    height = rowHeight.coerceAtLeast(10.dp),
                 )
             }
         }
