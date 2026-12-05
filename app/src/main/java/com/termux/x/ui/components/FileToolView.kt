@@ -128,6 +128,17 @@ fun FileToolScreen(
         }
     }
 
+    fun navigateToRoot() {
+        when (section) {
+            FileToolSection.Directory -> if (directoryPath.isNotEmpty()) {
+                onDirectoryPathChange(emptyList())
+            }
+            FileToolSection.Project -> if (projectPath.isNotEmpty()) {
+                onProjectPathChange(emptyList())
+            }
+        }
+    }
+
     fun navigateUp() {
         when (section) {
             FileToolSection.Directory -> if (directoryPath.isNotEmpty()) {
@@ -272,7 +283,7 @@ fun FileToolScreen(
                 }
             }
 
-            // 底部控制区：选择模式显示「已选 N 项 / 全选 / 取消」+ 双排 8 操作栏；正常模式显示「文件」快捷入口 +「+ 新建」
+            // 底部控制区：选择模式显示控制行 + 双排 8 操作栏；正常模式上方显示导航/新建图标组、下方显示「文件」快捷工具栏
             if (isSelectionMode) {
                 FileSelectionBottomPanel(
                     selectedCount = selectedIds.size,
@@ -285,6 +296,9 @@ fun FileToolScreen(
                 )
             } else {
                 FileNormalBottomBar(
+                    inSubDirectory = currentPathSegments.isNotEmpty(),
+                    onReturnRootClick = { navigateToRoot() },
+                    onReturnUpClick = { navigateUp() },
                     onCreateClick = { onRequestCreateEntry(isProjectRoot) },
                 )
             }
@@ -649,93 +663,125 @@ private fun FileNodeGlyph(
 }
 
 /**
- * 正常浏览底部快捷行：左侧「文件」快捷入口（图标在上、名称在下），右侧「＋ 新建」胶囊。
+ * 正常浏览底部两层结构：
+ * - 上层（位于「文件」工具栏之上、右对齐）：
+ *   根目录仅显示「新建（+）」图标按钮；进入子目录后在新建左侧依次显示「返回根目录（房子）」「返回上一级（回旋箭头）」「新建（+）」。
+ * - 下层（独立工具快捷栏，不被新建按钮占用）：左侧展示「文件」快捷入口（图标在上、名称在下）。
  */
 @Composable
 private fun FileNormalBottomBar(
+    inSubDirectory: Boolean,
+    onReturnRootClick: () -> Unit,
+    onReturnUpClick: () -> Unit,
     onCreateClick: () -> Unit,
 ) {
     val shortcutShape = remember { RoundedCornerShape(14.dp) }
-    val createInteraction = remember { MutableInteractionSource() }
 
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // 左侧「文件」工具快捷入口
-        Column(
-            modifier = Modifier
-                .width(56.dp)
-                .height(52.dp)
-                .clip(shortcutShape)
-                .background(LeafGreenDarkColors.SurfaceContainer)
-                .border(
-                    width = 1.dp,
-                    color = LeafGreenDarkColors.PrimaryGreen,
-                    shape = shortcutShape,
-                ),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
+        // 上层：悬浮于「文件」工具栏之上的快捷图标操作行（从左至右：返回根目录、返回上一级、新建）
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            FileFolderIcon(
-                color = LeafGreenDarkColors.CommandHighlight,
-                modifier = Modifier.size(20.dp),
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "文件",
-                style = TextStyle(
+            if (inSubDirectory) {
+                FloatingIconActionButton(
+                    onClick = onReturnRootClick,
+                ) {
+                    HomeHouseIcon(
+                        color = LeafGreenDarkColors.CommandHighlight,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                FloatingIconActionButton(
+                    onClick = onReturnUpClick,
+                ) {
+                    ReturnUpLevelIcon(
+                        color = LeafGreenDarkColors.CommandHighlight,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+            }
+
+            FloatingIconActionButton(
+                onClick = onCreateClick,
+            ) {
+                PlusActionIcon(
                     color = LeafGreenDarkColors.CommandHighlight,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false),
-                ),
-            )
+                    modifier = Modifier.size(20.dp),
+                )
+            }
         }
 
-        // 右侧「＋ 新建」胶囊按钮
+        // 下层：独立工具快捷栏（左侧「文件」快捷入口，预留右侧空间供后续扩展工具）
         Row(
-            modifier = Modifier
-                .height(44.dp)
-                .clip(CircleShape)
-                .background(LeafGreenDarkColors.SurfaceContainer)
-                .border(
-                    width = 1.dp,
-                    color = LeafGreenDarkColors.PrimaryGreen,
-                    shape = CircleShape,
-                )
-                .clickable(
-                    interactionSource = createInteraction,
-                    indication = null,
-                    onClick = onCreateClick,
-                )
-                .padding(horizontal = 20.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(
-                text = "+",
-                style = TextStyle(
+            Column(
+                modifier = Modifier
+                    .width(56.dp)
+                    .height(52.dp)
+                    .clip(shortcutShape)
+                    .background(LeafGreenDarkColors.SurfaceContainer)
+                    .border(
+                        width = 1.dp,
+                        color = LeafGreenDarkColors.PrimaryGreen,
+                        shape = shortcutShape,
+                    ),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                FileFolderIcon(
                     color = LeafGreenDarkColors.CommandHighlight,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 18.sp,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false),
-                ),
-            )
-            Text(
-                text = "新建",
-                style = TextStyle(
-                    color = LeafGreenDarkColors.CommandHighlight,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false),
-                ),
-            )
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "文件",
+                    style = TextStyle(
+                        color = LeafGreenDarkColors.CommandHighlight,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
+                )
+            }
         }
+    }
+}
+
+@Composable
+private fun FloatingIconActionButton(
+    onClick: () -> Unit,
+    icon: @Composable () -> Unit,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    Box(
+        modifier = Modifier
+            .size(42.dp)
+            .clip(CircleShape)
+            .background(LeafGreenDarkColors.SurfaceContainer)
+            .border(
+                width = 1.dp,
+                color = LeafGreenDarkColors.PrimaryGreen,
+                shape = CircleShape,
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        icon()
     }
 }
 
@@ -917,9 +963,28 @@ private fun SelectionActionCard(
 }
 
 /**
+ * 校验新建文件名：允许任意自定义后缀（如 .md / .py / .myext），但必须包含有效主文件名与有效后缀。
+ */
+private fun hasValidFileExtension(rawName: String): Boolean {
+    val trimmed = rawName.trim()
+    if (trimmed.isEmpty()) return false
+    if (trimmed.any { it == '/' || it == '\\' }) return false
+    val dotIndex = trimmed.lastIndexOf('.')
+    if (dotIndex <= 0 || dotIndex >= trimmed.lastIndex) return false
+    val ext = trimmed.substring(dotIndex + 1)
+    return ext.isNotEmpty() && ext.none { it.isWhitespace() }
+}
+
+private fun isValidFolderName(rawName: String): Boolean {
+    val trimmed = rawName.trim()
+    return trimmed.isNotEmpty() && trimmed.none { it == '/' || it == '\\' }
+}
+
+/**
  * 轻量新建窗口：
  * - 项目根目录（isProjectRootOnly = true）：仅新建项目目录；
- * - 目录模式或具体项目内部：支持切换新建文件夹或文件。
+ * - 目录模式或具体项目内部：支持切换新建文件夹或文件；
+ * - 新建文件时允许自定义后缀，且必须带有有效后缀，否则禁止新建。
  */
 @Composable
 fun CreateFileEntryModal(
@@ -934,6 +999,15 @@ fun CreateFileEntryModal(
         )
     }
     var nameText by remember { mutableStateOf("") }
+
+    val trimmedName = nameText.trim()
+    val isFileMode = selectedType == FileEntryType.File
+    val isNameValid = if (isFileMode) {
+        hasValidFileExtension(trimmedName)
+    } else {
+        isValidFolderName(trimmedName)
+    }
+    val showMissingExtensionWarning = isFileMode && trimmedName.isNotEmpty() && !isNameValid
 
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -955,9 +1029,8 @@ fun CreateFileEntryModal(
     }
 
     fun submit() {
-        val trimmed = nameText.trim()
-        if (trimmed.isNotEmpty()) {
-            hideImeAndRun { onConfirm(trimmed, selectedType) }
+        if (isNameValid) {
+            hideImeAndRun { onConfirm(trimmedName, selectedType) }
         }
     }
 
@@ -1090,7 +1163,15 @@ fun CreateFileEntryModal(
                     .height(48.dp)
                     .clip(inputShape)
                     .background(LeafGreenDarkColors.InputBackground)
-                    .border(1.dp, LeafGreenDarkColors.InputBorder, inputShape)
+                    .border(
+                        width = 1.dp,
+                        color = if (showMissingExtensionWarning) {
+                            FileDeleteAccent.copy(alpha = 0.85f)
+                        } else {
+                            LeafGreenDarkColors.InputBorder
+                        },
+                        shape = inputShape,
+                    )
                     .padding(horizontal = 14.dp),
                 contentAlignment = Alignment.CenterStart,
             ) {
@@ -1099,12 +1180,12 @@ fun CreateFileEntryModal(
                         text = when (selectedType) {
                             FileEntryType.ProjectFolder -> "输入项目名称"
                             FileEntryType.Folder -> "输入文件夹名称"
-                            FileEntryType.File -> "输入文件名称"
+                            FileEntryType.File -> "输入文件名及后缀（如 notes.md）"
                         },
                         style = TextStyle(
                             color = LeafGreenDarkColors.TextSecondary,
                             fontFamily = FontFamily.Monospace,
-                            fontSize = 14.sp,
+                            fontSize = 13.5.sp,
                             platformStyle = PlatformTextStyle(includeFontPadding = false),
                         ),
                     )
@@ -1125,6 +1206,27 @@ fun CreateFileEntryModal(
                     cursorBrush = SolidColor(LeafGreenDarkColors.InputCursor),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { submit() }),
+                )
+            }
+
+            if (isFileMode) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = if (showMissingExtensionWarning) {
+                        "必须包含有效自定义后缀（如 .txt / .py），否则无法新建"
+                    } else {
+                        "支持自定义后缀，新建文件必须带有后缀（如 main.py）"
+                    },
+                    style = TextStyle(
+                        color = if (showMissingExtensionWarning) {
+                            FileDeleteAccent
+                        } else {
+                            LeafGreenDarkColors.TextSecondary
+                        },
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
                 )
             }
 
@@ -1158,27 +1260,26 @@ fun CreateFileEntryModal(
                 Spacer(modifier = Modifier.width(8.dp))
 
                 val confirmInteraction = remember { MutableInteractionSource() }
-                val canSubmit = nameText.trim().isNotEmpty()
                 Box(
                     modifier = Modifier
                         .height(38.dp)
                         .clip(CircleShape)
                         .background(
-                            if (canSubmit) LeafGreenDarkColors.SurfaceContainer else FileCardSurfaceIdle,
+                            if (isNameValid) LeafGreenDarkColors.SurfaceContainer else FileCardSurfaceIdle,
                         )
                         .border(
                             width = 1.dp,
-                            color = if (canSubmit) LeafGreenDarkColors.PrimaryGreen else FileCardBorderIdle,
+                            color = if (isNameValid) LeafGreenDarkColors.PrimaryGreen else FileCardBorderIdle,
                             shape = CircleShape,
                         )
-                        .clickable(confirmInteraction, null, enabled = canSubmit) { submit() }
+                        .clickable(confirmInteraction, null, enabled = isNameValid) { submit() }
                         .padding(horizontal = 22.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = "创建",
                         style = TextStyle(
-                            color = if (canSubmit) {
+                            color = if (isNameValid) {
                                 LeafGreenDarkColors.CommandHighlight
                             } else {
                                 LeafGreenDarkColors.TextSecondary

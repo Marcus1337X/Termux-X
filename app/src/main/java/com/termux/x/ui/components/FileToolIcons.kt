@@ -243,6 +243,68 @@ fun ChevronRightSmallIcon(
 }
 
 /**
+ * 返回上一级目录回旋箭头图标（U 形回旋折返向上/左箭头）。
+ */
+@Composable
+fun ReturnUpLevelIcon(
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val strokePx = 1.65.dp.toPx()
+        val w = size.width
+        val h = size.height
+
+        // 下方水平起点 -> 右侧半圆回旋 -> 上方水平向左箭头主干
+        val shaft = Path().apply {
+            moveTo(w * 0.28f, h * 0.78f)
+            lineTo(w * 0.62f, h * 0.78f)
+            cubicTo(
+                w * 0.88f, h * 0.78f,
+                w * 0.88f, h * 0.34f,
+                w * 0.62f, h * 0.34f,
+            )
+            lineTo(w * 0.20f, h * 0.34f)
+        }
+        drawPath(
+            path = shaft,
+            color = color,
+            style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+
+        // 左上方箭头尖端
+        val arrowHead = Path().apply {
+            moveTo(w * 0.38f, h * 0.16f)
+            lineTo(w * 0.18f, h * 0.34f)
+            lineTo(w * 0.38f, h * 0.52f)
+        }
+        drawPath(
+            path = arrowHead,
+            color = color,
+            style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+    }
+}
+
+/**
+ * 新建加号矢量图标。
+ */
+@Composable
+fun PlusActionIcon(
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val strokePx = 1.8.dp.toPx()
+        val inset = size.width * 0.20f
+        val midX = size.width * 0.5f
+        val midY = size.height * 0.5f
+        drawLine(color, Offset(inset, midY), Offset(size.width - inset, midY), strokePx, StrokeCap.Round)
+        drawLine(color, Offset(midX, inset), Offset(midX, size.height - inset), strokePx, StrokeCap.Round)
+    }
+}
+
+/**
  * 全选图标（复刻 05~08.png 底部选择控制行「全选」图标）。
  */
 @Composable
