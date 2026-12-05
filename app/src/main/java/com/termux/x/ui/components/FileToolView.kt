@@ -803,11 +803,11 @@ private fun FileSelectionBottomPanel(
             .padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 2.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // 选择控制行：左「已选 N 项」，右依次「全选」「取消」
+        // 选择控制行：左「已选 N 项」，右依次带轻微包边的「全选」「取消」胶囊
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(30.dp),
+                .height(32.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
@@ -823,29 +823,37 @@ private fun FileSelectionBottomPanel(
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Row(
                     modifier = Modifier
+                        .height(30.dp)
+                        .clip(CircleShape)
+                        .background(LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.72f))
+                        .border(
+                            width = 1.dp,
+                            color = LeafGreenDarkColors.PrimaryGreen.copy(alpha = 0.60f),
+                            shape = CircleShape,
+                        )
                         .clickable(
                             interactionSource = selectAllInteraction,
                             indication = null,
                             onClick = onSelectAll,
                         )
-                        .padding(vertical = 4.dp),
+                        .padding(horizontal = 11.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
                     SelectAllIcon(
                         color = LeafGreenDarkColors.CommandHighlight,
-                        modifier = Modifier.size(15.dp),
+                        modifier = Modifier.size(14.dp),
                     )
                     Text(
                         text = "全选",
                         style = TextStyle(
                             color = LeafGreenDarkColors.CommandHighlight,
                             fontFamily = FontFamily.Monospace,
-                            fontSize = 13.sp,
+                            fontSize = 12.sp,
                             platformStyle = PlatformTextStyle(includeFontPadding = false),
                         ),
                     )
@@ -853,25 +861,33 @@ private fun FileSelectionBottomPanel(
 
                 Row(
                     modifier = Modifier
+                        .height(30.dp)
+                        .clip(CircleShape)
+                        .background(FileCardSurfaceIdle)
+                        .border(
+                            width = 1.dp,
+                            color = LeafGreenDarkColors.TextSecondary.copy(alpha = 0.38f),
+                            shape = CircleShape,
+                        )
                         .clickable(
                             interactionSource = cancelInteraction,
                             indication = null,
                             onClick = onCancel,
                         )
-                        .padding(vertical = 4.dp),
+                        .padding(horizontal = 11.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     CancelCrossSmallIcon(
-                        color = LeafGreenDarkColors.TextSecondary,
-                        modifier = Modifier.size(13.dp),
+                        color = LeafGreenDarkColors.TextPrimary,
+                        modifier = Modifier.size(12.dp),
                     )
                     Text(
                         text = "取消",
                         style = TextStyle(
-                            color = LeafGreenDarkColors.TextSecondary,
+                            color = LeafGreenDarkColors.TextPrimary,
                             fontFamily = FontFamily.Monospace,
-                            fontSize = 13.sp,
+                            fontSize = 12.sp,
                             platformStyle = PlatformTextStyle(includeFontPadding = false),
                         ),
                     )
@@ -1180,7 +1196,7 @@ fun CreateFileEntryModal(
                         text = when (selectedType) {
                             FileEntryType.ProjectFolder -> "输入项目名称"
                             FileEntryType.Folder -> "输入文件夹名称"
-                            FileEntryType.File -> "输入文件名及后缀（如 notes.md）"
+                            FileEntryType.File -> "输入文件名称及后缀"
                         },
                         style = TextStyle(
                             color = LeafGreenDarkColors.TextSecondary,
@@ -1212,11 +1228,7 @@ fun CreateFileEntryModal(
             if (isFileMode) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = if (showMissingExtensionWarning) {
-                        "必须包含有效自定义后缀（如 .txt / .py），否则无法新建"
-                    } else {
-                        "支持自定义后缀，新建文件必须带有后缀（如 main.py）"
-                    },
+                    text = "新建文件必须带有后缀",
                     style = TextStyle(
                         color = if (showMissingExtensionWarning) {
                             FileDeleteAccent
