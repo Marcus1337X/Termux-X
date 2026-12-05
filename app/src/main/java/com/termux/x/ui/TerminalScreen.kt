@@ -135,7 +135,7 @@ fun TerminalScreen() {
     var focusTrigger by remember { mutableIntStateOf(0) }
     var sessionNumber by remember { mutableIntStateOf(1) }
     var selectedTab by remember { mutableStateOf(BottomNavTab.Terminal) }
-    var pendingInitialAutoFocus by remember { mutableStateOf(true) }
+    val initialAutoFocusDoneRef = remember { booleanArrayOf(false) }
 
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
@@ -298,8 +298,7 @@ fun TerminalScreen() {
                                     lines = lines + output
                                 }
                             },
-                            autoFocusOnEnter = pendingInitialAutoFocus,
-                            onAutoFocusConsumed = { pendingInitialAutoFocus = false },
+                            initialAutoFocusDoneRef = initialAutoFocusDoneRef,
                             focusTrigger = focusTrigger,
                             onRequestShowImeWindowMode = setImeAllowShow,
                             textStyle = sharedTextStyle,

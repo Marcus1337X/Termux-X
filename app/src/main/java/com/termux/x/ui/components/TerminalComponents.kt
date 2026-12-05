@@ -1,5 +1,6 @@
 package com.termux.x.ui.components
 
+import android.view.WindowInsets as AndroidWindowInsets
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -20,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -29,6 +31,8 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -107,8 +111,8 @@ private fun TerminalBlinkingCursor(
  * 当前活跃命令行的显眼高亮提示框（复刻 1.jpg 与 Terminal-Style.png）。
  *
  * 遵循 Termux 逻辑：
- * - 首次冷启动自动聚焦本行、弹出输入法并进入光标闪烁状态；
- * - 用户隐藏输入法后释放系统输入焦点，避免截屏浮窗切换窗口焦点时输入法被系统自动拉起；
+ * - 首次冷启动在窗口真正获得焦点后主动拉起一次输入法并进入光标闪烁状态；
+ * - 完成后不再重复自动拉起，配合 ImeHideGuard 确保收起键盘后截屏不会误弹输入法；
  * - 单指轻点屏幕任意位置重新聚焦本行并弹出输入法。
  */
 @Composable
@@ -116,8 +120,7 @@ fun TerminalActivePromptBox(
     value: String,
     onValueChange: (String) -> Unit,
     onSubmit: () -> Unit,
-    autoFocusOnEnter: Boolean,
-    onAutoFocusConsumed: () -> Unit,
+    initialAutoFocusDoneRef: BooleanArray,
     focusTrigger: Int,
     onRequestShowImeWindowMode: () -> Unit,
     textStyle: TextStyle,
@@ -130,20 +133,31 @@ fun TerminalActivePromptBox(
     val cardShape = remember { RoundedCornerShape(8.dp) }
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
+    val windowInfo = LocalWindowInfo.current
+    val view = LocalView.current
     var isFocused by remember { mutableStateOf(false) }
 
-    // 仅在冷启动首次进入时主动拉起一次输入法，不依赖 Manifest 的 stateAlwaysVisible
-    LaunchedEffect(autoFocusOnEnter) {
-        if (autoFocusOnEnter) {
-            onAutoFocusConsumed()
+    fun showImeNow() {
+        onRequestShowImeWindowMode()
+        runCatching { focusRequester.requestFocus() }
+        keyboardController?.show()
+        view.windowInsetsController?.show(AndroidWindowInsets.Type.ime())
+    }
+
+    // 等待冷启动窗口真正获得前台焦点后，仅执行一次自动聚焦与弹键盘（不会被自身状态变更取消）
+    LaunchedEffect(windowInfo.isWindowFocused) {
+        if (windowInfo.isWindowFocused && !initialAutoFocusDoneRef[0]) {
+            initialAutoFocusDoneRef[0] = true
             onRequestShowImeWindowMode()
             runCatching { focusRequester.requestFocus() }
+            withFrameNanos { }
             keyboardController?.show()
-            delay(120L)
-            if (!isFocused) {
-                onRequestShowImeWindowMode()
-                runCatching { focusRequester.requestFocus() }
-                keyboardController?.show()
+            view.windowInsetsController?.show(AndroidWindowInsets.Type.ime())
+            delay(150L)
+            val imeAlreadyVisible =
+                view.rootWindowInsets?.isVisible(AndroidWindowInsets.Type.ime()) == true
+            if (!isFocused || !imeAlreadyVisible) {
+                showImeNow()
             }
         }
     }
@@ -152,7 +166,9 @@ fun TerminalActivePromptBox(
         if (focusTrigger > 0) {
             onRequestShowImeWindowMode()
             runCatching { focusRequester.requestFocus() }
+            withFrameNanos { }
             keyboardController?.show()
+            view.windowInsetsController?.show(AndroidWindowInsets.Type.ime())
         }
     }
 
@@ -214,6 +230,7 @@ fun TerminalActivePromptBox(
                         if (gained) {
                             onRequestShowImeWindowMode()
                             keyboardController?.show()
+                            view.windowInsetsController?.show(AndroidWindowInsets.Type.ime())
                         }
                     },
                 singleLine = true,
