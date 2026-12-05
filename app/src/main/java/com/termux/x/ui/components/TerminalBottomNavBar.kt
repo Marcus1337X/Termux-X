@@ -1,5 +1,6 @@
 package com.termux.x.ui.components
 
+import android.view.RoundedCorner
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -32,6 +33,9 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -41,15 +45,61 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.termux.x.ui.theme.LeafGreenDarkColors
+import kotlin.math.max
+import kotlin.math.sqrt
 
 enum class BottomNavTab {
     Terminal,
     Tools,
 }
 
+private val NAV_BAR_HEIGHT = 44.dp
+
+/**
+ * 读取 Android 16 物理屏幕底部圆角半径，并按内切圆几何公式计算最小水平避让边距，
+ * 避免左下角屏幕圆角遮挡左侧会话胶囊，同时左右对称确保中间胶囊严格水平居中。
+ */
+@Composable
+private fun rememberBottomCornerSafeHorizontalPadding(bottomOffset: Dp = 4.dp): Dp {
+    val view = LocalView.current
+    val context = LocalContext.current
+    val density = LocalDensity.current
+
+    return remember(view, context, density, bottomOffset) {
+        val display = view.display ?: runCatching { context.display }.getOrNull()
+        val blPx = display?.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT)?.radius
+            ?: display?.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT)?.radius
+            ?: 0
+        val brPx = display?.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_RIGHT)?.radius
+            ?: display?.getRoundedCorner(RoundedCorner.POSITION_TOP_RIGHT)?.radius
+            ?: 0
+        val maxCornerDp = with(density) { max(blPx, brPx).toDp() }
+
+        val capsuleRadius = NAV_BAR_HEIGHT.value * 0.5f
+        val r = maxCornerDp.value
+        val dy = bottomOffset.value
+        val geometricDx = if (r > capsuleRadius) {
+            val radialDiff = r - capsuleRadius
+            val verticalGap = (r - dy - capsuleRadius).coerceAtLeast(0f)
+            if (verticalGap >= radialDiff) {
+                r - capsuleRadius
+            } else {
+                val allowedX = sqrt((radialDiff * radialDiff - verticalGap * verticalGap).coerceAtLeast(0f))
+                (r - allowedX - capsuleRadius).coerceAtLeast(0f)
+            }
+        } else {
+            0f
+        }
+
+        // 保留至少 16.dp 安全边距，避免大圆角屏幕黑边遮挡左侧会话胶囊
+        max(16f, geometricDx + 8f).dp
+    }
+}
+
 /**
  * 底部导航栏（参考 2.jpg，采用正常可触控最低高度 44.dp，匹配现有 Leaf Green Dark 配色方案）：
- * - 左侧会话胶囊智能填满屏幕左侧可用空间（左侧多长延伸多长）
+ * - 左右两侧按屏幕底部硬件圆角自动预留水平避让，避免圆角遮挡左侧会话胶囊
+ * - 左侧会话胶囊智能填满安全边距与居中胶囊之间的全部左侧空间
  * - 中间「终端 / 工具」胶囊固定严格水平居中
  * - 不预留小白条安全区，与屏幕底部融为一体
  */
@@ -62,11 +112,13 @@ fun TerminalBottomNavBar(
     onSelectTab: (BottomNavTab) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val horizontalSafePadding = rememberBottomCornerSafeHorizontalPadding()
+
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 10.dp)
-            .height(44.dp),
+            .padding(horizontal = horizontalSafePadding)
+            .height(NAV_BAR_HEIGHT),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // 左侧会话胶囊：weight(1f) 与右侧对称占位配合，左侧多长延伸多长
@@ -124,7 +176,7 @@ private fun SessionCapsule(
         Box(
             modifier = Modifier
                 .fillMaxHeight()
-                .width(50.dp)
+                .width(46.dp)
                 .clip(CircleShape)
                 .background(LeafGreenDarkColors.SurfaceContainer),
             contentAlignment = Alignment.Center,
