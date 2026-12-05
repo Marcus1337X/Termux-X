@@ -559,11 +559,7 @@ fun TerminalScreen() {
                     }
                 },
                 onCloseSession = { id ->
-                    if (sessions.size <= 1) {
-                        val replacementId = nextSessionId++
-                        sessions = listOf(TerminalSessionState(id = replacementId))
-                        activeSessionId = replacementId
-                    } else {
+                    if (sessions.size > 1) {
                         val removeIndex = sessions.indexOfFirst { it.id == id }
                         val remaining = sessions.filterNot { it.id == id }
                         sessions = remaining

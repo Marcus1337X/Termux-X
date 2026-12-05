@@ -1,5 +1,7 @@
 package com.termux.x.ui.components
 
+import android.graphics.Paint
+import android.graphics.Typeface
 import android.view.RoundedCorner
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -21,7 +23,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -33,6 +38,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -43,7 +49,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.termux.x.ui.theme.LeafGreenDarkColors
 import kotlin.math.PI
 import kotlin.math.cos
@@ -57,6 +62,44 @@ enum class BottomNavTab {
 }
 
 private val NAV_BAR_HEIGHT = 44.dp
+private const val SESSION_CAPSULE_MAX_DISPLAY_CHARS = 4
+
+/**
+ * 底部导航胶囊名称格式化：严格保留最多 4 个字符（支持全角汉字/Emoji），超出追加省略号。
+ */
+private fun formatCompactSessionLabel(
+    name: String,
+    maxChars: Int = SESSION_CAPSULE_MAX_DISPLAY_CHARS,
+): String {
+    val count = name.codePointCount(0, name.length)
+    if (count <= maxChars) return name
+    val endOffset = name.offsetByCodePoints(0, maxChars)
+    return name.substring(0, endOffset) + "…"
+}
+
+/**
+ * 自适应 4 全角汉字字号求解器：
+ * 在给定物理像素槽位宽度下，用 Android 原生 Paint 实测「四个全角汉字 + 省略号」的真实宽度，
+ * 优先采用舒适基准字号（13dp），若遇极窄屏（如折叠屏外屏或超大圆角）自动等比缩放，
+ * 同时抵消系统 fontScale 过度放大，确保任何搭载 Android 16 的现代机型都能完整显示 4 个汉字。
+ */
+private fun computeFourCjkFitFontSizePx(
+    availableWidthPx: Float,
+    preferredSizePx: Float,
+    minSizePx: Float,
+): Float {
+    if (availableWidthPx <= 0f) return preferredSizePx
+    val paint = Paint().apply {
+        typeface = Typeface.MONOSPACE
+        isAntiAlias = true
+        textSize = preferredSizePx
+    }
+    // 按最宽场景（4 个全角汉字 + 省略号）测量，确保 4 字完整显示且超出时省略号也不被挤掉
+    val sampleWidth = paint.measureText("会话管理…")
+    if (sampleWidth <= availableWidthPx) return preferredSizePx
+    val scaled = preferredSizePx * (availableWidthPx / sampleWidth) * 0.97f
+    return scaled.coerceIn(minSizePx, preferredSizePx)
+}
 
 /**
  * 读取 Android 16 物理屏幕底部圆角半径，并按内切圆几何公式计算最小水平避让边距，
@@ -94,14 +137,14 @@ private fun rememberBottomCornerSafeHorizontalPadding(bottomOffset: Dp = 24.dp):
             0f
         }
 
-        max(12f, geometricDx + 6f).dp
+        max(10f, geometricDx + 5f).dp
     }
 }
 
 /**
  * 底部导航栏（参考 2.jpg 与 IMG_20261205_181208.jpg，高度 44.dp，匹配 Leaf Green Dark 配色）：
- * - 左侧：会话胶囊（智能延伸填满左侧可用空间）
- * - 中间：「终端 / 工具」胶囊（严格水平居中）
+ * - 左侧：会话胶囊（智能延伸填满左侧可用空间，配合自适应 4 字测量确保任意 Android 16 机型完整展示 4 汉字）
+ * - 中间：「终端 / 工具」胶囊（严格水平居中，精炼宽度 96.dp 为两侧留足展示空间）
  * - 右侧：键盘设置胶囊（与左侧对称延伸，居中展示带齿轮键盘图标）
  */
 @Composable
@@ -136,7 +179,7 @@ fun TerminalBottomNavBar(
                 .fillMaxHeight(),
         )
 
-        Spacer(modifier = Modifier.width(8.dp))
+        Spacer(modifier = Modifier.width(6.dp))
 
         // 中间「终端 / 工具」胶囊：固定严格水平居中
         ModeSwitchCapsule(
@@ -145,7 +188,7 @@ fun TerminalBottomNavBar(
             modifier = Modifier.fillMaxHeight(),
         )
 
-        Spacer(modifier = Modifier.width(8.dp))
+        Spacer(modifier = Modifier.width(6.dp))
 
         // 右侧键盘设置胶囊：weight(1f) 与左侧严格对称，确保中间胶囊居中
         KeyboardSettingsCapsule(
@@ -164,9 +207,27 @@ private fun SessionCapsule(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val density = LocalDensity.current
     val interactionSource = remember { MutableInteractionSource() }
     val formattedIndex = remember(sessionNumber) {
         sessionNumber.toString().padStart(2, '0')
+    }
+    val displayLabel = remember(sessionLabel) {
+        formatCompactSessionLabel(sessionLabel, SESSION_CAPSULE_MAX_DISPLAY_CHARS)
+    }
+
+    var textSlotWidthPx by remember { mutableIntStateOf(0) }
+
+    val preferredTextPx = with(density) { 13.dp.toPx() }
+    val minTextPx = with(density) { 9.dp.toPx() }
+    val badgeFontSp = remember(density) { with(density) { 12.5.dp.toPx().toSp() } }
+    val labelFontSp = remember(textSlotWidthPx, preferredTextPx, minTextPx, density) {
+        val fitPx = computeFourCjkFitFontSizePx(
+            availableWidthPx = textSlotWidthPx.toFloat(),
+            preferredSizePx = preferredTextPx,
+            minSizePx = minTextPx,
+        )
+        with(density) { fitPx.toSp() }
     }
 
     Row(
@@ -182,10 +243,11 @@ private fun SessionCapsule(
             .padding(1.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        // 精炼 36dp 全高椭圆序号徽章，为右侧 4 汉字名称留出最大净宽
         Box(
             modifier = Modifier
                 .fillMaxHeight()
-                .width(46.dp)
+                .width(36.dp)
                 .clip(CircleShape)
                 .background(LeafGreenDarkColors.SurfaceContainer),
             contentAlignment = Alignment.Center,
@@ -195,31 +257,39 @@ private fun SessionCapsule(
                 style = TextStyle(
                     color = LeafGreenDarkColors.CommandHighlight,
                     fontFamily = FontFamily.Monospace,
-                    fontSize = 14.sp,
+                    fontSize = badgeFontSp,
                     fontWeight = FontWeight.Medium,
                     platformStyle = PlatformTextStyle(includeFontPadding = false),
                 ),
                 maxLines = 1,
+                softWrap = false,
             )
         }
 
+        // 右侧文本槽位：按真实像素宽度自适应 4 汉字字号，超出 4 字以省略号呈现
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
-                .padding(horizontal = 8.dp),
+                .padding(start = 4.dp, end = 6.dp)
+                .onSizeChanged { size ->
+                    if (size.width > 0 && size.width != textSlotWidthPx) {
+                        textSlotWidthPx = size.width
+                    }
+                },
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = sessionLabel,
+                text = displayLabel,
                 style = TextStyle(
                     color = LeafGreenDarkColors.TextPrimary,
                     fontFamily = FontFamily.Monospace,
-                    fontSize = 14.sp,
+                    fontSize = labelFontSp,
                     fontWeight = FontWeight.Normal,
                     platformStyle = PlatformTextStyle(includeFontPadding = false),
                 ),
                 maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis,
             )
         }
@@ -262,9 +332,10 @@ private fun ModeSwitchCapsule(
     val terminalInteraction = remember { MutableInteractionSource() }
     val toolsInteraction = remember { MutableInteractionSource() }
 
+    // 精炼为 96dp（每键 44dp 宽 × 44dp 高，满足可触控标准同时为左侧 4 字会话胶囊腾出充裕空间）
     Row(
         modifier = modifier
-            .width(116.dp)
+            .width(96.dp)
             .clip(CircleShape)
             .background(LeafGreenDarkColors.InputBackground)
             .border(width = 1.dp, color = LeafGreenDarkColors.InputBorder, shape = CircleShape)
@@ -295,7 +366,7 @@ private fun ModeSwitchCapsule(
                 } else {
                     LeafGreenDarkColors.TextSecondary
                 },
-                modifier = Modifier.size(width = 20.dp, height = 16.dp),
+                modifier = Modifier.size(width = 19.dp, height = 15.dp),
             )
         }
 
@@ -319,7 +390,7 @@ private fun ModeSwitchCapsule(
                 } else {
                     LeafGreenDarkColors.TextSecondary
                 },
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(17.dp),
             )
         }
     }
@@ -334,7 +405,7 @@ private fun TerminalGlyphIcon(
     modifier: Modifier = Modifier,
 ) {
     Canvas(modifier = modifier) {
-        val strokeWidth = 2.dp.toPx()
+        val strokeWidth = 1.9.dp.toPx()
         val chevron = Path().apply {
             moveTo(size.width * 0.14f, size.height * 0.16f)
             lineTo(size.width * 0.44f, size.height * 0.50f)
@@ -368,7 +439,7 @@ private fun ToolsGridIcon(
     modifier: Modifier = Modifier,
 ) {
     Canvas(modifier = modifier) {
-        val strokePx = 1.7.dp.toPx()
+        val strokePx = 1.6.dp.toPx()
         val gap = size.width * 0.18f
         val cell = (size.width - gap - strokePx * 2f) / 2f
         val radius = CornerRadius(2.dp.toPx())
@@ -401,7 +472,6 @@ private fun KeyboardSettingsIcon(
         val kbTop = size.height * 0.08f
         val kbCorner = CornerRadius(2.5.dp.toPx())
 
-        // 键盘外框
         drawRoundRect(
             color = color,
             topLeft = Offset(kbLeft, kbTop),
@@ -410,7 +480,6 @@ private fun KeyboardSettingsIcon(
             style = Stroke(width = strokePx),
         )
 
-        // 键盘内部两行按键点与空格条
         val dotRadius = 1.05.dp.toPx()
         val row1Y = kbTop + kbHeight * 0.34f
         val row2Y = kbTop + kbHeight * 0.66f
@@ -427,7 +496,6 @@ private fun KeyboardSettingsIcon(
             cap = StrokeCap.Round,
         )
 
-        // 右下角齿轮遮罩与描边（避免线条交叉杂乱）
         val gearCenter = Offset(size.width * 0.77f, size.height * 0.69f)
         val gearOuterR = size.height * 0.27f
         val gearInnerR = gearOuterR * 0.44f
@@ -437,7 +505,6 @@ private fun KeyboardSettingsIcon(
             center = gearCenter,
         )
 
-        // 齿轮外圈与 6 个齿
         drawCircle(
             color = color,
             radius = gearOuterR * 0.76f,
@@ -499,7 +566,7 @@ fun ToolsMockPlaceholder(
             style = textStyle,
         )
         Text(
-            text = "  - Session Manager    01..03",
+            text = "  - Session Manager    01..N",
             style = textStyle,
         )
         Text(

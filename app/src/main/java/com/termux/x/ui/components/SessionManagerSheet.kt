@@ -23,15 +23,19 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -144,10 +148,12 @@ fun SessionManagerOverlay(
     var expandedSessionId by remember { mutableStateOf<Long?>(null) }
     var renamingSession by remember { mutableStateOf<TerminalSessionState?>(null) }
     var toastMessage by remember { mutableStateOf<String?>(null) }
+    var toastIsWarning by remember { mutableStateOf(false) }
     var toastVersion by remember { mutableIntStateOf(0) }
 
-    fun showToast(message: String) {
+    fun showToast(message: String, isWarning: Boolean = false) {
         toastMessage = message
+        toastIsWarning = isWarning
         toastVersion++
     }
 
@@ -359,8 +365,12 @@ fun SessionManagerOverlay(
                             },
                             onCloseClick = {
                                 expandedSessionId = null
-                                onCloseSession(session.id)
-                                showToast("已关闭会话")
+                                if (sessions.size <= 1) {
+                                    showToast("不可关闭唯一会话", isWarning = true)
+                                } else {
+                                    onCloseSession(session.id)
+                                    showToast("已关闭会话")
+                                }
                             },
                         )
                     }
@@ -376,7 +386,10 @@ fun SessionManagerOverlay(
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 58.dp),
             ) {
-                SessionStatusToastPill(message = toastMessage.orEmpty())
+                SessionStatusToastPill(
+                    message = toastMessage.orEmpty(),
+                    isWarning = toastIsWarning,
+                )
             }
 
             // 右下角「+ 新建会话」胶囊按钮
@@ -686,26 +699,38 @@ private fun SwipeableSessionCapsuleRow(
 @Composable
 private fun SessionStatusToastPill(
     message: String,
+    isWarning: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
+    val bgColor = if (isWarning) CloseActionBg else LeafGreenDarkColors.SurfaceContainer
+    val borderColor = if (isWarning) CloseActionContent.copy(alpha = 0.45f) else SessionIdleBorder
+    val iconColor = if (isWarning) CloseActionContent else LeafGreenDarkColors.CommandHighlight
+
     Row(
         modifier = modifier
             .height(34.dp)
             .clip(CircleShape)
-            .background(LeafGreenDarkColors.SurfaceContainer)
-            .border(1.dp, SessionIdleBorder, CircleShape)
+            .background(bgColor)
+            .border(1.dp, borderColor, CircleShape)
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {
-        CircleCheckIcon(
-            color = LeafGreenDarkColors.CommandHighlight,
-            modifier = Modifier.size(15.dp),
-        )
+        if (isWarning) {
+            CircleAlertIcon(
+                color = iconColor,
+                modifier = Modifier.size(15.dp),
+            )
+        } else {
+            CircleCheckIcon(
+                color = iconColor,
+                modifier = Modifier.size(15.dp),
+            )
+        }
         Text(
             text = message,
             style = TextStyle(
-                color = LeafGreenDarkColors.TextPrimary,
+                color = if (isWarning) CloseActionContent else LeafGreenDarkColors.TextPrimary,
                 fontFamily = FontFamily.Monospace,
                 fontSize = 12.sp,
                 platformStyle = PlatformTextStyle(includeFontPadding = false),
@@ -716,7 +741,7 @@ private fun SessionStatusToastPill(
 }
 
 /**
- * 「命名会话」居中弹窗（复刻 IMG_20261205_193902.jpg 上半部分）。
+ * 「命名会话」单手操作友好弹窗（下移靠底定位，带 4 字符显示上限提示与实时计数）。
  */
 @Composable
 private fun RenameSessionModal(
@@ -733,6 +758,9 @@ private fun RenameSessionModal(
             ),
         )
     }
+    val charCount = textFieldValue.text.codePointCount(0, textFieldValue.text.length)
+    val isOverLimit = charCount > 4
+
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
@@ -761,18 +789,19 @@ private fun RenameSessionModal(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0x99000000))
-            .imePadding()
+            .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
             .clickable(
                 interactionSource = scrimInteraction,
                 indication = null,
                 onClick = { hideImeAndRun(onCancel) },
             ),
-        contentAlignment = Alignment.Center,
+        // 下移至下半屏单手舒适热区，弹起输入法时紧贴键盘上方 18dp 方便拇指操作
+        contentAlignment = Alignment.BottomCenter,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp)
+                .padding(start = 20.dp, end = 20.dp, bottom = 18.dp)
                 .clip(cardShape)
                 .background(RenameDialogBg)
                 .border(1.dp, LeafGreenDarkColors.SurfaceContainer, cardShape)
@@ -781,7 +810,7 @@ private fun RenameSessionModal(
                     indication = null,
                     onClick = {},
                 )
-                .padding(horizontal = 20.dp, vertical = 20.dp),
+                .padding(horizontal = 20.dp, vertical = 18.dp),
         ) {
             Text(
                 text = "命名会话",
@@ -794,23 +823,31 @@ private fun RenameSessionModal(
                 ),
             )
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
-            Box(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)
                     .clip(inputShape)
                     .background(LeafGreenDarkColors.InputBackground)
-                    .border(1.dp, LeafGreenDarkColors.InputBorder, inputShape)
+                    .border(
+                        width = 1.dp,
+                        color = if (isOverLimit) {
+                            CloseActionContent.copy(alpha = 0.75f)
+                        } else {
+                            LeafGreenDarkColors.InputBorder
+                        },
+                        shape = inputShape,
+                    )
                     .padding(horizontal = 14.dp),
-                contentAlignment = Alignment.CenterStart,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 BasicTextField(
                     value = textFieldValue,
                     onValueChange = { textFieldValue = it },
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .weight(1f)
                         .focusRequester(focusRequester),
                     singleLine = true,
                     textStyle = TextStyle(
@@ -825,9 +862,34 @@ private fun RenameSessionModal(
                         onDone = { hideImeAndRun { onConfirm(textFieldValue.text) } },
                     ),
                 )
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                Text(
+                    text = "$charCount/4",
+                    style = TextStyle(
+                        color = if (isOverLimit) CloseActionContent else LeafGreenDarkColors.TextSecondary,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
+                    maxLines = 1,
+                )
             }
 
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Text(
+                text = "导航栏最多显示 4 个字符，超出将以省略号显示",
+                style = TextStyle(
+                    color = if (isOverLimit) CloseActionContent else LeafGreenDarkColors.TextSecondary,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -907,6 +969,33 @@ private fun CheckMarkIcon(
             path = path,
             color = color,
             style = Stroke(width = strokeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+    }
+}
+
+@Composable
+private fun CircleAlertIcon(
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val strokeWidth = 1.4.dp.toPx()
+        drawCircle(
+            color = color,
+            radius = (size.minDimension - strokeWidth) * 0.5f,
+            style = Stroke(width = strokeWidth),
+        )
+        drawLine(
+            color = color,
+            start = Offset(size.width * 0.5f, size.height * 0.28f),
+            end = Offset(size.width * 0.5f, size.height * 0.56f),
+            strokeWidth = strokeWidth,
+            cap = StrokeCap.Round,
+        )
+        drawCircle(
+            color = color,
+            radius = strokeWidth * 0.65f,
+            center = Offset(size.width * 0.5f, size.height * 0.72f),
         )
     }
 }
