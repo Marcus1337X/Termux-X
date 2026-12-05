@@ -232,6 +232,9 @@ fun TerminalScreen() {
     val submitCurrentCommand = {
         val submitted = commandText
         commandText = ""
+        if (activeModifiers.isNotEmpty()) {
+            activeModifiers = emptySet()
+        }
         val currentRows = metrics.computeRows(viewportHeightRef[0].toFloat())
         val output = TerminalMockData.simulateCommand(
             rawCommand = submitted,
@@ -247,25 +250,68 @@ fun TerminalScreen() {
         }
     }
 
-    val handleVirtualKeyPress: (String) -> Unit = { key ->
-        when {
-            key in VirtualKeyboardConfig.MODIFIER_KEYS -> {
-                activeModifiers = if (key in activeModifiers) {
-                    activeModifiers - key
+    // 与手机系统输入法组合输入（例如 CTRL + C / ALT + 字母 / SHIFT + 字母）完成操作后自动释放修饰键选中态
+    val handleCommandTextChange: (String) -> Unit = { updated ->
+        if (activeModifiers.isNotEmpty() && updated != commandText) {
+            val added = if (updated.length > commandText.length && updated.startsWith(commandText)) {
+                updated.removePrefix(commandText)
+            } else {
+                ""
+            }
+            val mods = activeModifiers
+            activeModifiers = emptySet()
+
+            if ("CTRL" in mods && added.length == 1 && added[0].isLetter()) {
+                val ctrlChar = added[0].uppercaseChar()
+                if (ctrlChar == 'L') {
+                    lines = TerminalMockData.initialWelcomeLines()
+                    commandText = ""
                 } else {
-                    activeModifiers + key
+                    val currentText = commandText
+                    commandText = ""
+                    val comboLine = com.termux.x.ui.model.TerminalLine(
+                        id = nextLineId++,
+                        annotatedText = androidx.compose.ui.text.buildAnnotatedString {
+                            append("$ $currentText^$ctrlChar")
+                        },
+                    )
+                    lines = lines + comboLine
                 }
+            } else if ("SHIFT" in mods && added.isNotEmpty()) {
+                commandText += added.uppercase()
+            } else {
+                commandText = updated
             }
-            key == "ENTER" -> submitCurrentCommand()
-            key == "SPACE" -> commandText += " "
-            key == "BKSP" -> if (commandText.isNotEmpty()) {
-                commandText = commandText.dropLast(1)
+        } else {
+            commandText = updated
+        }
+    }
+
+    val handleVirtualKeyPress: (String) -> Unit = { key ->
+        if (key in VirtualKeyboardConfig.MODIFIER_KEYS) {
+            // Termux 修饰键逻辑：按下保持选中（不随键盘收起/弹出清除），再次点击取消选中
+            activeModifiers = if (key in activeModifiers) {
+                activeModifiers - key
+            } else {
+                activeModifiers + key
             }
-            key == "TAB" -> commandText += "  "
-            key.length == 1 && key !in setOf("←", "↓", "↑", "→") -> {
-                commandText += key
+        } else {
+            // 与其他非修饰虚拟键组合完成操作后，消费并恢复修饰键为未选中态
+            if (activeModifiers.isNotEmpty()) {
+                activeModifiers = emptySet()
             }
-            else -> Unit
+            when {
+                key == "ENTER" -> submitCurrentCommand()
+                key == "SPACE" -> commandText += " "
+                key == "BKSP" -> if (commandText.isNotEmpty()) {
+                    commandText = commandText.dropLast(1)
+                }
+                key == "TAB" -> commandText += "  "
+                key.length == 1 && key !in setOf("←", "↓", "↑", "→") -> {
+                    commandText += key
+                }
+                else -> Unit
+            }
         }
     }
 
@@ -405,7 +451,7 @@ fun TerminalScreen() {
                         ) {
                             TerminalActivePromptBox(
                                 value = commandText,
-                                onValueChange = { commandText = it },
+                                onValueChange = handleCommandTextChange,
                                 onSubmit = submitCurrentCommand,
                                 initialAutoFocusDoneRef = initialAutoFocusDoneRef,
                                 focusTrigger = focusTrigger,

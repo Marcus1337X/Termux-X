@@ -16,8 +16,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -38,6 +42,7 @@ import androidx.compose.ui.unit.sp
 import com.termux.x.ui.model.KeyboardLayoutMode
 import com.termux.x.ui.model.VirtualKeyboardConfig
 import com.termux.x.ui.theme.LeafGreenDarkColors
+import kotlinx.coroutines.delay
 
 /**
  * 严格遵循 ui/keyboard/UI.md 参数：
@@ -64,15 +69,19 @@ object VirtualKeyboardMetrics {
     val KeyFontSize: TextUnit = 12.sp
 }
 
-// 机械键帽立体层级配色（基于 Leaf Green Dark 色系延伸的暗键槽与微棱线，无阴影/渐变/发光）
+// 机械键帽立体层级与按压反馈色（严格围绕 Leaf Green Dark 色系，无阴影/渐变/发光）
 private val KeyWellDarkColor = Color(0xFF0A0C0A)
 private val KeyBorderIdleColor = Color(0xFF3E473A)
 private val KeyTopEdgeHighlightColor = Color(0xFF5A6654)
+private val KeyActiveSurfaceColor = Color(0xFF2B3524)
+private val KeyPressedSurfaceColor = Color(0xFF3E522E)
+private const val MIN_PRESS_VISUAL_MS = 75L
 
 /**
  * 复刻 IMG_20261205_182307.jpg 的 3D 机械实体键帽：
  * - 未按下：键帽贴顶（高 29dp），底部露出 3dp 暗色立体厚度；顶部内沿带细高光棱线
- * - 已按下：键帽整体通过 graphicsLayer 下沉 3dp，顶部露出 3dp 暗键槽
+ * - 已按下：键帽整体通过 graphicsLayer 下沉 3dp，同步切换为高对比叶绿按压底色与亮叶绿描边，
+ *   并保证至少 75ms 清晰视觉反馈，轻点也能明显看到机械按下与回弹效果
  */
 @Composable
 fun MechanicalKeyCap(
@@ -89,8 +98,25 @@ fun MechanicalKeyCap(
 ) {
     val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
     val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
+    val rawPressed by interactionSource.collectIsPressedAsState()
+    var visualPressed by remember { mutableStateOf(false) }
+    var pressStartMs by remember { mutableLongStateOf(0L) }
     val haptic = LocalHapticFeedback.current
+
+    // 按下 0ms 立即响应；快速轻点时保持至少 75ms 可见按压态，松手后干脆回弹
+    LaunchedEffect(rawPressed) {
+        if (rawPressed) {
+            pressStartMs = System.currentTimeMillis()
+            visualPressed = true
+        } else if (visualPressed) {
+            val elapsed = System.currentTimeMillis() - pressStartMs
+            val remaining = MIN_PRESS_VISUAL_MS - elapsed
+            if (remaining > 0L) {
+                delay(remaining)
+            }
+            visualPressed = false
+        }
+    }
 
     val effectiveFontSize = remember(label, fontSize) {
         when {
@@ -100,15 +126,29 @@ fun MechanicalKeyCap(
         }
     }
 
-    val capBorderColor = if (isActive) {
-        LeafGreenDarkColors.PrimaryGreen
-    } else {
-        KeyBorderIdleColor
+    val capBackgroundColor = when {
+        visualPressed -> KeyPressedSurfaceColor
+        isActive -> KeyActiveSurfaceColor
+        else -> LeafGreenDarkColors.SurfaceContainer
     }
-    val textColor = if (isActive) {
-        LeafGreenDarkColors.CommandHighlight
-    } else {
-        LeafGreenDarkColors.TextPrimary
+    val capBorderColor = when {
+        visualPressed -> LeafGreenDarkColors.CommandHighlight
+        isActive -> LeafGreenDarkColors.PrimaryGreen
+        else -> KeyBorderIdleColor
+    }
+    val capBorderWidth = when {
+        visualPressed || isActive -> 1.4.dp
+        else -> 1.dp
+    }
+    val textColor = when {
+        visualPressed -> LeafGreenDarkColors.CommandHighlight
+        isActive -> LeafGreenDarkColors.CommandHighlight
+        else -> LeafGreenDarkColors.TextPrimary
+    }
+    val topEdgeColor = when {
+        visualPressed -> LeafGreenDarkColors.CommandHighlight
+        isActive -> LeafGreenDarkColors.PrimaryGreen
+        else -> KeyTopEdgeHighlightColor
     }
 
     Box(
@@ -138,24 +178,20 @@ fun MechanicalKeyCap(
                 .fillMaxWidth()
                 .height(capHeight)
                 .graphicsLayer {
-                    translationY = if (isPressed) pressOffset.toPx() else 0f
+                    translationY = if (visualPressed) pressOffset.toPx() else 0f
                 }
-                .background(color = LeafGreenDarkColors.SurfaceContainer, shape = shape)
+                .background(color = capBackgroundColor, shape = shape)
                 .border(
-                    width = if (isActive) 1.2.dp else 1.dp,
+                    width = capBorderWidth,
                     color = capBorderColor,
                     shape = shape,
                 )
                 .drawBehind {
-                    // 复刻 182307.jpg 键帽顶部精致微高光棱线
+                    // 键帽顶部微高光棱线；按下时显著提亮增强按压辨识度
                     val insetX = cornerRadius.toPx().coerceAtMost(size.width * 0.25f)
                     val lineY = 1.5.dp.toPx()
                     drawLine(
-                        color = if (isActive) {
-                            LeafGreenDarkColors.CommandHighlight.copy(alpha = 0.55f)
-                        } else {
-                            KeyTopEdgeHighlightColor
-                        },
+                        color = topEdgeColor,
                         start = Offset(insetX, lineY),
                         end = Offset(size.width - insetX, lineY),
                         strokeWidth = 1.dp.toPx(),
@@ -170,7 +206,7 @@ fun MechanicalKeyCap(
                     color = textColor,
                     fontFamily = FontFamily.Monospace,
                     fontSize = effectiveFontSize,
-                    fontWeight = if (isActive) FontWeight.Medium else FontWeight.Normal,
+                    fontWeight = if (visualPressed || isActive) FontWeight.Medium else FontWeight.Normal,
                     platformStyle = PlatformTextStyle(includeFontPadding = false),
                 ),
                 maxLines = 1,
