@@ -107,9 +107,9 @@ private fun TerminalBlinkingCursor(
  * 当前活跃命令行的显眼高亮提示框（复刻 1.jpg 与 Terminal-Style.png）。
  *
  * 遵循 Termux 逻辑：
- * - 默认启动即聚焦本行、弹出输入法并进入光标闪烁状态；
- * - 点击屏幕任何位置均自动聚焦本行并弹出输入法；
- * - 普通输出行不带卡片，仅当前活跃命令行包裹圆角叶绿显眼提示框。
+ * - 首次冷启动自动聚焦本行、弹出输入法并进入光标闪烁状态；
+ * - 用户隐藏输入法后释放系统输入焦点，避免截屏浮窗切换窗口焦点时输入法被系统自动拉起；
+ * - 单指轻点屏幕任意位置重新聚焦本行并弹出输入法。
  */
 @Composable
 fun TerminalActivePromptBox(
@@ -117,6 +117,7 @@ fun TerminalActivePromptBox(
     onValueChange: (String) -> Unit,
     onSubmit: () -> Unit,
     focusTrigger: Int,
+    onRequestShowImeWindowMode: () -> Unit,
     textStyle: TextStyle,
     cellWidth: Dp,
     rowHeight: Dp,
@@ -129,12 +130,14 @@ fun TerminalActivePromptBox(
     val keyboardController = LocalSoftwareKeyboardController.current
     var isFocused by remember { mutableStateOf(false) }
 
-    // 默认进入即聚焦选中并弹出输入法；若冷启动首帧窗口尚未就绪则短延迟补发一次
+    // 仅在冷启动首次进入时主动拉起一次输入法，不依赖 Manifest 的 stateAlwaysVisible
     LaunchedEffect(Unit) {
+        onRequestShowImeWindowMode()
         runCatching { focusRequester.requestFocus() }
         keyboardController?.show()
         delay(120L)
         if (!isFocused) {
+            onRequestShowImeWindowMode()
             runCatching { focusRequester.requestFocus() }
             keyboardController?.show()
         }
@@ -142,6 +145,7 @@ fun TerminalActivePromptBox(
 
     LaunchedEffect(focusTrigger) {
         if (focusTrigger > 0) {
+            onRequestShowImeWindowMode()
             runCatching { focusRequester.requestFocus() }
             keyboardController?.show()
         }
@@ -199,7 +203,14 @@ fun TerminalActivePromptBox(
                 modifier = Modifier
                     .fillMaxWidth()
                     .focusRequester(focusRequester)
-                    .onFocusChanged { state -> isFocused = state.isFocused },
+                    .onFocusChanged { state ->
+                        val gained = !isFocused && state.isFocused
+                        isFocused = state.isFocused
+                        if (gained) {
+                            onRequestShowImeWindowMode()
+                            keyboardController?.show()
+                        }
+                    },
                 singleLine = true,
                 textStyle = textStyle,
                 cursorBrush = cursorBrush,

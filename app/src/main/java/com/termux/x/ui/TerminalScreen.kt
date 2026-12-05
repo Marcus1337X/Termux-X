@@ -1,13 +1,20 @@
 package com.termux.x.ui
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.view.WindowManager
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyColumn
@@ -24,10 +31,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -44,6 +55,73 @@ import kotlinx.coroutines.launch
 
 private const val ACTIVE_PROMPT_KEY = "terminal_active_prompt"
 
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+/**
+ * 严格单指轻点手势检测：
+ * 一旦检测到多指触控（如三指下滑截屏）、滑动超过 touchSlop 或事件被系统取消，立即中止，
+ * 杜绝手势截屏误触发弹出输入法。
+ */
+private suspend fun PointerInputScope.detectSingleFingerTap(onTap: () -> Unit) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        val slop = viewConfiguration.touchSlop
+        var validSingleTap = true
+
+        while (true) {
+            val event = awaitPointerEvent()
+            // 出现第二根手指（如三指截屏、双指缩放）立即判定为非单指点击
+            if (event.changes.size > 1) {
+                validSingleTap = false
+                break
+            }
+            val change = event.changes.firstOrNull { it.id == down.id } ?: run {
+                validSingleTap = false
+                break
+            }
+            if ((change.position - down.position).getDistance() > slop) {
+                validSingleTap = false
+                break
+            }
+            if (!change.pressed) {
+                // 仅当正常抬起且未被系统 Cancel/消费时才触发点击
+                if (validSingleTap && change.changedToUp()) {
+                    onTap()
+                }
+                break
+            }
+        }
+    }
+}
+
+/**
+ * 独立隔离的输入法隐藏守卫：
+ * 监测到输入法从显示转为隐藏（下降沿）时，立刻清除输入框焦点并将窗口模式设为 ALWAYS_HIDDEN，
+ * 防止截屏浮窗/通知栏导致窗口焦点恢复时系统自动重新拉起输入法。
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ImeHideGuard(
+    onImeHidden: () -> Unit,
+) {
+    val isImeVisible = WindowInsets.isImeVisible
+    val wasVisibleRef = remember { booleanArrayOf(false) }
+    val latestOnImeHidden by rememberUpdatedState(onImeHidden)
+
+    LaunchedEffect(isImeVisible) {
+        if (isImeVisible) {
+            wasVisibleRef[0] = true
+        } else if (wasVisibleRef[0]) {
+            wasVisibleRef[0] = false
+            latestOnImeHidden()
+        }
+    }
+}
+
 @Composable
 fun TerminalScreen() {
     var lines by remember { mutableStateOf(TerminalMockData.initialWelcomeLines()) }
@@ -55,6 +133,36 @@ fun TerminalScreen() {
     val coroutineScope = rememberCoroutineScope()
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
+    val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val activity = remember(context) { context.findActivity() }
+
+    val setImeLockedHidden = remember(activity) {
+        {
+            activity?.window?.setSoftInputMode(
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN or
+                    WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE,
+            )
+            Unit
+        }
+    }
+    val setImeAllowShow = remember(activity) {
+        {
+            activity?.window?.setSoftInputMode(
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED or
+                    WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE,
+            )
+            Unit
+        }
+    }
+
+    // 独立监听输入法收起下降沿：不触发外层 TerminalScreen 重组
+    ImeHideGuard(
+        onImeHidden = {
+            focusManager.clearFocus(force = true)
+            setImeLockedHidden()
+        },
+    )
 
     // 提示框外边距与内边距之和等于普通正文水平边距，保持 $ 与正文严格左对齐
     val promptOuterMargin = 4.dp
@@ -101,7 +209,6 @@ fun TerminalScreen() {
         }
     }
 
-    // 仅作为列表内容留白避开状态栏与导航条，全屏背景融为一体且无任何边框绘制开销
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
@@ -118,16 +225,15 @@ fun TerminalScreen() {
                     viewportHeightRef[0] = size.height
                 }
             }
-            // 遵循 Termux onSingleTapUp 逻辑：点击屏幕任何位置自动聚焦当前活跃行并呼出键盘
+            // 仅响应干净的单指轻点，防止三指下滑截屏误拉起输入法
             .pointerInput(Unit) {
-                detectTapGestures(
-                    onTap = {
-                        coroutineScope.launch {
-                            listState.animateScrollToItem(latestLineCount)
-                            focusTrigger++
-                        }
-                    },
-                )
+                detectSingleFingerTap {
+                    setImeAllowShow()
+                    coroutineScope.launch {
+                        listState.animateScrollToItem(latestLineCount)
+                        focusTrigger++
+                    }
+                }
             },
     ) {
         LazyColumn(
@@ -176,6 +282,7 @@ fun TerminalScreen() {
                         }
                     },
                     focusTrigger = focusTrigger,
+                    onRequestShowImeWindowMode = setImeAllowShow,
                     textStyle = sharedTextStyle,
                     cellWidth = cellWidthDp,
                     rowHeight = rowHeightDp,
