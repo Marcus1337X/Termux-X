@@ -219,8 +219,10 @@ fun MechanicalKeyCap(
 
 /**
  * 终端虚拟键盘条：
- * - 单行布局：1 行 × 8 键，总高 32 dp
- * - 双行布局：2 行 × 4 键，总高 68 dp
+ * - 始终隐藏：不渲染
+ * - 单行四键：1 行 × 4 键，总高 32 dp（默认 ESC TAB CTRL ALT）
+ * - 单行八键：1 行 × 8 键，总高 32 dp（默认 ESC TAB CTRL ALT ← ↓ ↑ →）
+ * - 双行八键：2 行 × 4 键，总高 68 dp
  * - 屏幕左右边距 2 dp，键间距 4 dp，单键宽度精确等于 屏幕宽度 / 每行键数 - 4 dp
  */
 @Composable
@@ -230,10 +232,14 @@ fun VirtualKeyboardBar(
     onKeyPress: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    if (!config.layoutMode.isVisible) return
+
     val keys = config.keys
     val totalHeight = when (config.layoutMode) {
-        KeyboardLayoutMode.SingleRow -> VirtualKeyboardMetrics.SingleRowTotalHeight
-        KeyboardLayoutMode.DoubleRow -> VirtualKeyboardMetrics.DoubleRowTotalHeight
+        KeyboardLayoutMode.Hidden -> return
+        KeyboardLayoutMode.SingleRow4,
+        KeyboardLayoutMode.SingleRow8 -> VirtualKeyboardMetrics.SingleRowTotalHeight
+        KeyboardLayoutMode.DoubleRow8 -> VirtualKeyboardMetrics.DoubleRowTotalHeight
     }
 
     Column(

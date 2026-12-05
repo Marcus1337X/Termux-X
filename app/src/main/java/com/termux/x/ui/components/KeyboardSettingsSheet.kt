@@ -278,7 +278,7 @@ fun KeyboardSettingsOverlay(
                             interactionSource = resetInteraction,
                             indication = null,
                         ) {
-                            draftLayoutMode = KeyboardLayoutMode.SingleRow
+                            draftLayoutMode = KeyboardLayoutMode.SingleRow8
                             draftKeys = VirtualKeyboardConfig.DEFAULT_KEYS
                             selectedSlotIndex = 0
                             selectedCategory = KeyCategory.Common
@@ -305,10 +305,15 @@ fun KeyboardSettingsOverlay(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // 单行布局 / 双行布局 分段切换胶囊
+            // 始终隐藏 / 单行四键 / 单行八键 / 双行八键 四档切换胶囊
             LayoutModeSegmentedToggle(
                 selectedMode = draftLayoutMode,
-                onSelectMode = { draftLayoutMode = it },
+                onSelectMode = { mode ->
+                    draftLayoutMode = mode
+                    if (mode.visibleKeyCount > 0 && selectedSlotIndex >= mode.visibleKeyCount) {
+                        selectedSlotIndex = 0
+                    }
+                },
             )
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -326,92 +331,113 @@ fun KeyboardSettingsOverlay(
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            CurrentLayoutPreviewGrid(
-                layoutMode = draftLayoutMode,
-                keys = draftKeys,
-                selectedSlotIndex = selectedSlotIndex,
-                onSelectSlot = { index -> selectedSlotIndex = index },
-            )
+            if (draftLayoutMode == KeyboardLayoutMode.Hidden) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(SheetPreviewWellBg),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "已设为始终隐藏，终端界面不显示虚拟键盘",
+                        style = TextStyle(
+                            color = LeafGreenDarkColors.TextSecondary,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.sp,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
+                    )
+                }
+            } else {
+                CurrentLayoutPreviewGrid(
+                    layoutMode = draftLayoutMode,
+                    keys = draftKeys,
+                    selectedSlotIndex = selectedSlotIndex,
+                    onSelectSlot = { index -> selectedSlotIndex = index },
+                )
 
-            Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
-            // 选中状态提示行：↳ ESC 已选中，请选择替换按键
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+                // 选中状态提示行：↳ ESC 已选中，请选择替换按键
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "↳  ",
+                        style = TextStyle(
+                            color = LeafGreenDarkColors.CommandHighlight,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.sp,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
+                    )
+                    Text(
+                        text = selectedKeyLabel,
+                        style = TextStyle(
+                            color = LeafGreenDarkColors.CommandHighlight,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
+                    )
+                    Text(
+                        text = "  已选中，请选择替换按键",
+                        style = TextStyle(
+                            color = LeafGreenDarkColors.TextSecondary,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.sp,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(LeafGreenDarkColors.SurfaceContainer),
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
                 Text(
-                    text = "↳  ",
+                    text = "可用按键",
                     style = TextStyle(
-                        color = LeafGreenDarkColors.CommandHighlight,
+                        color = LeafGreenDarkColors.TextPrimary,
                         fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp,
+                        fontSize = 13.sp,
                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                     ),
                 )
-                Text(
-                    text = selectedKeyLabel,
-                    style = TextStyle(
-                        color = LeafGreenDarkColors.CommandHighlight,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                    ),
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                KeyCategoryTabs(
+                    selectedCategory = selectedCategory,
+                    onSelectCategory = { selectedCategory = it },
                 )
-                Text(
-                    text = "  已选中，请选择替换按键",
-                    style = TextStyle(
-                        color = LeafGreenDarkColors.TextSecondary,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                    ),
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // 可用按键 4 列网格（点击即替换当前选中槽位）
+                AvailableKeysGrid(
+                    category = selectedCategory,
+                    highlightedKey = selectedKeyLabel,
+                    onPickKey = { replacementKey ->
+                        if (selectedSlotIndex in draftKeys.indices) {
+                            draftKeys = draftKeys.toMutableList().apply {
+                                this[selectedSlotIndex] = replacementKey
+                            }
+                        }
+                    },
                 )
             }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(LeafGreenDarkColors.SurfaceContainer),
-            )
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Text(
-                text = "可用按键",
-                style = TextStyle(
-                    color = LeafGreenDarkColors.TextPrimary,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 13.sp,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false),
-                ),
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            KeyCategoryTabs(
-                selectedCategory = selectedCategory,
-                onSelectCategory = { selectedCategory = it },
-            )
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // 可用按键 4 列网格（点击即替换当前选中槽位）
-            AvailableKeysGrid(
-                category = selectedCategory,
-                highlightedKey = selectedKeyLabel,
-                onPickKey = { replacementKey ->
-                    if (selectedSlotIndex in draftKeys.indices) {
-                        draftKeys = draftKeys.toMutableList().apply {
-                            this[selectedSlotIndex] = replacementKey
-                        }
-                    }
-                },
-            )
 
             Spacer(modifier = Modifier.height(14.dp))
 
@@ -498,10 +524,12 @@ private fun LayoutModeSegmentedToggle(
                             LeafGreenDarkColors.TextSecondary
                         },
                         fontFamily = FontFamily.Monospace,
-                        fontSize = 13.sp,
+                        fontSize = 11.5.sp,
                         fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                     ),
+                    maxLines = 1,
+                    softWrap = false,
                 )
             }
         }
@@ -519,7 +547,7 @@ private fun CurrentLayoutPreviewGrid(
     val slotShape = remember { RoundedCornerShape(7.dp) }
     val columns = layoutMode.columns
     val rows = layoutMode.rows
-    val spacing = if (layoutMode == KeyboardLayoutMode.SingleRow) 4.dp else 6.dp
+    val spacing = if (layoutMode == KeyboardLayoutMode.SingleRow8) 4.dp else 6.dp
 
     Column(
         modifier = Modifier
@@ -541,8 +569,8 @@ private fun CurrentLayoutPreviewGrid(
                     val interactionSource = remember { MutableInteractionSource() }
 
                     val fontSize = when {
-                        layoutMode == KeyboardLayoutMode.SingleRow && label.length >= 5 -> 9.sp
-                        layoutMode == KeyboardLayoutMode.SingleRow -> 11.sp
+                        layoutMode == KeyboardLayoutMode.SingleRow8 && label.length >= 5 -> 9.sp
+                        layoutMode == KeyboardLayoutMode.SingleRow8 -> 11.sp
                         else -> 13.sp
                     }
 

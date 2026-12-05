@@ -473,8 +473,8 @@ fun TerminalScreen() {
                 }
             }
 
-            // 虚拟键盘始终显示于终端页底端：弹出输入法时紧贴键盘，收起时稳稳停在底部导航正上方
-            if (selectedTab == BottomNavTab.Terminal) {
+            // 虚拟键盘按设置模式展示（始终隐藏时不渲染；单行四键/单行八键/双行八键正常显示）
+            if (selectedTab == BottomNavTab.Terminal && keyboardConfig.layoutMode.isVisible) {
                 VirtualKeyboardBar(
                     config = keyboardConfig,
                     activeModifiers = activeModifiers,
@@ -491,6 +491,9 @@ fun TerminalScreen() {
                 onDismiss = { showKeyboardSettings = false },
                 onSave = { updatedConfig ->
                     keyboardConfig = updatedConfig
+                    if (!updatedConfig.layoutMode.isVisible) {
+                        activeModifiers = emptySet()
+                    }
                     VirtualKeyboardPrefs.save(context, updatedConfig)
                     showKeyboardSettings = false
                 },

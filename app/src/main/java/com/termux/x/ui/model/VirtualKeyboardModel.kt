@@ -3,9 +3,18 @@ package com.termux.x.ui.model
 import android.content.Context
 import androidx.compose.runtime.Immutable
 
-enum class KeyboardLayoutMode(val label: String, val rows: Int, val columns: Int) {
-    SingleRow(label = "单行布局", rows = 1, columns = 8),
-    DoubleRow(label = "双行布局", rows = 2, columns = 4),
+enum class KeyboardLayoutMode(
+    val label: String,
+    val rows: Int,
+    val columns: Int,
+) {
+    Hidden(label = "始终隐藏", rows = 0, columns = 0),
+    SingleRow4(label = "单行四键", rows = 1, columns = 4),
+    SingleRow8(label = "单行八键", rows = 1, columns = 8),
+    DoubleRow8(label = "双行八键", rows = 2, columns = 4);
+
+    val visibleKeyCount: Int get() = rows * columns
+    val isVisible: Boolean get() = rows > 0 && columns > 0
 }
 
 enum class KeyCategory(val title: String, val keys: List<String>) {
@@ -55,7 +64,7 @@ enum class KeyCategory(val title: String, val keys: List<String>) {
 
 @Immutable
 data class VirtualKeyboardConfig(
-    val layoutMode: KeyboardLayoutMode = KeyboardLayoutMode.SingleRow,
+    val layoutMode: KeyboardLayoutMode = KeyboardLayoutMode.SingleRow8,
     val keys: List<String> = DEFAULT_KEYS,
 ) {
     companion object {
@@ -77,8 +86,12 @@ object VirtualKeyboardPrefs {
     fun load(context: Context): VirtualKeyboardConfig {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val modeName = prefs.getString(KEY_LAYOUT_MODE, null)
-        val mode = KeyboardLayoutMode.entries.firstOrNull { it.name == modeName }
-            ?: KeyboardLayoutMode.SingleRow
+        val mode = when (modeName) {
+            "SingleRow" -> KeyboardLayoutMode.SingleRow8
+            "DoubleRow" -> KeyboardLayoutMode.DoubleRow8
+            else -> KeyboardLayoutMode.entries.firstOrNull { it.name == modeName }
+                ?: KeyboardLayoutMode.SingleRow8
+        }
         val savedRaw = prefs.getString(KEY_SLOTS, null)
         val keys = savedRaw
             ?.split(SEPARATOR)
