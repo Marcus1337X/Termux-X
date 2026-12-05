@@ -45,7 +45,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.termux.x.ui.theme.LeafGreenDarkColors
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 enum class BottomNavTab {
@@ -57,10 +60,10 @@ private val NAV_BAR_HEIGHT = 44.dp
 
 /**
  * 读取 Android 16 物理屏幕底部圆角半径，并按内切圆几何公式计算最小水平避让边距，
- * 避免左下角屏幕圆角遮挡左侧会话胶囊，同时左右对称确保中间胶囊严格水平居中。
+ * 避免左右屏幕圆角遮挡两侧胶囊，同时左右对称确保中间胶囊严格水平居中。
  */
 @Composable
-private fun rememberBottomCornerSafeHorizontalPadding(bottomOffset: Dp = 4.dp): Dp {
+private fun rememberBottomCornerSafeHorizontalPadding(bottomOffset: Dp = 24.dp): Dp {
     val view = LocalView.current
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -91,16 +94,15 @@ private fun rememberBottomCornerSafeHorizontalPadding(bottomOffset: Dp = 4.dp): 
             0f
         }
 
-        // 保留至少 12.dp 视觉边距，并确保不被底部圆角遮挡
         max(12f, geometricDx + 6f).dp
     }
 }
 
 /**
- * 底部导航栏（参考 2.jpg，采用正常可触控最低高度 44.dp，匹配现有 Leaf Green Dark 配色方案）：
- * - 左右两侧按屏幕底部硬件圆角与底部抬升高度计算安全水平边距，避免圆角遮挡左侧会话胶囊
- * - 左侧会话胶囊智能填满安全边距与居中胶囊之间的全部左侧空间
- * - 中间「终端 / 工具」胶囊固定严格水平居中
+ * 底部导航栏（参考 2.jpg 与 IMG_20261205_181208.jpg，高度 44.dp，匹配 Leaf Green Dark 配色）：
+ * - 左侧：会话胶囊（智能延伸填满左侧可用空间）
+ * - 中间：「终端 / 工具」胶囊（严格水平居中）
+ * - 右侧：键盘设置胶囊（与左侧对称延伸，居中展示带齿轮键盘图标）
  */
 @Composable
 fun TerminalBottomNavBar(
@@ -109,6 +111,7 @@ fun TerminalBottomNavBar(
     selectedTab: BottomNavTab,
     onSessionClick: () -> Unit,
     onSelectTab: (BottomNavTab) -> Unit,
+    onKeyboardSettingsClick: () -> Unit,
     bottomOffsetFromScreen: Dp = 24.dp,
     modifier: Modifier = Modifier,
 ) {
@@ -123,7 +126,7 @@ fun TerminalBottomNavBar(
             .height(NAV_BAR_HEIGHT),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // 左侧会话胶囊：weight(1f) 与右侧对称占位配合，左侧多长延伸多长
+        // 左侧会话胶囊：weight(1f)
         SessionCapsule(
             sessionNumber = sessionNumber,
             sessionLabel = sessionLabel,
@@ -135,7 +138,7 @@ fun TerminalBottomNavBar(
 
         Spacer(modifier = Modifier.width(8.dp))
 
-        // 中间「终端 / 工具」胶囊：固定绝对水平居中
+        // 中间「终端 / 工具」胶囊：固定严格水平居中
         ModeSwitchCapsule(
             selectedTab = selectedTab,
             onSelectTab = onSelectTab,
@@ -144,8 +147,13 @@ fun TerminalBottomNavBar(
 
         Spacer(modifier = Modifier.width(8.dp))
 
-        // 右侧对称空白占位，确保中间胶囊严格居中
-        Spacer(modifier = Modifier.weight(1f))
+        // 右侧键盘设置胶囊：weight(1f) 与左侧严格对称，确保中间胶囊居中
+        KeyboardSettingsCapsule(
+            onClick = onKeyboardSettingsClick,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight(),
+        )
     }
 }
 
@@ -174,7 +182,6 @@ private fun SessionCapsule(
             .padding(1.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // 左侧贴合全高椭圆序号徽章（对应 2.jpg 的 "01" 椭圆胶囊）
         Box(
             modifier = Modifier
                 .fillMaxHeight()
@@ -196,7 +203,6 @@ private fun SessionCapsule(
             )
         }
 
-        // 右侧剩余延伸区域居中显示会话标题
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -217,6 +223,33 @@ private fun SessionCapsule(
                 overflow = TextOverflow.Ellipsis,
             )
         }
+    }
+}
+
+@Composable
+private fun KeyboardSettingsCapsule(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+
+    Box(
+        modifier = modifier
+            .clip(CircleShape)
+            .background(LeafGreenDarkColors.InputBackground)
+            .border(width = 1.dp, color = LeafGreenDarkColors.InputBorder, shape = CircleShape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        KeyboardSettingsIcon(
+            color = LeafGreenDarkColors.CommandHighlight,
+            cutoutBg = LeafGreenDarkColors.InputBackground,
+            modifier = Modifier.size(width = 26.dp, height = 20.dp),
+        )
     }
 }
 
@@ -348,6 +381,92 @@ private fun ToolsGridIcon(
         drawRoundRect(color = color, topLeft = Offset(second, start), size = cellSize, cornerRadius = radius, style = stroke)
         drawRoundRect(color = color, topLeft = Offset(start, second), size = cellSize, cornerRadius = radius, style = stroke)
         drawRoundRect(color = color, topLeft = Offset(second, second), size = cellSize, cornerRadius = radius, style = stroke)
+    }
+}
+
+/**
+ * 带右下角齿轮的键盘设置图标（复刻 IMG_20261205_181208.jpg 右侧胶囊图标）。
+ */
+@Composable
+private fun KeyboardSettingsIcon(
+    color: Color,
+    cutoutBg: Color,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val strokePx = 1.5.dp.toPx()
+        val kbWidth = size.width * 0.84f
+        val kbHeight = size.height * 0.72f
+        val kbLeft = size.width * 0.04f
+        val kbTop = size.height * 0.08f
+        val kbCorner = CornerRadius(2.5.dp.toPx())
+
+        // 键盘外框
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(kbLeft, kbTop),
+            size = Size(kbWidth, kbHeight),
+            cornerRadius = kbCorner,
+            style = Stroke(width = strokePx),
+        )
+
+        // 键盘内部两行按键点与空格条
+        val dotRadius = 1.05.dp.toPx()
+        val row1Y = kbTop + kbHeight * 0.34f
+        val row2Y = kbTop + kbHeight * 0.66f
+        for (i in 0..3) {
+            val cx = kbLeft + kbWidth * (0.20f + i * 0.20f)
+            drawCircle(color = color, radius = dotRadius, center = Offset(cx, row1Y))
+        }
+        drawCircle(color = color, radius = dotRadius, center = Offset(kbLeft + kbWidth * 0.20f, row2Y))
+        drawLine(
+            color = color,
+            start = Offset(kbLeft + kbWidth * 0.36f, row2Y),
+            end = Offset(kbLeft + kbWidth * 0.64f, row2Y),
+            strokeWidth = strokePx,
+            cap = StrokeCap.Round,
+        )
+
+        // 右下角齿轮遮罩与描边（避免线条交叉杂乱）
+        val gearCenter = Offset(size.width * 0.77f, size.height * 0.69f)
+        val gearOuterR = size.height * 0.27f
+        val gearInnerR = gearOuterR * 0.44f
+        drawCircle(
+            color = cutoutBg,
+            radius = gearOuterR + 1.6.dp.toPx(),
+            center = gearCenter,
+        )
+
+        // 齿轮外圈与 6 个齿
+        drawCircle(
+            color = color,
+            radius = gearOuterR * 0.76f,
+            center = gearCenter,
+            style = Stroke(width = strokePx * 0.9f),
+        )
+        drawCircle(
+            color = color,
+            radius = gearInnerR * 0.55f,
+            center = gearCenter,
+        )
+        for (i in 0 until 6) {
+            val angle = (i * 60.0) * PI / 180.0
+            val cosA = cos(angle).toFloat()
+            val sinA = sin(angle).toFloat()
+            drawLine(
+                color = color,
+                start = Offset(
+                    gearCenter.x + cosA * (gearOuterR * 0.68f),
+                    gearCenter.y + sinA * (gearOuterR * 0.68f),
+                ),
+                end = Offset(
+                    gearCenter.x + cosA * (gearOuterR * 1.05f),
+                    gearCenter.y + sinA * (gearOuterR * 1.05f),
+                ),
+                strokeWidth = strokePx * 0.95f,
+                cap = StrokeCap.Round,
+            )
+        }
     }
 }
 
