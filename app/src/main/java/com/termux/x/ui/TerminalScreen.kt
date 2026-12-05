@@ -15,10 +15,13 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -217,12 +220,15 @@ fun TerminalScreen() {
     }
 
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val bottomExtraMargin = 6.dp
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(LeafGreenDarkColors.TerminalBackground)
-            .imePadding(),
+            // 收起键盘时预留底部小白条安全区；弹出键盘时紧贴输入法边缘，无多余缝隙
+            .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars)),
     ) {
         Box(
             modifier = Modifier
@@ -318,7 +324,7 @@ fun TerminalScreen() {
             }
         }
 
-        // 底部导航（28dp 高度，不预留小白条安全区，与屏幕底部融为一体）
+        // 底部导航（44dp 可触控高度，上抬预留底部小白条安全区）
         TerminalBottomNavBar(
             sessionNumber = sessionNumber,
             sessionLabel = "会话",
@@ -334,7 +340,8 @@ fun TerminalScreen() {
                     setImeLockedHidden()
                 }
             },
-            modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
+            bottomOffsetFromScreen = navBarBottom + bottomExtraMargin,
+            modifier = Modifier.padding(top = 4.dp, bottom = bottomExtraMargin),
         )
     }
 }

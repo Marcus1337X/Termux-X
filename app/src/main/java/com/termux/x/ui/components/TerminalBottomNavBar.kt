@@ -91,17 +91,16 @@ private fun rememberBottomCornerSafeHorizontalPadding(bottomOffset: Dp = 4.dp): 
             0f
         }
 
-        // 保留至少 16.dp 安全边距，避免大圆角屏幕黑边遮挡左侧会话胶囊
-        max(16f, geometricDx + 8f).dp
+        // 保留至少 12.dp 视觉边距，并确保不被底部圆角遮挡
+        max(12f, geometricDx + 6f).dp
     }
 }
 
 /**
  * 底部导航栏（参考 2.jpg，采用正常可触控最低高度 44.dp，匹配现有 Leaf Green Dark 配色方案）：
- * - 左右两侧按屏幕底部硬件圆角自动预留水平避让，避免圆角遮挡左侧会话胶囊
+ * - 左右两侧按屏幕底部硬件圆角与底部抬升高度计算安全水平边距，避免圆角遮挡左侧会话胶囊
  * - 左侧会话胶囊智能填满安全边距与居中胶囊之间的全部左侧空间
  * - 中间「终端 / 工具」胶囊固定严格水平居中
- * - 不预留小白条安全区，与屏幕底部融为一体
  */
 @Composable
 fun TerminalBottomNavBar(
@@ -110,9 +109,12 @@ fun TerminalBottomNavBar(
     selectedTab: BottomNavTab,
     onSessionClick: () -> Unit,
     onSelectTab: (BottomNavTab) -> Unit,
+    bottomOffsetFromScreen: Dp = 24.dp,
     modifier: Modifier = Modifier,
 ) {
-    val horizontalSafePadding = rememberBottomCornerSafeHorizontalPadding()
+    val horizontalSafePadding = rememberBottomCornerSafeHorizontalPadding(
+        bottomOffset = bottomOffsetFromScreen,
+    )
 
     Row(
         modifier = modifier

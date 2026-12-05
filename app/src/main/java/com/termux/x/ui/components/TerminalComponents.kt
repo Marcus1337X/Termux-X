@@ -242,7 +242,7 @@ fun TerminalActivePromptBox(
 
             if (value.isEmpty()) {
                 TerminalBlinkingCursor(
-                    shouldBlink = isFocused,
+                    shouldBlink = true,
                     width = cellWidth.coerceAtLeast(4.5.dp),
                     height = rowHeight.coerceAtLeast(10.dp),
                 )
