@@ -79,7 +79,8 @@ private suspend fun PointerInputScope.detectSingleFingerTap(onTap: () -> Unit) {
                 validSingleTap = false
                 break
             }
-            val change = event.changes.firstOrNull { it.id == down.id } ?: run {
+            val change = event.changes.firstOrNull { it.id == down.id }
+            if (change == null) {
                 validSingleTap = false
                 break
             }
