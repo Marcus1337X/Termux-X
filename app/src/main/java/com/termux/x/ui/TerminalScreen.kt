@@ -5,8 +5,10 @@ import android.view.RoundedCorner
 import android.view.ViewTreeObserver
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -18,45 +20,84 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.termux.x.ui.components.TerminalCommandInputRow
-import com.termux.x.ui.components.TerminalSelectableRow
+import com.termux.x.ui.components.TerminalActivePromptBox
+import com.termux.x.ui.components.TerminalOutputRow
 import com.termux.x.ui.model.TerminalMockData
 import com.termux.x.ui.model.TermuxGridDefaults
 import com.termux.x.ui.model.computeTermuxGridMetrics
 import com.termux.x.ui.theme.LeafGreenDarkColors
 import com.termux.x.ui.theme.TermuxXTheme
-import kotlin.math.ceil
+import kotlinx.coroutines.launch
+import kotlin.math.max
+import kotlin.math.sqrt
 
-private const val INPUT_ROW_KEY = "terminal_command_input_row"
+private const val ACTIVE_PROMPT_KEY = "terminal_active_prompt"
+
+private data class AdaptiveScreenCorners(
+    val topStart: Dp,
+    val topEnd: Dp,
+    val bottomEnd: Dp,
+    val bottomStart: Dp,
+) {
+    fun toShape(): RoundedCornerShape = RoundedCornerShape(
+        topStart = topStart,
+        topEnd = topEnd,
+        bottomEnd = bottomEnd,
+        bottomStart = bottomStart,
+    )
+}
+
+/**
+ * 几何计算圆角弧线在水平距离 [horizontalClearance] 处的垂直侵入高度：
+ * y = r - sqrt(r^2 - (r - x)^2)
+ * 用于保证任何角落文本或提示框外角都绝对不与四周圆角边框重合或被遮挡。
+ */
+private fun cornerVerticalClearance(cornerRadius: Dp, horizontalClearance: Dp): Dp {
+    val r = cornerRadius.value
+    val x = horizontalClearance.value
+    if (r <= 0f || x >= r) return 0f.dp
+    val dx = r - x
+    val y = r - sqrt((r * r - dx * dx).coerceAtLeast(0f))
+    return y.dp
+}
 
 /**
  * 智能适配竖屏硬件圆角：Android 12+ 读取真实屏幕四角圆角半径并按外边距同心扣减，
  * 低版本回退至平滑屏幕圆角，使四周 1dp 叶绿边框与屏幕融为一体。
  */
 @Composable
-private fun rememberAdaptiveScreenShape(borderInset: Dp): RoundedCornerShape {
+private fun rememberAdaptiveScreenCorners(borderInset: Dp): AdaptiveScreenCorners {
     val view = LocalView.current
     val density = LocalDensity.current
-    val fallbackCorner = 14.dp
+    val fallback = 14.dp
 
-    var shape by remember(borderInset) {
-        mutableStateOf(RoundedCornerShape(fallbackCorner))
+    var corners by remember(borderInset) {
+        mutableStateOf(
+            AdaptiveScreenCorners(
+                topStart = fallback,
+                topEnd = fallback,
+                bottomEnd = fallback,
+                bottomStart = fallback,
+            ),
+        )
     }
 
     DisposableEffect(view, density, borderInset) {
-        fun updateShapeFromInsets() {
+        fun updateCornersFromInsets() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val insets = view.rootWindowInsets ?: return
                 val tlPx = insets.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT)?.radius ?: 0
@@ -66,7 +107,7 @@ private fun rememberAdaptiveScreenShape(borderInset: Dp): RoundedCornerShape {
 
                 if (tlPx > 0 || trPx > 0 || brPx > 0 || blPx > 0) {
                     with(density) {
-                        shape = RoundedCornerShape(
+                        corners = AdaptiveScreenCorners(
                             topStart = (tlPx.toDp() - borderInset).coerceAtLeast(0.dp),
                             topEnd = (trPx.toDp() - borderInset).coerceAtLeast(0.dp),
                             bottomEnd = (brPx.toDp() - borderInset).coerceAtLeast(0.dp),
@@ -74,13 +115,13 @@ private fun rememberAdaptiveScreenShape(borderInset: Dp): RoundedCornerShape {
                         )
                     }
                 } else {
-                    shape = RoundedCornerShape(0.dp)
+                    corners = AdaptiveScreenCorners(0.dp, 0.dp, 0.dp, 0.dp)
                 }
             }
         }
 
-        updateShapeFromInsets()
-        val listener = ViewTreeObserver.OnGlobalLayoutListener { updateShapeFromInsets() }
+        updateCornersFromInsets()
+        val listener = ViewTreeObserver.OnGlobalLayoutListener { updateCornersFromInsets() }
         view.viewTreeObserver.addOnGlobalLayoutListener(listener)
         onDispose {
             if (view.viewTreeObserver.isAlive) {
@@ -89,7 +130,7 @@ private fun rememberAdaptiveScreenShape(borderInset: Dp): RoundedCornerShape {
         }
     }
 
-    return shape
+    return corners
 }
 
 @Composable
@@ -97,24 +138,41 @@ fun TerminalScreen() {
     var lines by remember { mutableStateOf(TerminalMockData.initialWelcomeLines()) }
     var commandText by remember { mutableStateOf("") }
     var nextLineId by remember { mutableLongStateOf(1000L) }
-    var selectedRowKey by remember { mutableStateOf<Any?>(null) }
+    var focusTrigger by remember { mutableIntStateOf(0) }
 
     val listState = rememberLazyListState()
-    val focusManager = LocalFocusManager.current
+    val coroutineScope = rememberCoroutineScope()
     val density = LocalDensity.current
 
     val borderInset = 1.dp
     val borderWidth = 1.dp
-    val windowShape = rememberAdaptiveScreenShape(borderInset = borderInset)
-    val horizontalMargin = TermuxGridDefaults.MARGIN_HORIZONTAL
+    val corners = rememberAdaptiveScreenCorners(borderInset = borderInset)
+    val windowShape = remember(corners) { corners.toShape() }
 
+    // 提示框外边距与内部边距之和等于普通文本水平边距，保证 $ 与上方正文严格左对齐，且不与四周边框重合
+    val promptOuterMargin = 4.dp
+    val promptInnerPadding = 6.dp
+    val textHorizontalMargin = promptOuterMargin + promptInnerPadding
+
+    // 精确计算四角圆弧的垂直退让高度，保证四周线条在静止与滚动时均绝不与任何文字/提示框重合
+    val edgeClearanceBuffer = 4.dp
+    val topCornerSafePadding = max(
+        cornerVerticalClearance(corners.topStart, promptOuterMargin).value,
+        cornerVerticalClearance(corners.topEnd, promptOuterMargin).value,
+    ).dp + edgeClearanceBuffer
+    val bottomCornerSafePadding = max(
+        cornerVerticalClearance(corners.bottomStart, promptOuterMargin).value,
+        cornerVerticalClearance(corners.bottomEnd, promptOuterMargin).value,
+    ).dp + edgeClearanceBuffer
+
+    // 有新输出时自动滚动到当前活跃命令行
     LaunchedEffect(lines.size) {
         if (lines.size > TerminalMockData.initialWelcomeLines().size) {
             listState.animateScrollToItem(lines.size)
         }
     }
 
-    // 不预留状态栏与底部小白条安全区，全屏铺满并与系统栏融为一体
+    // 不预留状态栏与底部小白条安全区，四周线条全屏铺满并与系统栏融为一体
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -132,13 +190,29 @@ fun TerminalScreen() {
                     color = LeafGreenDarkColors.WindowBorder,
                     shape = windowShape,
                 )
-                .padding(borderWidth),
+                .padding(borderWidth)
+                // 遵循 Termux onSingleTapUp 逻辑：点击屏幕任何位置自动聚焦当前活跃行并呼出键盘
+                .pointerInput(lines.size) {
+                    detectTapGestures(
+                        onTap = {
+                            coroutineScope.launch {
+                                listState.animateScrollToItem(lines.size)
+                                focusTrigger++
+                            }
+                        },
+                    )
+                }
+                // 在四周圆角内切矩形内承载内容视口，杜绝任何角落文本被圆角或线条遮挡
+                .padding(
+                    top = topCornerSafePadding,
+                    bottom = bottomCornerSafePadding,
+                ),
         ) {
             BoxWithConstraints(
                 modifier = Modifier.fillMaxSize(),
             ) {
                 val contentWidthPx = with(density) {
-                    (maxWidth - horizontalMargin * 2).toPx().coerceAtLeast(160f)
+                    (maxWidth - textHorizontalMargin * 2).toPx().coerceAtLeast(160f)
                 }
                 val contentHeightPx = with(density) {
                     maxHeight.toPx().coerceAtLeast(160f)
@@ -158,44 +232,27 @@ fun TerminalScreen() {
                 val lineHeightSp = with(density) { metrics.fontLineSpacingPx.toFloat().toSp() }
                 val cellWidthDp = with(density) { metrics.fontWidthPx.toDp() }
 
-                // 估算输入框行高度，向下补齐空白网格行以铺满整个视口，确保点击屏幕任何位置均可命中当前行
-                val estimatedInputHeightPx = with(density) {
-                    (rowHeightDp + 22.dp).toPx()
-                }
-                val usedHeightPx = lines.size * metrics.fontLineSpacingPx + estimatedInputHeightPx
-                val remainingHeightPx = (contentHeightPx - usedHeightPx).coerceAtLeast(0f)
-                val fillerRowCount = ceil(remainingHeightPx / metrics.fontLineSpacingPx)
-                    .toInt()
-                    .coerceAtLeast(1)
-
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(vertical = 2.dp),
                 ) {
                     items(
                         items = lines,
                         key = { it.id },
                     ) { line ->
-                        val rowKey = "line_${line.id}"
-                        TerminalSelectableRow(
+                        TerminalOutputRow(
                             line = line,
-                            isSelected = selectedRowKey == rowKey,
                             fontSize = fontSizeSp,
                             lineHeight = lineHeightSp,
                             rowHeight = rowHeightDp,
-                            horizontalPadding = horizontalMargin,
-                            onSelect = {
-                                focusManager.clearFocus()
-                                selectedRowKey = rowKey
-                            },
+                            horizontalPadding = textHorizontalMargin,
                         )
                     }
 
-                    item(key = INPUT_ROW_KEY) {
-                        TerminalCommandInputRow(
+                    item(key = ACTIVE_PROMPT_KEY) {
+                        TerminalActivePromptBox(
                             value = commandText,
-                            isSelected = selectedRowKey == INPUT_ROW_KEY,
-                            onSelect = { selectedRowKey = INPUT_ROW_KEY },
                             onValueChange = { commandText = it },
                             onSubmit = {
                                 val submitted = commandText
@@ -212,32 +269,14 @@ fun TerminalScreen() {
                                     nextLineId += output.size + 1
                                     lines = lines + output
                                 }
-                                selectedRowKey = INPUT_ROW_KEY
                             },
+                            focusTrigger = focusTrigger,
                             fontSize = fontSizeSp,
                             lineHeight = lineHeightSp,
                             cellWidth = cellWidthDp,
                             rowHeight = rowHeightDp,
-                            horizontalPadding = horizontalMargin,
-                        )
-                    }
-
-                    items(
-                        count = fillerRowCount,
-                        key = { index -> "filler_$index" },
-                    ) { index ->
-                        val rowKey = "filler_$index"
-                        TerminalSelectableRow(
-                            line = null,
-                            isSelected = selectedRowKey == rowKey,
-                            fontSize = fontSizeSp,
-                            lineHeight = lineHeightSp,
-                            rowHeight = rowHeightDp,
-                            horizontalPadding = horizontalMargin,
-                            onSelect = {
-                                focusManager.clearFocus()
-                                selectedRowKey = rowKey
-                            },
+                            outerHorizontalPadding = promptOuterMargin,
+                            innerHorizontalPadding = promptInnerPadding,
                         )
                     }
                 }
