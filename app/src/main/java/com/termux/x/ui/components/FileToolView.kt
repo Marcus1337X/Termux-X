@@ -108,8 +108,12 @@ fun FileToolScreen(
     val currentHomeSegments = remember(section, currentSectionSegments) {
         FileToolMockData.toHomeSegments(section, currentSectionSegments)
     }
-    val currentEntries = remember(homeTree, currentHomeSegments) {
-        FileToolMockData.resolveNodes(homeTree, currentHomeSegments)
+    val currentEntries = remember(homeTree, currentHomeSegments, section) {
+        FileToolMockData.resolveNodes(
+            homeRoot = homeTree,
+            homeSegments = currentHomeSegments,
+            excludeProjectStorageAtRoot = (section == FileToolSection.Directory),
+        )
     }
 
     // 过滤已失效 ID，保证所选节点始终与当前目录视图一致

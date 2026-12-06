@@ -360,11 +360,13 @@ object FileToolMockData {
     ): String? {
         if (sourceNodes.isEmpty()) return "未选择任何对象"
 
+        // 禁止向项目存储根目录直接执行任何复制、移动或压缩保存操作，必须进入具体项目目录
+        if (isProjectStorageRoot(targetSegments)) {
+            return "请进入具体项目目录后再操作"
+        }
+
         // 压缩保存至指定目录
         if (purpose == DirectoryPickerPurpose.Compress) {
-            if (isProjectStorageRoot(targetSegments)) {
-                return "项目根目录仅允许目录，无法保存压缩包"
-            }
             val zipName = archiveFileName ?: return "压缩包名称无效"
             val targetChildren = resolveNodes(homeRoot, targetSegments)
             if (targetChildren.any { it.name == zipName }) {
@@ -385,12 +387,6 @@ object FileToolMockData {
         // 复制 / 移动校验
         if (purpose == DirectoryPickerPurpose.Move && targetSegments == sourceParentSegments) {
             return "目标目录与原目录相同"
-        }
-
-        if (isProjectStorageRoot(targetSegments)) {
-            if (sourceNodes.any { !it.isDirectory }) {
-                return "项目根目录仅允许目录"
-            }
         }
 
         for (src in sourceNodes) {

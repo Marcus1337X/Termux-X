@@ -1032,6 +1032,7 @@ fun TargetDirectoryPickerSheet(
             homeRoot = homeRoot,
             homeSegments = currentSegments,
             directoriesOnly = true,
+            excludeProjectStorageAtRoot = true,
         )
     }
     val allEntriesInCurrent = remember(homeRoot, currentSegments) {
@@ -1139,8 +1140,9 @@ fun TargetDirectoryPickerSheet(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                // 目录列表区（仅显示目录）
-                if (subDirectories.isEmpty()) {
+                // 目录列表区（根目录始终置顶专属入口「项目存储」，不暴露底层 project-storage 目录项）
+                val showPinnedProjectStorage = !inSubDirectory
+                if (!showPinnedProjectStorage && subDirectories.isEmpty()) {
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -1165,6 +1167,51 @@ fun TargetDirectoryPickerSheet(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         contentPadding = PaddingValues(bottom = 8.dp),
                     ) {
+                        if (showPinnedProjectStorage) {
+                            item(key = "pinned_project_storage_entry") {
+                                val pinnedInteraction = remember { MutableInteractionSource() }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .clip(UnifiedSheetTokens.CardShape)
+                                        .background(LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.55f))
+                                        .border(
+                                            width = 1.dp,
+                                            color = LeafGreenDarkColors.PrimaryGreen.copy(alpha = 0.45f),
+                                            shape = UnifiedSheetTokens.CardShape,
+                                        )
+                                        .clickable(pinnedInteraction, null, enabled = !isExecuting) {
+                                            currentSegments = listOf(FileToolMockData.PROJECT_STORAGE_DIR_NAME)
+                                        }
+                                        .padding(horizontal = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    ProjectFolderIcon(
+                                        color = LeafGreenDarkColors.CommandHighlight,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Text(
+                                        text = "项目存储",
+                                        modifier = Modifier.weight(1f),
+                                        style = TextStyle(
+                                            color = LeafGreenDarkColors.TextPrimary,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    ChevronRightSmallIcon(
+                                        color = LeafGreenDarkColors.CommandHighlight,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                }
+                            }
+                        }
                         items(
                             items = subDirectories,
                             key = { it.id },
