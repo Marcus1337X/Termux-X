@@ -63,7 +63,7 @@ data class NoteItem(
 @Immutable
 data class EditorPreferences(
     val fontSizeSp: Float = 12f,
-    val lineHeightMultiplier: Float = 2.0f,
+    val lineHeightMultiplier: Float = 1.35f,
     val tabSize: Int = 2,
     val softTab: Boolean = true,
     val showLineNumbers: Boolean = true,
@@ -300,10 +300,10 @@ object NotesLocalStorage {
                 } else {
                     prefsObj.optDouble("fontSizeSp", 12.0).toFloat().coerceIn(10f, 20f)
                 }
-                val lineHeightVal = if (prefsVer < 2) {
-                    2.0f
+                val lineHeightVal = if (prefsVer < 3) {
+                    1.35f
                 } else {
-                    prefsObj.optDouble("lineHeightMultiplier", 2.0).toFloat().coerceIn(1.3f, 2.4f)
+                    prefsObj.optDouble("lineHeightMultiplier", 1.35).toFloat().coerceIn(1.15f, 2.2f)
                 }
                 EditorPreferences(
                     fontSizeSp = fontSizeVal,
@@ -343,7 +343,7 @@ object NotesLocalStorage {
                 put(
                     "editorPrefs",
                     JSONObject().apply {
-                        put("prefsVersion", 2)
+                        put("prefsVersion", 3)
                         put("fontSizeSp", state.editorPrefs.fontSizeSp.toDouble())
                         put("lineHeightMultiplier", state.editorPrefs.lineHeightMultiplier.toDouble())
                         put("tabSize", state.editorPrefs.tabSize)

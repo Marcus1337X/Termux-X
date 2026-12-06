@@ -56,10 +56,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.LocalTextSelectionColors
+import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -75,6 +78,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -541,7 +545,7 @@ fun CodeEditorOverlay(
         ResourcesCompat.getFont(context, R.font.roboto_mono) ?: AndroidTypeface.MONOSPACE
     }
     val fontSizeDp = editorPrefs.fontSizeSp.coerceIn(10f, 20f)
-    val lineHeightMultiplier = editorPrefs.lineHeightMultiplier.coerceIn(1.3f, 2.4f)
+    val lineHeightMultiplier = editorPrefs.lineHeightMultiplier.coerceIn(1.15f, 2.2f)
     val fontSizePx = with(density) { fontSizeDp.dp.toPx() }
     val fontSizeSp = with(density) { fontSizeDp.dp.toSp() }
     val lineHeightSp = with(density) { (fontSizeDp * lineHeightMultiplier).dp.toSp() }
@@ -594,26 +598,49 @@ fun CodeEditorOverlay(
     var bodyWidthPx by remember(documentId, initialBodyW) { mutableIntStateOf(initialBodyW) }
     var bodyHeightPx by remember(documentId, initialBodyH) { mutableIntStateOf(initialBodyH) }
     val bottomToolbarHeightDp = 40.dp
+    val bottomToolbarPx = with(density) { bottomToolbarHeightDp.toPx() }
+    var bottomOverlayHeightPx by remember(documentId) { mutableIntStateOf(bottomToolbarPx.roundToInt()) }
+    var settledImeOcclusionPx by remember(documentId) { mutableIntStateOf(0) }
     val topPaddingDp = 4.dp
     val topPaddingPx = with(density) { topPaddingDp.toPx() }
-    val topMarginPx = with(density) { 16.dp.toPx() }
-    val bottomMarginPx = with(density) { 24.dp.toPx() }
-    val bottomToolbarPx = with(density) { bottomToolbarHeightDp.toPx() }
+    val topMarginPx = with(density) { 12.dp.toPx() }
+    val bottomMarginPx = with(density) { 20.dp.toPx() }
 
-    // 复刻 Lightnote caretReveal.ts：仅在输入法显隐稳定（120ms 防抖）或光标切换后按需滚动，动画全程 0 打断 0 卡顿
-    LaunchedEffect(fieldValue.selection.start, isImeVisible, editorFocused) {
-        if (!editorFocused) return@LaunchedEffect
-        if (isImeVisible) {
-            delay(120L)
+    // 精简独立闪烁光标（1.4dp 纤细高度贴合字高，取代系统过粗过高的默认光标）
+    var caretVisible by remember(documentId) { mutableStateOf(true) }
+    LaunchedEffect(editorFocused, fieldValue.selection, fieldValue.text) {
+        if (!editorFocused || !fieldValue.selection.collapsed) {
+            caretVisible = false
+            return@LaunchedEffect
         }
+        caretVisible = true
+        while (true) {
+            delay(530L)
+            caretVisible = !caretVisible
+        }
+    }
+
+    // 仅在输入法显隐稳定后更新一次底部遮挡高度（IME 滑行期间 0 重排），确保长文本末行永远可滚出输入法与快捷栏之上
+    LaunchedEffect(isImeVisible) {
+        if (isImeVisible) {
+            delay(130L)
+            val imeH = imeInsets.getBottom(density)
+            val navH = navInsets.getBottom(density)
+            settledImeOcclusionPx = (imeH - navH).coerceAtLeast(0)
+        } else {
+            settledImeOcclusionPx = 0
+        }
+    }
+
+    // 复刻 Lightnote caretReveal.ts：使用真实 settledImeOcclusionPx + bottomOverlayHeightPx 精准避让输入法与快捷栏
+    LaunchedEffect(fieldValue.selection.start, settledImeOcclusionPx, bottomOverlayHeightPx, editorFocused) {
+        if (!editorFocused) return@LaunchedEffect
+        // 等待 1 帧让最新的 scrollPastEndDp 同步更新 verticalScroll.maxValue，确保长文本末行不被截断
+        delay(16L)
         val layout = textLayoutResult ?: return@LaunchedEffect
         val viewportH = bodyHeightPx.toFloat()
         if (viewportH <= 0f) return@LaunchedEffect
-        val imeH = if (isImeVisible) imeInsets.getBottom(density).toFloat() else 0f
-        val navH = navInsets.getBottom(density).toFloat()
-        val extraSearchPx = if (showSearchBar) with(density) { 84.dp.toPx() } else 0f
-        val imeOcclusionPx = (imeH - navH).coerceAtLeast(0f)
-        val usableVisibleH = (viewportH - imeOcclusionPx - bottomToolbarPx - extraSearchPx).coerceAtLeast(96f)
+        val usableVisibleH = (viewportH - settledImeOcclusionPx - bottomOverlayHeightPx).coerceAtLeast(88f)
 
         val safePos = fieldValue.selection.start.coerceIn(0, fieldValue.text.length)
         val rect = layout.getCursorRect(safePos)
@@ -671,8 +698,9 @@ fun CodeEditorOverlay(
                 val viewportWidthDp = with(density) { bodyWidthPx.coerceAtLeast(360).toDp() }
                 val viewportHeightDp = with(density) { bodyHeightPx.coerceAtLeast(480).toDp() }
                 val viewportHeightPx = bodyHeightPx.toFloat().coerceAtLeast(480f)
-                // 底部保留充足滚过文末余量（覆盖任意高度输入法 + 底栏），无需缩改容器即可将末行滚到可视中段
-                val scrollPastEndDp = (viewportHeightDp * 0.55f).coerceAtLeast(340.dp)
+                // 动态叠加实际输入法高度 + 底部快捷栏/查找栏高度 + 额外滚动余量，彻底杜绝长文本被遮挡
+                val occlusionSpacerDp = with(density) { (settledImeOcclusionPx + bottomOverlayHeightPx).toDp() }
+                val scrollPastEndDp = occlusionSpacerDp + (viewportHeightDp * 0.35f).coerceAtLeast(120.dp)
 
                 // 极窄数字行号槽：仅贴合当前最大位数宽度（左 2.5dp + 数字实宽 + 右 2.5dp），不单开空白折叠列占用编辑区
                 val showGutter = editorPrefs.showLineNumbers
@@ -863,38 +891,66 @@ fun CodeEditorOverlay(
                                 ),
                             )
                         }
-                        BasicTextField(
-                            value = fieldValue,
-                            onValueChange = ::applyTextChange,
-                            modifier = Modifier
-                                .then(
-                                    if (editorPrefs.wordWrap) {
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .defaultMinSize(minHeight = viewportHeightDp)
-                                    } else {
-                                        Modifier.defaultMinSize(
-                                            minWidth = (codeAreaWidthDp - 58.dp).coerceAtLeast(160.dp),
-                                            minHeight = viewportHeightDp,
-                                        )
-                                    },
-                                )
-                                .focusRequester(editorFocusRequester)
-                                .onFocusChanged { state ->
-                                    editorFocused = state.isFocused
-                                    if (state.isFocused) {
-                                        onRequestShowImeWindowMode()
-                                    }
+                        // 单光标态隐藏系统过大的 25dp 水滴圆点，仅在手动选中文本范围时显现蓝选区手柄
+                        val selectionColors = remember(fieldValue.selection.collapsed) {
+                            TextSelectionColors(
+                                handleColor = if (fieldValue.selection.collapsed) {
+                                    Color.Transparent
+                                } else {
+                                    LeafGreenDarkColors.AccentBlue.copy(alpha = 0.85f)
                                 },
-                            textStyle = editorTextStyle,
-                            cursorBrush = SolidColor(LeafGreenDarkColors.InputCursor),
-                            visualTransformation = visualTransformation,
-                            keyboardOptions = KeyboardOptions(
-                                autoCorrectEnabled = false,
-                                keyboardType = KeyboardType.Text,
-                            ),
-                            onTextLayout = { layout -> textLayoutResult = layout },
-                        )
+                                backgroundColor = LeafGreenDarkColors.AccentBlue.copy(alpha = 0.30f),
+                            )
+                        }
+                        CompositionLocalProvider(LocalTextSelectionColors provides selectionColors) {
+                            BasicTextField(
+                                value = fieldValue,
+                                onValueChange = ::applyTextChange,
+                                modifier = Modifier
+                                    .then(
+                                        if (editorPrefs.wordWrap) {
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .defaultMinSize(minHeight = viewportHeightDp)
+                                        } else {
+                                            Modifier.defaultMinSize(
+                                                minWidth = (codeAreaWidthDp - 58.dp).coerceAtLeast(160.dp),
+                                                minHeight = viewportHeightDp,
+                                            )
+                                        },
+                                    )
+                                    .drawWithContent {
+                                        drawContent()
+                                        if (caretVisible && editorFocused && fieldValue.selection.collapsed) {
+                                            val layout = textLayoutResult ?: return@drawWithContent
+                                            val pos = fieldValue.selection.start.coerceIn(0, fieldValue.text.length)
+                                            val rect = layout.getCursorRect(pos)
+                                            val caretH = (fontSizePx * 1.18f).coerceAtMost(rect.height)
+                                            val caretTop = rect.top + (rect.height - caretH) * 0.5f
+                                            drawRect(
+                                                color = LeafGreenDarkColors.InputCursor,
+                                                topLeft = Offset(rect.left, caretTop),
+                                                size = Size(1.4.dp.toPx(), caretH),
+                                            )
+                                        }
+                                    }
+                                    .focusRequester(editorFocusRequester)
+                                    .onFocusChanged { state ->
+                                        editorFocused = state.isFocused
+                                        if (state.isFocused) {
+                                            onRequestShowImeWindowMode()
+                                        }
+                                    },
+                                textStyle = editorTextStyle,
+                                cursorBrush = SolidColor(Color.Transparent),
+                                visualTransformation = visualTransformation,
+                                keyboardOptions = KeyboardOptions(
+                                    autoCorrectEnabled = false,
+                                    keyboardType = KeyboardType.Text,
+                                ),
+                                onTextLayout = { layout -> textLayoutResult = layout },
+                            )
+                        }
                     }
                 }
             }
@@ -907,6 +963,11 @@ fun CodeEditorOverlay(
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .navigationBarsPadding()
+                .onSizeChanged { size ->
+                    if (size.height > 0 && size.height != bottomOverlayHeightPx) {
+                        bottomOverlayHeightPx = size.height
+                    }
+                }
                 .graphicsLayer {
                     val imeBottom = imeInsets.getBottom(this)
                     val navBottom = navInsets.getBottom(this)
@@ -1666,15 +1727,15 @@ private fun EditorLiveSettingsSheet(
             EditorOptionStepperRow(
                 label = "行高倍率",
                 valueText = String.format(java.util.Locale.US, "%.2f×", prefs.lineHeightMultiplier),
-                canDecrease = prefs.lineHeightMultiplier > 1.31f,
-                canIncrease = prefs.lineHeightMultiplier < 2.39f,
+                canDecrease = prefs.lineHeightMultiplier > 1.16f,
+                canIncrease = prefs.lineHeightMultiplier < 2.19f,
                 onDecrease = {
-                    val next = ((prefs.lineHeightMultiplier - 0.1f) * 100f).roundToInt() / 100f
-                    onUpdate(prefs.copy(lineHeightMultiplier = next.coerceAtLeast(1.3f)))
+                    val next = ((prefs.lineHeightMultiplier - 0.05f) * 100f).roundToInt() / 100f
+                    onUpdate(prefs.copy(lineHeightMultiplier = next.coerceAtLeast(1.15f)))
                 },
                 onIncrease = {
-                    val next = ((prefs.lineHeightMultiplier + 0.1f) * 100f).roundToInt() / 100f
-                    onUpdate(prefs.copy(lineHeightMultiplier = next.coerceAtMost(2.4f)))
+                    val next = ((prefs.lineHeightMultiplier + 0.05f) * 100f).roundToInt() / 100f
+                    onUpdate(prefs.copy(lineHeightMultiplier = next.coerceAtMost(2.2f)))
                 },
             )
             EditorSegmentedChoiceRow(
