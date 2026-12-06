@@ -61,6 +61,7 @@ import kotlinx.coroutines.launch
  */
 object UnifiedSheetTokens {
     val SheetShape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
+    val FloatingSheetShape = RoundedCornerShape(22.dp)
     val InputShape = RoundedCornerShape(12.dp)
     val CardShape = RoundedCornerShape(14.dp)
 
@@ -128,8 +129,9 @@ fun AdaptiveBottomSheet(
         isClosing = true
         onBeforeDismiss?.invoke()
         coroutineScope.launch {
+            val extraDismissOffsetPx = with(density) { 28.dp.toPx() }
             offsetY.animateTo(
-                targetValue = sheetHeightPx.toFloat().coerceAtLeast(1f),
+                targetValue = sheetHeightPx.toFloat().coerceAtLeast(1f) + extraDismissOffsetPx,
                 animationSpec = tween(durationMillis = 160),
             )
             onDismiss()
@@ -181,7 +183,9 @@ fun AdaptiveBottomSheet(
                 indication = null,
                 enabled = dismissEnabled,
                 onClick = { requestDismiss() },
-            ),
+            )
+            .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
+            .padding(start = 10.dp, end = 10.dp, bottom = 16.dp),
         contentAlignment = Alignment.BottomCenter,
     ) {
         Column(
@@ -189,9 +193,9 @@ fun AdaptiveBottomSheet(
                 .fillMaxWidth()
                 .onSizeChanged { if (it.height > 0) sheetHeightPx = it.height }
                 .graphicsLayer { translationY = offsetY.value }
-                .clip(UnifiedSheetTokens.SheetShape)
+                .clip(UnifiedSheetTokens.FloatingSheetShape)
                 .background(UnifiedSheetTokens.Background)
-                .border(1.dp, UnifiedSheetTokens.Border, UnifiedSheetTokens.SheetShape)
+                .border(1.dp, UnifiedSheetTokens.Border, UnifiedSheetTokens.FloatingSheetShape)
                 .draggable(
                     state = dragState,
                     orientation = Orientation.Vertical,
@@ -202,7 +206,6 @@ fun AdaptiveBottomSheet(
                     indication = null,
                     onClick = {},
                 )
-                .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
                 .padding(
                     start = UnifiedSheetTokens.HorizontalPadding,
                     end = UnifiedSheetTokens.HorizontalPadding,
