@@ -50,11 +50,11 @@ object LeafGreenDarkColors {
     val EditorGutterBackground = Color(0xFF16161E)   // 官方 bg_dark 行号槽
     val EditorBarBackground = Color(0xFF16161E)      // 官方 bg_dark 顶底栏
 
-    // 核心交互与终端语义色（官方色号）
-    val PrimaryGreen = Color(0xFF7AA2F7)             // blue：焦点 / 开关 / 选中
+    // 核心交互与终端语义色（纯正 Tokyo Night 蓝青体系，彻底告别蓝绿混搭）
+    val PrimaryGreen = Color(0xFF7AA2F7)             // blue：主交互 / 焦点 / 开关 / 选中
     val InputBorder = Color(0xFF3D59A1)              // blue0：输入焦点描边
-    val CommandHighlight = Color(0xFF9ECE6A)         // green：命令 / 保存 / 成功
-    val InputCursor = Color(0xFF9ECE6A)              // green：光标
+    val CommandHighlight = Color(0xFF7DCFFF)         // cyan：高亮前景 / 选中文本 / 图标高光
+    val InputCursor = Color(0xFF7AA2F7)              // blue：光标
 
     // 精致双层图标语义色（官方色号）
     val AccentBlue = Color(0xFF7AA2F7)               // blue
@@ -89,7 +89,7 @@ object LeafGreenDarkColors {
 private val ModernSlateColorScheme = darkColorScheme(
     primary = LeafGreenDarkColors.AccentBlue,
     onPrimary = Color(0xFF15161E),
-    secondary = LeafGreenDarkColors.AccentGreen,
+    secondary = LeafGreenDarkColors.AccentCyan,
     onSecondary = Color(0xFF15161E),
     tertiary = LeafGreenDarkColors.AccentPurple,
     background = LeafGreenDarkColors.TerminalBackground,

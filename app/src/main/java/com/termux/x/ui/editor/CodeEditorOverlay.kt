@@ -863,7 +863,7 @@ private fun EditorBottomActionBar(
                 label = "保存",
                 enabled = isDirty,
                 highlighted = isDirty,
-                highlightColor = LeafGreenDarkColors.AccentGreen,
+                highlightColor = LeafGreenDarkColors.AccentPurple,
                 showBadgeDot = isDirty,
                 onClick = onSaveClick,
             ) { color -> SaveDiskIcon(color, Modifier.size(18.dp)) }

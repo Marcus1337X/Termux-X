@@ -1728,7 +1728,7 @@ fun MoveNotesGroupSheet(
                         .padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    FileFolderIcon(LeafGreenDarkColors.CommandHighlight, Modifier.size(18.dp))
+                    FileFolderIcon(LeafGreenDarkColors.AccentAmber, Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
                         text = group.name,

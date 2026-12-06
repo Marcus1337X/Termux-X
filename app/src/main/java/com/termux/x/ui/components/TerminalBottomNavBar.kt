@@ -428,13 +428,13 @@ private fun SessionCapsule(
                 .fillMaxHeight()
                 .width(36.dp)
                 .clip(CircleShape)
-                .background(LeafGreenDarkColors.AccentGreen.copy(alpha = 0.16f)),
+                .background(LeafGreenDarkColors.AccentBlue.copy(alpha = 0.18f)),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = formattedIndex,
                 style = TextStyle(
-                    color = LeafGreenDarkColors.AccentGreen,
+                    color = LeafGreenDarkColors.AccentBlue,
                     fontFamily = FontFamily.Monospace,
                     fontSize = badgeFontSp,
                     fontWeight = FontWeight.SemiBold,
@@ -555,7 +555,7 @@ private fun ModeSwitchCapsule(
         ) {
             TerminalGlyphIcon(
                 color = if (isTerminal) {
-                    LeafGreenDarkColors.AccentGreen
+                    LeafGreenDarkColors.AccentBlue
                 } else {
                     LeafGreenDarkColors.TextSecondary
                 },
