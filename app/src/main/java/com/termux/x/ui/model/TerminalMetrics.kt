@@ -7,19 +7,23 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.ceil
 import kotlin.math.max
+import kotlin.math.roundToInt
 
 /**
- * 参考 termux/termux-app 源码的终端网格与字号度量计算：
- * - TerminalRenderer.java: mFontWidth = paint.measureText("X"), mFontLineSpacing = ceil(paint.getFontSpacing())
- * - TerminalView.java: newColumns = max(4, (int) (viewWidth / mFontWidth)),
- *                      newRows = max(4, (viewHeight - mFontLineSpacingAndAscent) / mFontLineSpacing)
- * - TermuxPropertyConstants.java: DEFAULT_IVALUE_TERMINAL_MARGIN_HORIZONTAL = 3dp
- *
- * 默认目标列数为 80（对应 `tput cols` = 80）。
- * 字号与列宽仅依赖视口宽度，避免软键盘动画改变高度时重复触发 Paint 测量。
+ * 严格遵循上游 termux/termux-app 源码的终端默认字号与屏幕宽度度量：
+ * - TermuxAppSharedPreferences.java:
+ *     defaultFontSize = Math.round(12 * dipInPixels)
+ *     if (defaultFontSize % 2 == 1) defaultFontSize--
+ * - TermuxPropertyConstants.java:
+ *     DEFAULT_IVALUE_TERMINAL_MARGIN_HORIZONTAL = 3dp
+ * - TerminalRenderer.java:
+ *     mFontWidth = paint.measureText("X"), mFontLineSpacing = ceil(paint.getFontSpacing())
+ * - TerminalView.java:
+ *     newColumns = max(4, (int) (viewWidth / mFontWidth))
+ *     newRows = max(4, (viewHeight - mFontLineSpacingAndAscent) / mFontLineSpacing)
  */
 object TermuxGridDefaults {
-    const val DEFAULT_COLUMNS = 80
+    const val DEFAULT_FONT_SIZE_DP = 12f
     val MARGIN_HORIZONTAL: Dp = 3.dp
 }
 
@@ -43,55 +47,24 @@ data class TerminalGridMetrics(
 
 fun computeTermuxGridMetrics(
     viewWidthPx: Float,
-    targetColumns: Int = TermuxGridDefaults.DEFAULT_COLUMNS,
+    density: Float,
 ): TerminalGridMetrics {
     val safeWidth = viewWidthPx.coerceAtLeast(160f)
-    val colsTarget = targetColumns.coerceAtLeast(4)
+    val safeDensity = density.coerceAtLeast(1f)
+
+    // TermuxAppSharedPreferences.getDefaultFontSizes(): round(12 * dipInPixels)，奇数减 1 对齐偶数步进
+    var defaultFontPx = (TermuxGridDefaults.DEFAULT_FONT_SIZE_DP * safeDensity).roundToInt()
+    if (defaultFontPx % 2 == 1) {
+        defaultFontPx -= 1
+    }
+    val textSizePx = defaultFontPx.coerceAtLeast(12).toFloat()
 
     val paint = Paint().apply {
         typeface = Typeface.MONOSPACE
         isAntiAlias = true
+        textSize = textSizePx
     }
 
-    var textSizePx = (safeWidth / colsTarget) / 0.60f
-    repeat(4) {
-        paint.textSize = textSizePx
-        val measured = paint.measureText("X")
-        if (measured > 0f) {
-            textSizePx *= (safeWidth / colsTarget) / measured
-        }
-    }
-
-    paint.textSize = textSizePx
-    var measuredWidth = paint.measureText("X")
-    var computedCols = max(4, (safeWidth / measuredWidth).toInt())
-
-    var step = 0
-    while (computedCols < colsTarget && step < 16) {
-        textSizePx *= 0.995f
-        paint.textSize = textSizePx
-        measuredWidth = paint.measureText("X")
-        computedCols = max(4, (safeWidth / measuredWidth).toInt())
-        step++
-    }
-    step = 0
-    while (computedCols > colsTarget && step < 16) {
-        val candidate = textSizePx * 1.004f
-        paint.textSize = candidate
-        val candidateWidth = paint.measureText("X")
-        val candidateCols = max(4, (safeWidth / candidateWidth).toInt())
-        if (candidateCols >= colsTarget) {
-            textSizePx = candidate
-            measuredWidth = candidateWidth
-            computedCols = candidateCols
-        } else {
-            paint.textSize = textSizePx
-            break
-        }
-        step++
-    }
-
-    paint.textSize = textSizePx
     val fontWidthPx = paint.measureText("X").coerceAtLeast(1f)
     val fontLineSpacingPx = ceil(paint.fontSpacing.toDouble()).toInt().coerceAtLeast(1)
     val fontAscentPx = ceil(paint.ascent().toDouble()).toInt()

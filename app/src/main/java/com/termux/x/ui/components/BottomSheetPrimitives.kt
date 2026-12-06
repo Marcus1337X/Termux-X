@@ -43,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -69,8 +70,8 @@ object UnifiedSheetTokens {
     val Border = LeafGreenDarkColors.SurfaceBorder
     val SubtleBorder = LeafGreenDarkColors.SurfaceBorder.copy(alpha = 0.72f)
     val InnerCardBg = LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.52f)
-    val DisabledBg = LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.34f)
-    val DisabledText = LeafGreenDarkColors.TextSecondary.copy(alpha = 0.45f)
+    val DisabledBg = LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.55f)
+    val DisabledText = LeafGreenDarkColors.TextMuted
     val DangerFill = LeafGreenDarkColors.DangerFill
     val DangerAccent = LeafGreenDarkColors.DangerAccent
     val DangerBorder = LeafGreenDarkColors.DangerBorder
@@ -248,7 +249,7 @@ fun SheetTitleHeader(
             Text(
                 text = trailingText,
                 style = TextStyle(
-                    color = LeafGreenDarkColors.TextSecondary,
+                    color = LeafGreenDarkColors.TextMuted,
                     fontFamily = LeafGreenDarkColors.UiFontFamily,
                     fontSize = 12.5.sp,
                     platformStyle = PlatformTextStyle(includeFontPadding = false),
@@ -294,7 +295,8 @@ fun SheetSingleActionButton(
                 shape = CircleShape,
                 topColor = topColor,
                 bottomColor = bottomColor,
-                rimTopColor = if (isPrimary && enabled) LeafGreenDarkColors.AccentBlue.copy(alpha = 0.45f) else LeafGreenDarkColors.SpecularTopRim,
+                rimTopColor = if (isPrimary && enabled) LeafGreenDarkColors.AccentBlue.copy(alpha = 0.78f) else LeafGreenDarkColors.SpecularTopRim,
+                rimBottomColor = if (isPrimary && enabled) LeafGreenDarkColors.AccentBlue.copy(alpha = 0.56f) else LeafGreenDarkColors.SurfaceBorder,
                 elevation = if (enabled) 4.dp else 0.dp,
             )
             .clickable(interaction, null, enabled = enabled, onClick = onClick),
@@ -332,18 +334,23 @@ fun SheetDualActionButtons(
 
     val confirmTop = when {
         !confirmEnabled -> UnifiedSheetTokens.DisabledBg
-        isDanger -> LeafGreenDarkColors.DangerButtonTop
+        isDanger -> UnifiedSheetTokens.DangerAccent.copy(alpha = 0.14f).compositeOver(LeafGreenDarkColors.DangerButtonTop)
         else -> LeafGreenDarkColors.PrimaryButtonTop
     }
     val confirmBottom = when {
         !confirmEnabled -> UnifiedSheetTokens.DisabledBg
-        isDanger -> UnifiedSheetTokens.DangerFill
+        isDanger -> UnifiedSheetTokens.DangerAccent.copy(alpha = 0.08f).compositeOver(UnifiedSheetTokens.DangerFill)
         else -> LeafGreenDarkColors.PrimaryButtonBottom
     }
     val confirmRimTop = when {
-        !confirmEnabled -> LeafGreenDarkColors.SpecularTopRim.copy(alpha = 0.35f)
-        isDanger -> UnifiedSheetTokens.DangerAccent.copy(alpha = 0.45f)
-        else -> LeafGreenDarkColors.AccentBlue.copy(alpha = 0.45f)
+        !confirmEnabled -> LeafGreenDarkColors.SurfaceBorder.copy(alpha = 0.50f)
+        isDanger -> UnifiedSheetTokens.DangerAccent.copy(alpha = 0.78f)
+        else -> LeafGreenDarkColors.AccentBlue.copy(alpha = 0.78f)
+    }
+    val confirmRimBottom = when {
+        !confirmEnabled -> LeafGreenDarkColors.SurfaceBorder.copy(alpha = 0.40f)
+        isDanger -> UnifiedSheetTokens.DangerAccent.copy(alpha = 0.56f)
+        else -> LeafGreenDarkColors.AccentBlue.copy(alpha = 0.56f)
     }
     val confirmText = when {
         !confirmEnabled -> UnifiedSheetTokens.DisabledText
@@ -390,6 +397,7 @@ fun SheetDualActionButtons(
                     topColor = confirmTop,
                     bottomColor = confirmBottom,
                     rimTopColor = confirmRimTop,
+                    rimBottomColor = confirmRimBottom,
                     elevation = if (confirmEnabled) 5.dp else 0.dp,
                 )
                 .clickable(confirmInteraction, null, enabled = confirmEnabled, onClick = onConfirm),

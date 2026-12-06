@@ -45,13 +45,13 @@ fun Modifier.tactileSurface(
     .clip(shape)
     .background(Brush.verticalGradient(listOf(topColor, bottomColor)))
     .border(
-        width = 0.8.dp,
+        width = 0.9.dp,
         brush = Brush.verticalGradient(listOf(rimTopColor, rimBottomColor)),
         shape = shape,
     )
 
 /**
- * 凹陷搜索槽 / 输入槽质感修饰符（顶微暗、底微亮，与凸起卡片形成立体对比）。
+ * 凹陷搜索槽 / 输入槽质感修饰符（样式 1：#1A1B26 凹陷底槽 + #414868 结构边）。
  */
 fun Modifier.recessedWell(
     shape: Shape,
@@ -60,11 +60,11 @@ fun Modifier.recessedWell(
     .clip(shape)
     .background(backgroundColor)
     .border(
-        width = 0.8.dp,
+        width = 0.9.dp,
         brush = Brush.verticalGradient(
             listOf(
-                Color.Black.copy(alpha = 0.34f),
-                Color.White.copy(alpha = 0.09f),
+                Color.Black.copy(alpha = 0.36f),
+                LeafGreenDarkColors.SurfaceBorder.copy(alpha = 0.80f),
             ),
         ),
         shape = shape,

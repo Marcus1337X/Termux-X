@@ -472,6 +472,15 @@ private fun SessionCapsule(
                 overflow = TextOverflow.Ellipsis,
             )
         }
+
+        // 在线运行状态点（严格使用成功色 #9ECE6A，不占文字槽过多空间）
+        Box(
+            modifier = Modifier
+                .padding(end = 7.dp)
+                .size(6.dp)
+                .clip(CircleShape)
+                .background(LeafGreenDarkColors.AccentGreen),
+        )
     }
 }
 
@@ -557,7 +566,7 @@ private fun ModeSwitchCapsule(
                 color = if (isTerminal) {
                     LeafGreenDarkColors.AccentBlue
                 } else {
-                    LeafGreenDarkColors.TextSecondary
+                    LeafGreenDarkColors.TextMuted
                 },
                 modifier = Modifier.size(width = 19.dp, height = 15.dp),
             )
@@ -589,7 +598,7 @@ private fun ModeSwitchCapsule(
                 color = if (isTools) {
                     LeafGreenDarkColors.AccentBlue
                 } else {
-                    LeafGreenDarkColors.TextSecondary
+                    LeafGreenDarkColors.TextMuted
                 },
                 modifier = Modifier.size(17.dp),
             )

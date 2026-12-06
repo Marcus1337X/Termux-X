@@ -566,7 +566,7 @@ private fun FileListContent(
                                     "${node.subtitle} · ${node.modifiedTime}"
                                 },
                                 style = TextStyle(
-                                    color = LeafGreenDarkColors.TextSecondary,
+                                    color = LeafGreenDarkColors.TextMuted,
                                     fontFamily = LeafGreenDarkColors.UiFontFamily,
                                     fontSize = 12.sp,
                                     platformStyle = PlatformTextStyle(includeFontPadding = false),
@@ -588,7 +588,7 @@ private fun FileListContent(
                             )
                         } else {
                             ChevronRightSmallIcon(
-                                color = LeafGreenDarkColors.TextSecondary.copy(alpha = 0.45f),
+                                color = LeafGreenDarkColors.TextMuted,
                                 modifier = Modifier.size(14.dp),
                             )
                         }

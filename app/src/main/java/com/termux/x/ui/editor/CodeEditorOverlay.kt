@@ -383,7 +383,7 @@ fun CodeEditorOverlay(
                             .widthIn(min = (digits * 9 + 18).dp)
                             .padding(start = 8.dp, end = 10.dp, top = 12.dp, bottom = 12.dp),
                         style = TextStyle(
-                            color = LeafGreenDarkColors.TextSecondary.copy(alpha = 0.62f),
+                            color = LeafGreenDarkColors.TextMuted,
                             fontFamily = FontFamily.Monospace,
                             fontSize = 13.5.sp,
                             lineHeight = 22.sp,
@@ -415,7 +415,7 @@ fun CodeEditorOverlay(
                         Text(
                             text = "在此输入内容…",
                             style = editorTextStyle.copy(
-                                color = LeafGreenDarkColors.TextSecondary.copy(alpha = 0.55f),
+                                color = LeafGreenDarkColors.TextMuted,
                             ),
                         )
                     }
@@ -644,7 +644,7 @@ private fun EditorTopHeader(
                             modifier = Modifier
                                 .size(7.dp)
                                 .clip(CircleShape)
-                                .background(LeafGreenDarkColors.CommandHighlight),
+                                .background(LeafGreenDarkColors.AccentAmber),
                         )
                     }
                 }
@@ -652,7 +652,7 @@ private fun EditorTopHeader(
                 Text(
                     text = "$languageName · 第 $currentLine/$totalLines 行",
                     style = TextStyle(
-                        color = LeafGreenDarkColors.TextSecondary,
+                        color = LeafGreenDarkColors.TextMuted,
                         fontFamily = LeafGreenDarkColors.UiFontFamily,
                         fontSize = 11.5.sp,
                         platformStyle = PlatformTextStyle(includeFontPadding = false),
@@ -906,7 +906,7 @@ private fun EditorToolButton(
                         .align(Alignment.TopEnd)
                         .size(6.dp)
                         .clip(CircleShape)
-                        .background(LeafGreenDarkColors.CommandHighlight),
+                        .background(LeafGreenDarkColors.AccentAmber),
                 )
             }
         }

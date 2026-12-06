@@ -152,7 +152,7 @@ private fun ToolDockSegmentItem(
 ) {
     val shape = remember { RoundedCornerShape(11.dp) }
     val interaction = remember { MutableInteractionSource() }
-    val textColor = if (selected) LeafGreenDarkColors.TextPrimary else LeafGreenDarkColors.TextSecondary
+    val textColor = if (selected) LeafGreenDarkColors.AccentBlue else LeafGreenDarkColors.TextMuted
 
     Row(
         modifier = Modifier
@@ -316,7 +316,7 @@ fun NotesToolScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             NotesSearchIcon(
-                color = LeafGreenDarkColors.TextSecondary,
+                color = LeafGreenDarkColors.TextMuted,
                 modifier = Modifier.size(16.dp),
             )
             Spacer(modifier = Modifier.width(8.dp))
@@ -328,7 +328,7 @@ fun NotesToolScreen(
                     Text(
                         text = "搜索便签名称或正文",
                         style = TextStyle(
-                            color = LeafGreenDarkColors.TextSecondary,
+                            color = LeafGreenDarkColors.TextMuted,
                             fontFamily = LeafGreenDarkColors.UiFontFamily,
                             fontSize = 13.5.sp,
                             platformStyle = PlatformTextStyle(includeFontPadding = false),
@@ -535,7 +535,7 @@ fun NotesToolScreen(
                                         Text(
                                             text = "${note.modifiedTimeText} · ${note.sizeText}",
                                             style = TextStyle(
-                                                color = LeafGreenDarkColors.TextSecondary.copy(alpha = 0.72f),
+                                                color = LeafGreenDarkColors.TextMuted,
                                                 fontFamily = LeafGreenDarkColors.UiFontFamily,
                                                 fontSize = 11.sp,
                                                 platformStyle = PlatformTextStyle(includeFontPadding = false),
@@ -550,7 +550,7 @@ fun NotesToolScreen(
                                         NoteSelectionCircle(selected = isSelected)
                                     } else {
                                         ChevronRightSmallIcon(
-                                            color = LeafGreenDarkColors.TextSecondary.copy(alpha = 0.45f),
+                                            color = LeafGreenDarkColors.TextMuted,
                                             modifier = Modifier.size(14.dp),
                                         )
                                     }

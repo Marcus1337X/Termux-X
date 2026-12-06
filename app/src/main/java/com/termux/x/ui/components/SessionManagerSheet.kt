@@ -697,7 +697,7 @@ private fun SessionStatusToastPill(
 ) {
     val bgColor = if (isWarning) CloseActionBg else LeafGreenDarkColors.SurfaceContainer
     val borderColor = if (isWarning) CloseActionContent.copy(alpha = 0.45f) else SessionIdleBorder
-    val iconColor = if (isWarning) CloseActionContent else LeafGreenDarkColors.CommandHighlight
+    val iconColor = if (isWarning) CloseActionContent else LeafGreenDarkColors.AccentGreen
 
     Row(
         modifier = modifier

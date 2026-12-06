@@ -1508,7 +1508,7 @@ fun FileActionToastPill(
 ) {
     val bgColor = if (isError) UnifiedSheetTokens.DangerFill else LeafGreenDarkColors.SurfaceContainer
     val borderColor = if (isError) UnifiedSheetTokens.DangerBorder else UnifiedSheetTokens.SubtleBorder
-    val iconColor = if (isError) UnifiedSheetTokens.DangerAccent else LeafGreenDarkColors.CommandHighlight
+    val iconColor = if (isError) UnifiedSheetTokens.DangerAccent else LeafGreenDarkColors.AccentGreen
 
     Row(
         modifier = modifier

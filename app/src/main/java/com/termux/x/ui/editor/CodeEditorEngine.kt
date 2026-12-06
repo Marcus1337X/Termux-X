@@ -35,19 +35,19 @@ enum class EditorPreviewKind {
 }
 
 /**
- * 官方 Tokyo Night (Default) 语法高亮色板。
+ * 严格遵循 ui/Tokyo_Night_Color_Palette.md 的 12 色语法高亮色板。
  */
 object EditorSyntaxPalette {
-    val Keyword = Color(0xFFBB9AF7)        // magenta：关键字
-    val StringLiteral = Color(0xFF9ECE6A)  // green：字符串
-    val Number = Color(0xFFFF9E64)         // orange：数字 / 常量 / 行内代码
-    val Comment = Color(0xFF565F89)        // comment：注释
-    val TypeOrTag = Color(0xFFE0AF68)      // yellow：类型 / HTML标签 / MD加粗
-    val Property = Color(0xFF7AA2F7)       // blue：属性 / 函数 / 链接
-    val Punctuation = Color(0xFF7DCFFF)    // cyan：操作符 / Shell变量
-    val SearchMatchBg = Color(0x553D59A1)  // blue0：普通查找命中背景
-    val SearchActiveBg = Color(0xCC7AA2F7) // blue：当前查找命中背景
-    val SearchActiveText = Color(0xFF15161E)
+    val Keyword = Color(0xFFBB9AF7)        // 特殊强调：关键字
+    val StringLiteral = Color(0xFF9ECE6A)  // 成功颜色：字符串
+    val Number = Color(0xFFE0AF68)         // 警告颜色：数字 / 常量 / 行内代码
+    val Comment = Color(0xFF565F89)        // 弱化文字：注释
+    val TypeOrTag = Color(0xFFE0AF68)      // 警告颜色：类型 / HTML标签 / MD加粗
+    val Property = Color(0xFF7AA2F7)       // 主题副色：属性 / 函数 / 链接
+    val Punctuation = Color(0xFFA9B1D6)    // 次级文字：操作符 / 标点
+    val SearchMatchBg = Color(0x4D7AA2F7)  // 主题副色 30%：普通查找命中背景
+    val SearchActiveBg = Color(0xCC7AA2F7) // 主题副色 80%：当前查找命中背景
+    val SearchActiveText = Color(0xFF1A1B26)
 }
 
 object CodeLanguageDetector {

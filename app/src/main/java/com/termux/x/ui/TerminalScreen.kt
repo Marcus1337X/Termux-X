@@ -351,9 +351,9 @@ fun TerminalScreen() {
         },
     )
 
-    val promptOuterMargin = 4.dp
+    val promptOuterMargin = TermuxGridDefaults.MARGIN_HORIZONTAL
     val promptInnerPadding = 6.dp
-    val textHorizontalMargin = promptOuterMargin + promptInnerPadding
+    val textHorizontalMargin = TermuxGridDefaults.MARGIN_HORIZONTAL
 
     val initialWidthPx = with(density) { configuration.screenWidthDp.dp.toPx().toInt() }
     var viewportWidthPx by remember(initialWidthPx) { mutableIntStateOf(initialWidthPx) }
@@ -363,11 +363,11 @@ fun TerminalScreen() {
         (viewportWidthPx - (textHorizontalMargin * 2).toPx()).coerceAtLeast(160f)
     }
 
-    // 参考 Termux 源码机制计算默认 tput cols = 80 的字号与网格度量（竖屏全程仅计算一次）
-    val metrics = remember(contentWidthPx) {
+    // 严格遵循 Termux 默认宽度度量（12dp 偶数像素字号 + 3dp 水平边距 -> 自然计算默认列宽）
+    val metrics = remember(contentWidthPx, density.density) {
         computeTermuxGridMetrics(
             viewWidthPx = contentWidthPx,
-            targetColumns = TermuxGridDefaults.DEFAULT_COLUMNS,
+            density = density.density,
         )
     }
 
