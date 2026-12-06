@@ -48,7 +48,6 @@ object EditorSyntaxPalette {
     val SearchMatchBg = Color(0x4D7AA2F7)  // 主题副色 30%：普通查找命中背景
     val SearchActiveBg = Color(0xCC7AA2F7) // 主题副色 80%：当前查找命中背景
     val SearchActiveText = Color(0xFF1A1B26)
-    val BracketMatchBg = Color(0x477AA2F7) // 配对括号高亮底色
     val SelectionMatchBg = Color(0x337AA2F7) // 选中同词高亮底色
     val FoldEllipsisColor = Color(0xFFBB9AF7) // 折叠提示符颜色
     val RainbowBrackets = listOf(
@@ -153,7 +152,6 @@ fun keywordsForLanguage(language: CodeLanguage): Set<String> = when (language) {
 object CodeSyntaxHighlighter {
     private const val MAX_HIGHLIGHT_CHARS = 120_000
     private const val COUNT_LIMIT = 999
-    private const val BRACKET_SCAN_LIMIT = 24_000
 
     private fun isWordChar(c: Char): Boolean = c.isLetterOrDigit() || c == '_'
 
@@ -262,59 +260,6 @@ object CodeSyntaxHighlighter {
     }
 
     /**
-     * 查找光标左右邻近括号的匹配对（复刻 CodeMirror bracketMatching）。
-     */
-    fun findMatchingBracketPair(text: String, cursorOffset: Int): Pair<Int, Int>? {
-        if (text.isEmpty()) return null
-        val candidates = intArrayOf(cursorOffset, cursorOffset - 1)
-        for (pos in candidates) {
-            if (pos !in text.indices) continue
-            val ch = text[pos]
-            val pair = when (ch) {
-                '(' -> scanBracketForward(text, pos, '(', ')')
-                '[' -> scanBracketForward(text, pos, '[', ']')
-                '{' -> scanBracketForward(text, pos, '{', '}')
-                ')' -> scanBracketBackward(text, pos, '(', ')')
-                ']' -> scanBracketBackward(text, pos, '[', ']')
-                '}' -> scanBracketBackward(text, pos, '{', '}')
-                else -> null
-            }
-            if (pair != null) return pair
-        }
-        return null
-    }
-
-    private fun scanBracketForward(text: String, start: Int, open: Char, close: Char): Pair<Int, Int>? {
-        val limit = (start + BRACKET_SCAN_LIMIT).coerceAtMost(text.length)
-        var depth = 0
-        for (i in start until limit) {
-            when (text[i]) {
-                open -> depth++
-                close -> {
-                    depth--
-                    if (depth == 0) return start to i
-                }
-            }
-        }
-        return null
-    }
-
-    private fun scanBracketBackward(text: String, start: Int, open: Char, close: Char): Pair<Int, Int>? {
-        val limit = (start - BRACKET_SCAN_LIMIT).coerceAtLeast(0)
-        var depth = 0
-        for (i in start downTo limit) {
-            when (text[i]) {
-                close -> depth++
-                open -> {
-                    depth--
-                    if (depth == 0) return i to start
-                }
-            }
-        }
-        return null
-    }
-
-    /**
      * 选中单个标识符/短词时高亮文档内其它全部同词出现（复刻 highlightSelectionMatches）。
      */
     fun findSelectionMatches(text: String, selection: TextRange): List<IntRange> {
@@ -382,16 +327,15 @@ object CodeSyntaxHighlighter {
     }
 
     /**
-     * 第二层：在缓存的基础语法高亮上以 O(k) 叠加搜索命中、括号配对和同词高亮，移动光标绝不重跑词法扫描。
+     * 第二层：在缓存的基础语法高亮上以 O(k) 叠加搜索命中和选中同词高亮，移动光标绝不重跑词法扫描。
      */
     fun overlayDecorations(
         base: AnnotatedString,
         searchMatches: List<IntRange> = emptyList(),
         activeMatchIndex: Int = -1,
-        matchedBrackets: Pair<Int, Int>? = null,
         selectionMatches: List<IntRange> = emptyList(),
     ): AnnotatedString {
-        if (searchMatches.isEmpty() && matchedBrackets == null && selectionMatches.isEmpty()) {
+        if (searchMatches.isEmpty() && selectionMatches.isEmpty()) {
             return base
         }
         val len = base.length
@@ -402,29 +346,6 @@ object CodeSyntaxHighlighter {
                 val e = (range.last + 1).coerceIn(s, len)
                 if (e > s) {
                     addStyle(SpanStyle(background = EditorSyntaxPalette.SelectionMatchBg), s, e)
-                }
-            }
-            if (matchedBrackets != null) {
-                val (a, b) = matchedBrackets
-                if (a in 0 until len) {
-                    addStyle(
-                        SpanStyle(
-                            background = EditorSyntaxPalette.BracketMatchBg,
-                            fontWeight = FontWeight.Bold,
-                        ),
-                        a,
-                        a + 1,
-                    )
-                }
-                if (b in 0 until len) {
-                    addStyle(
-                        SpanStyle(
-                            background = EditorSyntaxPalette.BracketMatchBg,
-                            fontWeight = FontWeight.Bold,
-                        ),
-                        b,
-                        b + 1,
-                    )
                 }
             }
             for (i in searchMatches.indices) {
@@ -863,7 +784,6 @@ class CachedSyntaxVisualTransformation(
     private val rainbowBrackets: Boolean,
     private val searchMatches: List<IntRange>,
     private val activeMatchIndex: Int,
-    private val matchedBrackets: Pair<Int, Int>?,
     private val selectionMatches: List<IntRange>,
 ) : VisualTransformation {
     private var lastFinalText: String? = null
@@ -884,7 +804,6 @@ class CachedSyntaxVisualTransformation(
             base = base,
             searchMatches = searchMatches,
             activeMatchIndex = activeMatchIndex,
-            matchedBrackets = matchedBrackets,
             selectionMatches = selectionMatches,
         )
         val transformed = TransformedText(decorated, OffsetMapping.Identity)

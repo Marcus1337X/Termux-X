@@ -25,8 +25,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -38,11 +38,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -86,9 +87,13 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -96,6 +101,7 @@ import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -106,9 +112,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.res.ResourcesCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.termux.x.R
 import com.termux.x.ui.components.AdaptiveBottomSheet
 import com.termux.x.ui.components.FileActionToastPill
 import com.termux.x.ui.components.SheetDualActionButtons
@@ -132,6 +140,7 @@ import kotlin.math.roundToInt
  * - 两级缓存语法高亮 + 彩虹括号 + 括号配对高亮 + 选中同词高亮 + HTML 标签同步重命名 + 缩进代码折叠；
  * - 原版底部查找替换栏（Aa / 全词 / 正则 / 替换 / 全部替换）、切后台静默保存与编辑器实时设置。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CodeEditorOverlay(
     documentId: String,
@@ -236,15 +245,6 @@ fun CodeEditorOverlay(
         activeMatchIndex.coerceIn(0, searchMatches.lastIndex)
     }
 
-    val matchedBrackets by remember(fieldValue.text, fieldValue.selection) {
-        derivedStateOf {
-            if (!fieldValue.selection.collapsed) {
-                null
-            } else {
-                CodeSyntaxHighlighter.findMatchingBracketPair(fieldValue.text, fieldValue.selection.start)
-            }
-        }
-    }
     val selectionMatches by remember(fieldValue.text, fieldValue.selection) {
         derivedStateOf {
             CodeSyntaxHighlighter.findSelectionMatches(fieldValue.text, fieldValue.selection)
@@ -257,7 +257,6 @@ fun CodeEditorOverlay(
         editorPrefs.rainbowBrackets,
         searchMatches,
         safeActiveMatchIndex,
-        matchedBrackets,
         selectionMatches,
     ) {
         CachedSyntaxVisualTransformation(
@@ -266,7 +265,6 @@ fun CodeEditorOverlay(
             rainbowBrackets = editorPrefs.rainbowBrackets,
             searchMatches = searchMatches,
             activeMatchIndex = safeActiveMatchIndex,
-            matchedBrackets = matchedBrackets,
             selectionMatches = selectionMatches,
         )
     }
@@ -536,53 +534,113 @@ fun CodeEditorOverlay(
         }
     }
 
-    // 严格照抄 Lightnote/Acode 排版度量：CSS 12px = 12dp（不受系统 fontScale 放大影响），行高默认 2.0×
+    // 严格复用原版 Lightnote RobotoMono.ttf 字体 + CSS 12px (=12dp) + 2.0× 行高，每行字符数与原版完全一致
+    val context = LocalContext.current
+    val editorFontFamily = remember { FontFamily(Font(R.font.roboto_mono)) }
+    val gutterTypeface = remember(context) {
+        ResourcesCompat.getFont(context, R.font.roboto_mono) ?: AndroidTypeface.MONOSPACE
+    }
     val fontSizeDp = editorPrefs.fontSizeSp.coerceIn(10f, 20f)
     val lineHeightMultiplier = editorPrefs.lineHeightMultiplier.coerceIn(1.3f, 2.4f)
     val fontSizePx = with(density) { fontSizeDp.dp.toPx() }
     val fontSizeSp = with(density) { fontSizeDp.dp.toSp() }
     val lineHeightSp = with(density) { (fontSizeDp * lineHeightMultiplier).dp.toSp() }
 
-    val editorTextStyle = remember(fontSizeSp, lineHeightSp) {
+    val editorTextStyle = remember(editorFontFamily, fontSizeSp, lineHeightSp) {
         TextStyle(
             color = LeafGreenDarkColors.TextPrimary,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = editorFontFamily,
             fontSize = fontSizeSp,
             lineHeight = lineHeightSp,
             platformStyle = PlatformTextStyle(includeFontPadding = false),
         )
     }
 
-    // 预分配原生 Android Paint 绘制行号：零对象分配、滚动零卡顿
-    val gutterPaint = remember(fontSizePx) {
+    // 预分配原生 Android Paint（复用 RobotoMono.ttf）：零对象分配、滚动零卡顿
+    val gutterPaint = remember(fontSizePx, gutterTypeface) {
         AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
-            typeface = AndroidTypeface.MONOSPACE
+            typeface = gutterTypeface
             textSize = fontSizePx
             color = LeafGreenDarkColors.TextMuted.toArgb()
             textAlign = AndroidPaint.Align.RIGHT
         }
     }
-    val gutterActivePaint = remember(fontSizePx) {
+    val gutterActivePaint = remember(fontSizePx, gutterTypeface) {
         AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
-            typeface = AndroidTypeface.create(AndroidTypeface.MONOSPACE, AndroidTypeface.BOLD)
+            typeface = AndroidTypeface.create(gutterTypeface, AndroidTypeface.BOLD)
             textSize = fontSizePx
             color = LeafGreenDarkColors.TextPrimary.toArgb()
+            textAlign = AndroidPaint.Align.RIGHT
+        }
+    }
+    val gutterFoldedPaint = remember(fontSizePx, gutterTypeface) {
+        AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+            typeface = AndroidTypeface.create(gutterTypeface, AndroidTypeface.BOLD)
+            textSize = fontSizePx
+            color = LeafGreenDarkColors.AccentPurple.toArgb()
             textAlign = AndroidPaint.Align.RIGHT
         }
     }
     val gutterDigitWidthPx = remember(gutterPaint) { gutterPaint.measureText("0").coerceAtLeast(1f) }
     val gutterFontMetrics = remember(gutterPaint) { gutterPaint.fontMetrics }
 
+    val imeInsets = WindowInsets.ime
+    val navInsets = WindowInsets.navigationBars
+    val isImeVisible = WindowInsets.isImeVisible
+
+    val configuration = LocalConfiguration.current
+    val initialBodyW = with(density) { configuration.screenWidthDp.dp.toPx().toInt().coerceAtLeast(360) }
+    val initialBodyH = with(density) { (configuration.screenHeightDp - 120).coerceAtLeast(360).dp.toPx().toInt() }
+    var bodyWidthPx by remember(documentId, initialBodyW) { mutableIntStateOf(initialBodyW) }
+    var bodyHeightPx by remember(documentId, initialBodyH) { mutableIntStateOf(initialBodyH) }
+    val bottomToolbarHeightDp = 40.dp
+    val topPaddingDp = 4.dp
+    val topPaddingPx = with(density) { topPaddingDp.toPx() }
+    val topMarginPx = with(density) { 16.dp.toPx() }
+    val bottomMarginPx = with(density) { 24.dp.toPx() }
+    val bottomToolbarPx = with(density) { bottomToolbarHeightDp.toPx() }
+
+    // 复刻 Lightnote caretReveal.ts：仅在输入法显隐稳定（120ms 防抖）或光标切换后按需滚动，动画全程 0 打断 0 卡顿
+    LaunchedEffect(fieldValue.selection.start, isImeVisible, editorFocused) {
+        if (!editorFocused) return@LaunchedEffect
+        if (isImeVisible) {
+            delay(120L)
+        }
+        val layout = textLayoutResult ?: return@LaunchedEffect
+        val viewportH = bodyHeightPx.toFloat()
+        if (viewportH <= 0f) return@LaunchedEffect
+        val imeH = if (isImeVisible) imeInsets.getBottom(density).toFloat() else 0f
+        val navH = navInsets.getBottom(density).toFloat()
+        val extraSearchPx = if (showSearchBar) with(density) { 84.dp.toPx() } else 0f
+        val imeOcclusionPx = (imeH - navH).coerceAtLeast(0f)
+        val usableVisibleH = (viewportH - imeOcclusionPx - bottomToolbarPx - extraSearchPx).coerceAtLeast(96f)
+
+        val safePos = fieldValue.selection.start.coerceIn(0, fieldValue.text.length)
+        val rect = layout.getCursorRect(safePos)
+        val caretTop = rect.top + topPaddingPx
+        val caretBottom = rect.bottom + topPaddingPx
+        val visibleTop = verticalScroll.value + topMarginPx
+        val visibleBottom = verticalScroll.value + usableVisibleH - bottomMarginPx
+        if (caretTop < visibleTop) {
+            val dest = (caretTop - topMarginPx).roundToInt().coerceAtLeast(0)
+            verticalScroll.animateScrollTo(dest.coerceAtMost(verticalScroll.maxValue))
+        } else if (caretBottom > visibleBottom) {
+            val dest = (verticalScroll.value + (caretBottom - visibleBottom)).roundToInt()
+            verticalScroll.animateScrollTo(dest.coerceIn(0, verticalScroll.maxValue))
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(LeafGreenDarkColors.EditorBarBackground),
     ) {
+        // 静态全屏主体列（绝不随 WindowInsets.ime 逐帧改尺寸，输入法动画期间 0 重组、0 全文重排！）
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars)),
+                .navigationBarsPadding(),
         ) {
             EditorTopHeader(
                 fileName = fileName,
@@ -600,53 +658,33 @@ fun CodeEditorOverlay(
                 },
             )
 
-            BoxWithConstraints(
+            Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .background(LeafGreenDarkColors.EditorBackground),
+                    .background(LeafGreenDarkColors.EditorBackground)
+                    .onSizeChanged { size ->
+                        if (size.width > 0 && size.width != bodyWidthPx) bodyWidthPx = size.width
+                        if (size.height > 0 && size.height != bodyHeightPx) bodyHeightPx = size.height
+                    },
             ) {
-                val viewportWidthDp = maxWidth
-                val viewportHeightDp = maxHeight
-                val viewportHeightPx = with(density) { viewportHeightDp.toPx() }
-                val scrollPastEndDp = (viewportHeightDp * 0.5f).coerceAtLeast(120.dp)
-                // 原版 CodeMirror .cm-content { padding: 4px 0 }
-                val topPaddingDp = 4.dp
-                val topPaddingPx = with(density) { topPaddingDp.toPx() }
-                val topMarginPx = with(density) { 16.dp.toPx() }
-                val bottomMarginPx = with(density) { 24.dp.toPx() }
+                val viewportWidthDp = with(density) { bodyWidthPx.coerceAtLeast(360).toDp() }
+                val viewportHeightDp = with(density) { bodyHeightPx.coerceAtLeast(480).toDp() }
+                val viewportHeightPx = bodyHeightPx.toFloat().coerceAtLeast(480f)
+                // 底部保留充足滚过文末余量（覆盖任意高度输入法 + 底栏），无需缩改容器即可将末行滚到可视中段
+                val scrollPastEndDp = (viewportHeightDp * 0.55f).coerceAtLeast(340.dp)
 
-                // 原版 CodeMirror 行号槽：padding: 0 3px 0 5px, min-width: 20px；折叠槽 10px 紧凑窄条
-                val showGutter = editorPrefs.showLineNumbers || editorPrefs.codeFolding
+                // 极窄数字行号槽：仅贴合当前最大位数宽度（左 2.5dp + 数字实宽 + 右 2.5dp），不单开空白折叠列占用编辑区
+                val showGutter = editorPrefs.showLineNumbers
                 val maxLineDigits = totalRealLineCount.toString().length.coerceAtLeast(1)
-                val lineNumColWidthDp = if (editorPrefs.showLineNumbers) {
+                val gutterWidthDp = if (showGutter) {
                     val exactDigitsDp = with(density) { (maxLineDigits * gutterDigitWidthPx).toDp() }
-                    (exactDigitsDp + 8.dp).coerceAtLeast(20.dp)
+                    exactDigitsDp + 5.dp
                 } else {
                     0.dp
                 }
-                val foldColWidthDp = if (editorPrefs.codeFolding) 10.dp else 0.dp
-                val gutterWidthDp = if (showGutter) lineNumColWidthDp + foldColWidthDp else 0.dp
-                val dividerWidthDp = if (showGutter) 1.dp else 0.dp
+                val dividerWidthDp = if (showGutter) 0.75.dp else 0.dp
                 val codeAreaWidthDp = (viewportWidthDp - gutterWidthDp - dividerWidthDp).coerceAtLeast(180.dp)
-
-                LaunchedEffect(fieldValue.selection.start, viewportHeightPx, editorFocused) {
-                    if (!editorFocused) return@LaunchedEffect
-                    val layout = textLayoutResult ?: return@LaunchedEffect
-                    val safePos = fieldValue.selection.start.coerceIn(0, fieldValue.text.length)
-                    val rect = layout.getCursorRect(safePos)
-                    val caretTop = rect.top + topPaddingPx
-                    val caretBottom = rect.bottom + topPaddingPx
-                    val visibleTop = verticalScroll.value + topMarginPx
-                    val visibleBottom = verticalScroll.value + viewportHeightPx - bottomMarginPx
-                    if (caretTop < visibleTop) {
-                        val dest = (caretTop - topMarginPx).roundToInt().coerceAtLeast(0)
-                        verticalScroll.animateScrollTo(dest.coerceAtMost(verticalScroll.maxValue))
-                    } else if (caretBottom > visibleBottom) {
-                        val dest = (verticalScroll.value + (caretBottom - visibleBottom)).roundToInt()
-                        verticalScroll.animateScrollTo(dest.coerceIn(0, verticalScroll.maxValue))
-                    }
-                }
 
                 if (showGutter) {
                     Row(modifier = Modifier.fillMaxSize()) {
@@ -660,7 +698,7 @@ fun CodeEditorOverlay(
                             modifier = Modifier
                                 .width(dividerWidthDp)
                                 .fillMaxHeight()
-                                .background(LeafGreenDarkColors.SurfaceBorder.copy(alpha = 0.72f)),
+                                .background(LeafGreenDarkColors.SurfaceBorder.copy(alpha = 0.65f)),
                         )
                     }
                 }
@@ -677,9 +715,8 @@ fun CodeEditorOverlay(
                         .verticalScroll(verticalScroll),
                 ) {
                     if (showGutter) {
-                        val lineNumWidthPx = with(density) { lineNumColWidthDp.toPx() }
-                        val foldColWidthPx = with(density) { foldColWidthDp.toPx() }
-                        val numberRightPadPx = with(density) { 3.dp.toPx() }
+                        val gutterWidthPx = with(density) { gutterWidthDp.toPx() }
+                        val numberRightPadPx = with(density) { 2.5.dp.toPx() }
 
                         Canvas(
                             modifier = Modifier
@@ -707,9 +744,7 @@ fun CodeEditorOverlay(
                                         val tappedLogicalLine = lo
                                         val isFoldableOrFolded = tappedLogicalLine in foldedBlocks ||
                                             tappedLogicalLine in foldableEndLines
-                                        if (editorPrefs.codeFolding && isFoldableOrFolded &&
-                                            tapOffset.x >= lineNumWidthPx - numberRightPadPx
-                                        ) {
+                                        if (editorPrefs.codeFolding && isFoldableOrFolded) {
                                             toggleFoldAtDisplayedLine(tappedLogicalLine)
                                         } else {
                                             onRequestShowImeWindowMode()
@@ -754,49 +789,22 @@ fun CodeEditorOverlay(
                                 if (lineBottom < visTop) continue
                                 if (lineTop > visBottom) break
 
+                                val isFolded = editorPrefs.codeFolding && i in foldedBlocks
                                 val isActiveLine = i == activeDisplayedLineIdx
-                                if (editorPrefs.showLineNumbers) {
-                                    val numStr = realLineNumbers.getOrElse(i) { i + 1 }.toString()
-                                    val paint = if (isActiveLine) gutterActivePaint else gutterPaint
-                                    val centerY = (lineTop + lineBottom) * 0.5f
-                                    val baselineY = centerY - (gutterFontMetrics.ascent + gutterFontMetrics.descent) * 0.5f
-                                    drawContext.canvas.nativeCanvas.drawText(
-                                        numStr,
-                                        lineNumWidthPx - numberRightPadPx,
-                                        baselineY,
-                                        paint,
-                                    )
+                                val numStr = realLineNumbers.getOrElse(i) { i + 1 }.toString()
+                                val paint = when {
+                                    isFolded -> gutterFoldedPaint
+                                    isActiveLine -> gutterActivePaint
+                                    else -> gutterPaint
                                 }
-
-                                if (editorPrefs.codeFolding) {
-                                    val isFolded = i in foldedBlocks
-                                    val isFoldable = i in foldableEndLines
-                                    if (isFolded || isFoldable) {
-                                        val cx = lineNumWidthPx + foldColWidthPx * 0.45f
-                                        val cy = (lineTop + lineBottom) * 0.5f
-                                        val r = 2.6.dp.toPx()
-                                        val chevronPath = Path().apply {
-                                            if (isFolded) {
-                                                moveTo(cx - r * 0.5f, cy - r)
-                                                lineTo(cx + r * 0.8f, cy)
-                                                lineTo(cx - r * 0.5f, cy + r)
-                                            } else {
-                                                moveTo(cx - r, cy - r * 0.45f)
-                                                lineTo(cx, cy + r * 0.7f)
-                                                lineTo(cx + r, cy - r * 0.45f)
-                                            }
-                                        }
-                                        drawPath(
-                                            path = chevronPath,
-                                            color = if (isFolded) LeafGreenDarkColors.AccentPurple else LeafGreenDarkColors.TextMuted,
-                                            style = Stroke(
-                                                width = 1.2.dp.toPx(),
-                                                cap = StrokeCap.Round,
-                                                join = StrokeJoin.Round,
-                                            ),
-                                        )
-                                    }
-                                }
+                                val centerY = (lineTop + lineBottom) * 0.5f
+                                val baselineY = centerY - (gutterFontMetrics.ascent + gutterFontMetrics.descent) * 0.5f
+                                drawContext.canvas.nativeCanvas.drawText(
+                                    numStr,
+                                    gutterWidthPx - numberRightPadPx,
+                                    baselineY,
+                                    paint,
+                                )
                             }
                         }
 
@@ -890,7 +898,21 @@ fun CodeEditorOverlay(
                     }
                 }
             }
+        }
 
+        // 底部浮层工具组（词汇补全 + 查找替换栏 + 40dp 原版底栏）：
+        // 纯 GPU graphicsLayer.translationY 随输入法滑行，IME 动画全程 0 重组、0 重排！
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .graphicsLayer {
+                    val imeBottom = imeInsets.getBottom(this)
+                    val navBottom = navInsets.getBottom(this)
+                    translationY = -max(0, imeBottom - navBottom).toFloat()
+                },
+        ) {
             val (prefix, suggestions) = completionResult
             AnimatedVisibility(
                 visible = suggestions.isNotEmpty(),
@@ -1011,8 +1033,13 @@ fun CodeEditorOverlay(
             exit = fadeOut(tween(180)),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
-                .padding(bottom = 58.dp),
+                .navigationBarsPadding()
+                .graphicsLayer {
+                    val imeBottom = imeInsets.getBottom(this)
+                    val navBottom = navInsets.getBottom(this)
+                    translationY = -max(0, imeBottom - navBottom).toFloat()
+                }
+                .padding(bottom = 52.dp),
         ) {
             FileActionToastPill(message = localToast.orEmpty())
         }
@@ -1530,7 +1557,7 @@ private fun EditorBottomActionBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(44.dp)
+                .height(40.dp)
                 .background(LeafGreenDarkColors.EditorBarBackground)
                 .padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically,

@@ -44,7 +44,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -57,7 +56,6 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.offset
 import com.termux.x.ui.components.BottomNavTab
 import com.termux.x.ui.components.CreateFileEntryModal
 import com.termux.x.ui.components.CreateNoteSheet
@@ -226,6 +224,7 @@ private fun ImeHideGuard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TerminalScreen() {
     val context = LocalContext.current
@@ -502,6 +501,36 @@ fun TerminalScreen() {
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val imeInsets = WindowInsets.ime
     val navInsets = WindowInsets.navigationBars
+    val isImeVisible = WindowInsets.isImeVisible
+    val isEditorOpen = activeEditorTarget != null
+
+    var virtualKeyboardHeightPx by remember { mutableIntStateOf(0) }
+    var settledImeExtraDp by remember { mutableStateOf(0.dp) }
+
+    // 仅在输入法显隐稳定（120ms 防抖）后更新一次终端底部留白并滚至末尾，IME 动画全程 0 重排
+    LaunchedEffect(isImeVisible, isEditorOpen) {
+        if (isEditorOpen) return@LaunchedEffect
+        if (isImeVisible) {
+            delay(120L)
+            val imeBottomPx = imeInsets.getBottom(density).toFloat()
+            val navReservedPx = with(density) { (navBarBottom + NAV_AREA_HEIGHT).toPx() }
+            val imeGapPx = with(density) { IME_KEYBOARD_BOTTOM_GAP.toPx() }
+            settledImeExtraDp = with(density) {
+                (imeBottomPx + imeGapPx - navReservedPx).coerceAtLeast(0f).toDp()
+            }
+            if (selectedTab == BottomNavTab.Terminal) {
+                listState.animateScrollToItem(latestLineCount)
+            }
+        } else {
+            settledImeExtraDp = 0.dp
+        }
+    }
+
+    val virtualKeyboardHeightDp = if (selectedTab == BottomNavTab.Terminal && keyboardConfig.layoutMode.isVisible) {
+        with(density) { virtualKeyboardHeightPx.toDp() }
+    } else {
+        0.dp
+    }
 
     Box(
         modifier = Modifier
@@ -509,12 +538,13 @@ fun TerminalScreen() {
             .background(LeafGreenDarkColors.TerminalBackground),
     ) {
         // 底层：固定于底部小白条安全区之上的底部导航栏。
-        // 在 Draw 阶段直接读取实时 imeBottomPx：输入法滑出到导航栏高度瞬间立即无延迟显现。
+        // 编辑器打开时跳过读取 imeInsets，避免后台同步触发多余渲染。
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .graphicsLayer {
+                    if (isEditorOpen) return@graphicsLayer
                     val imeBottomPx = imeInsets.getBottom(this)
                     val navBottomPx = navInsets.getBottom(this)
                     val hideThresholdPx = navBottomPx + NAV_AREA_HEIGHT.toPx()
@@ -572,65 +602,45 @@ fun TerminalScreen() {
             )
         }
 
-        // 中层：主内容列（终端内容 + 虚拟键盘）。
-        // 纯 Layout 阶段动态取 max(输入法高度 + 4dp, 小白条 + 导航栏高度)，键盘动画全程 0 次重组且无缝衔接。
-        Column(
+        // 中层：静态全高主内容区（终端流 / 文件 / 便签）。
+        // 高度不随 WindowInsets.ime 逐帧变化，彻底消除输入法滑出/收起时的逐帧 Measure/Relayout 卡顿。
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .layout { measurable, constraints ->
-                    val imeBottomPx = imeInsets.getBottom(this)
-                    val navBottomPx = navInsets.getBottom(this)
-                    val navReservedPx = navBottomPx + NAV_AREA_HEIGHT.roundToPx()
-                    val imeReservedPx = if (imeBottomPx > 0) {
-                        imeBottomPx + IME_KEYBOARD_BOTTOM_GAP.roundToPx()
-                    } else {
-                        0
+                .padding(bottom = navBarBottom + NAV_AREA_HEIGHT)
+                .onSizeChanged { size ->
+                    if (size.width > 0 && size.width != viewportWidthPx) {
+                        viewportWidthPx = size.width
                     }
-                    val effectiveBottomPx = max(navReservedPx, imeReservedPx)
-                    val childConstraints = constraints.offset(vertical = -effectiveBottomPx)
-                    val placeable = measurable.measure(childConstraints)
-                    layout(constraints.maxWidth, constraints.maxHeight) {
-                        placeable.placeRelative(0, 0)
+                    if (size.height > 0) {
+                        viewportHeightRef[0] = size.height
                     }
-                },
-        ) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .onSizeChanged { size ->
-                        if (size.width > 0 && size.width != viewportWidthPx) {
-                            viewportWidthPx = size.width
-                        }
-                        if (size.height > 0) {
-                            viewportHeightRef[0] = size.height
-                        }
-                    }
-                    .then(
-                        if (selectedTab == BottomNavTab.Terminal) {
-                            Modifier.pointerInput(Unit) {
-                                detectSingleFingerTap {
-                                    setImeAllowShow()
-                                    coroutineScope.launch {
-                                        listState.animateScrollToItem(latestLineCount)
-                                        focusTrigger++
-                                    }
+                }
+                .then(
+                    if (selectedTab == BottomNavTab.Terminal) {
+                        Modifier.pointerInput(Unit) {
+                            detectSingleFingerTap {
+                                setImeAllowShow()
+                                coroutineScope.launch {
+                                    listState.animateScrollToItem(latestLineCount)
+                                    focusTrigger++
                                 }
                             }
-                        } else {
-                            Modifier
-                        },
+                        }
+                    } else {
+                        Modifier
+                    },
+                ),
+        ) {
+            if (selectedTab == BottomNavTab.Terminal) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        top = statusBarTop + 4.dp,
+                        bottom = 8.dp + virtualKeyboardHeightDp + settledImeExtraDp,
                     ),
-            ) {
-                if (selectedTab == BottomNavTab.Terminal) {
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(
-                            top = statusBarTop + 4.dp,
-                            bottom = 8.dp,
-                        ),
-                    ) {
+                ) {
                         items(
                             items = activeSession.lines,
                             key = { "${activeSession.id}_${it.id}" },
@@ -817,10 +827,35 @@ fun TerminalScreen() {
                         statusBarTopPadding = statusBarTop,
                     )
                 }
-            }
+        }
 
-            // 虚拟键盘按设置模式展示（始终隐藏时不渲染；单行四键/单行八键/双行八键正常显示）
-            if (selectedTab == BottomNavTab.Terminal && keyboardConfig.layoutMode.isVisible) {
+        // 独立悬浮虚拟键盘层：纯 GPU graphicsLayer.translationY 紧跟输入法滑行，42 个键帽全程 0 重测 0 重排
+        if (selectedTab == BottomNavTab.Terminal && keyboardConfig.layoutMode.isVisible) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(bottom = navBarBottom + NAV_AREA_HEIGHT)
+                    .graphicsLayer {
+                        if (isEditorOpen) return@graphicsLayer
+                        val imeBottomPx = imeInsets.getBottom(this)
+                        val navBottomPx = navInsets.getBottom(this)
+                        val navReservedPx = navBottomPx + NAV_AREA_HEIGHT.toPx()
+                        val imeReservedPx = if (imeBottomPx > 0) {
+                            imeBottomPx + IME_KEYBOARD_BOTTOM_GAP.toPx()
+                        } else {
+                            0f
+                        }
+                        val effectiveBottomPx = max(navReservedPx, imeReservedPx)
+                        translationY = -(effectiveBottomPx - navReservedPx)
+                    }
+                    .background(LeafGreenDarkColors.TerminalBackground)
+                    .onSizeChanged { size ->
+                        if (size.height > 0 && size.height != virtualKeyboardHeightPx) {
+                            virtualKeyboardHeightPx = size.height
+                        }
+                    },
+            ) {
                 VirtualKeyboardBar(
                     config = keyboardConfig,
                     activeModifiers = activeModifiers,
