@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.termux.x.ui.model.FileToolSection
+import com.termux.x.ui.model.ToolsSubTool
 import com.termux.x.ui.theme.LeafGreenDarkColors
 import kotlin.math.PI
 import kotlin.math.cos
@@ -153,11 +154,15 @@ fun TerminalBottomNavBar(
     sessionNumber: Int,
     sessionLabel: String,
     selectedTab: BottomNavTab,
+    activeToolsSubTool: ToolsSubTool,
     fileSection: FileToolSection,
+    noteGroupLabel: String,
     onSessionClick: () -> Unit,
     onSelectTab: (BottomNavTab) -> Unit,
     onKeyboardSettingsClick: () -> Unit,
     onSelectFileSection: (FileToolSection) -> Unit,
+    onNoteGroupClick: () -> Unit,
+    onNoteSortClick: () -> Unit,
     bottomOffsetFromScreen: Dp = 24.dp,
     modifier: Modifier = Modifier,
 ) {
@@ -182,13 +187,29 @@ fun TerminalBottomNavBar(
                     .weight(1f)
                     .fillMaxHeight(),
             )
-        } else {
-            // 工具页左侧：目录模式胶囊（文字在左，文件夹图标徽章在右）
+        } else if (activeToolsSubTool == ToolsSubTool.Files) {
+            // 工具·文件页左侧：目录模式胶囊（文字在左，文件夹图标徽章在右）
             FileSectionModeCapsule(
                 label = FileToolSection.Directory.title,
                 isSelected = fileSection == FileToolSection.Directory,
                 badgeOnEnd = true,
                 onClick = { onSelectFileSection(FileToolSection.Directory) },
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+            ) { iconColor ->
+                FileFolderIcon(
+                    color = iconColor,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        } else {
+            // 工具·便签页左侧：分组管理胶囊
+            FileSectionModeCapsule(
+                label = formatCompactSessionLabel(noteGroupLabel, 4),
+                isSelected = true,
+                badgeOnEnd = true,
+                onClick = onNoteGroupClick,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight(),
@@ -219,8 +240,8 @@ fun TerminalBottomNavBar(
                     .weight(1f)
                     .fillMaxHeight(),
             )
-        } else {
-            // 工具页右侧：项目模式胶囊（代码文件夹图标徽章在左，文字在右）
+        } else if (activeToolsSubTool == ToolsSubTool.Files) {
+            // 工具·文件页右侧：项目模式胶囊（代码文件夹图标徽章在左，文字在右）
             FileSectionModeCapsule(
                 label = FileToolSection.Project.title,
                 isSelected = fileSection == FileToolSection.Project,
@@ -231,6 +252,22 @@ fun TerminalBottomNavBar(
                     .fillMaxHeight(),
             ) { iconColor ->
                 ProjectFolderIcon(
+                    color = iconColor,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        } else {
+            // 工具·便签页右侧：排序与编辑选项胶囊
+            FileSectionModeCapsule(
+                label = "排序",
+                isSelected = false,
+                badgeOnEnd = false,
+                onClick = onNoteSortClick,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+            ) { iconColor ->
+                NotesSortIcon(
                     color = iconColor,
                     modifier = Modifier.size(18.dp),
                 )

@@ -1,0 +1,1808 @@
+package com.termux.x.ui.components
+
+import android.view.WindowInsets as AndroidWindowInsets
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.termux.x.ui.model.EditorPreferences
+import com.termux.x.ui.model.FileToolMockData
+import com.termux.x.ui.model.NoteGroup
+import com.termux.x.ui.model.NoteItem
+import com.termux.x.ui.model.NoteSortBy
+import com.termux.x.ui.model.NotesStoreState
+import com.termux.x.ui.model.ToolsSubTool
+import com.termux.x.ui.theme.LeafGreenDarkColors
+import kotlinx.coroutines.launch
+
+private val NoteCardBgIdle = LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.40f)
+private val NoteCardBorderIdle = LeafGreenDarkColors.TextSecondary.copy(alpha = 0.22f)
+private val NoteSearchBg = LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.52f)
+
+/**
+ * 「工具」页共用底部独立工具快捷栏：左侧并排「文件」「便签」入口，统一样式一键切换。
+ */
+@Composable
+fun ToolsShortcutDock(
+    activeSubTool: ToolsSubTool,
+    onSelectSubTool: (ToolsSubTool) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        ToolDockItemCard(
+            label = ToolsSubTool.Files.title,
+            selected = activeSubTool == ToolsSubTool.Files,
+            onClick = { onSelectSubTool(ToolsSubTool.Files) },
+        ) { color ->
+            FileFolderIcon(color = color, modifier = Modifier.size(20.dp))
+        }
+
+        ToolDockItemCard(
+            label = ToolsSubTool.Notes.title,
+            selected = activeSubTool == ToolsSubTool.Notes,
+            onClick = { onSelectSubTool(ToolsSubTool.Notes) },
+        ) { color ->
+            NotesPadIcon(color = color, modifier = Modifier.size(20.dp))
+        }
+    }
+}
+
+@Composable
+private fun ToolDockItemCard(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    icon: @Composable (Color) -> Unit,
+) {
+    val shape = remember { RoundedCornerShape(14.dp) }
+    val interaction = remember { MutableInteractionSource() }
+    val bgColor = if (selected) LeafGreenDarkColors.SurfaceContainer else NoteCardBgIdle
+    val borderColor = if (selected) LeafGreenDarkColors.PrimaryGreen else NoteCardBorderIdle
+    val contentColor = if (selected) LeafGreenDarkColors.CommandHighlight else LeafGreenDarkColors.TextSecondary
+
+    Column(
+        modifier = Modifier
+            .width(56.dp)
+            .height(52.dp)
+            .clip(shape)
+            .background(bgColor)
+            .border(width = 1.dp, color = borderColor, shape = shape)
+            .clickable(interaction, null, onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        icon(contentColor)
+        Spacer(modifier = Modifier.height(3.dp))
+        Text(
+            text = label,
+            style = TextStyle(
+                color = contentColor,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 11.sp,
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+            ),
+        )
+    }
+}
+
+/**
+ * 叶绿深色极简风「便签」工具主界面：
+ * 融入 Lightnote 的分组、搜索、排序、长按多选、导出与原生编辑器能力。
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun NotesToolScreen(
+    storeState: NotesStoreState,
+    selectedNoteIds: Set<String>,
+    onSelectedNoteIdsChange: (Set<String>) -> Unit,
+    onSelectSubTool: (ToolsSubTool) -> Unit,
+    onOpenNote: (NoteItem) -> Unit,
+    onRequestCreateNote: () -> Unit,
+    onRequestOpenGroups: () -> Unit,
+    onRequestRenameNote: (NoteItem) -> Unit,
+    onRequestMoveNotes: (List<NoteItem>) -> Unit,
+    onRequestExportNotes: (List<NoteItem>) -> Unit,
+    onRequestDeleteNotes: (List<NoteItem>) -> Unit,
+    statusBarTopPadding: Dp,
+    modifier: Modifier = Modifier,
+) {
+    var searchQuery by remember { mutableStateOf("") }
+    val haptic = LocalHapticFeedback.current
+
+    val displayedNotes = remember(
+        storeState.notes,
+        storeState.selectedGroupId,
+        storeState.sortBy,
+        storeState.sortAscending,
+        searchQuery,
+    ) {
+        storeState.filteredAndSortedNotes(searchQuery)
+    }
+
+    val groupNameMap = remember(storeState.groups) {
+        storeState.groups.associate { it.id to it.name }
+    }
+
+    val selectedNotes = remember(displayedNotes, selectedNoteIds) {
+        if (selectedNoteIds.isEmpty()) emptyList() else displayedNotes.filter { it.id in selectedNoteIds }
+    }
+    val isSelectionMode = selectedNotes.isNotEmpty()
+
+    fun toggleSelect(id: String) {
+        val next = if (id in selectedNoteIds) selectedNoteIds - id else selectedNoteIds + id
+        onSelectedNoteIdsChange(next)
+    }
+
+    BackHandler(enabled = isSelectionMode || searchQuery.isNotEmpty()) {
+        when {
+            isSelectionMode -> onSelectedNoteIdsChange(emptySet())
+            searchQuery.isNotEmpty() -> searchQuery = ""
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(LeafGreenDarkColors.TerminalBackground)
+            .padding(top = statusBarTopPadding + 8.dp),
+    ) {
+        // 顶部标题行：便签 ○ 当前分组名 + 右侧条数
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .height(34.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "便签",
+                style = TextStyle(
+                    color = LeafGreenDarkColors.TextPrimary,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 21.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .border(1.3.dp, LeafGreenDarkColors.TextSecondary.copy(alpha = 0.65f), CircleShape),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            val groupTapInteraction = remember { MutableInteractionSource() }
+            Text(
+                text = storeState.currentGroupName(),
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable(groupTapInteraction, null) {
+                        if (!isSelectionMode) onRequestOpenGroups()
+                    },
+                style = TextStyle(
+                    color = LeafGreenDarkColors.CommandHighlight,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 14.5.sp,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "${displayedNotes.size} 篇",
+                style = TextStyle(
+                    color = LeafGreenDarkColors.TextSecondary,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
+            )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // 搜索框
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp)
+                .height(40.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(NoteSearchBg)
+                .border(1.dp, NoteCardBorderIdle, RoundedCornerShape(14.dp))
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            NotesSearchIcon(
+                color = LeafGreenDarkColors.CommandHighlight,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                if (searchQuery.isEmpty()) {
+                    Text(
+                        text = "搜索便签名称或正文",
+                        style = TextStyle(
+                            color = LeafGreenDarkColors.TextSecondary,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 13.sp,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
+                    )
+                }
+                BasicTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    textStyle = TextStyle(
+                        color = LeafGreenDarkColors.TextPrimary,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 13.5.sp,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
+                    cursorBrush = SolidColor(LeafGreenDarkColors.InputCursor),
+                )
+            }
+            if (searchQuery.isNotEmpty()) {
+                val clearInteraction = remember { MutableInteractionSource() }
+                Text(
+                    text = "清空",
+                    modifier = Modifier.clickable(clearInteraction, null) { searchQuery = "" },
+                    style = TextStyle(
+                        color = LeafGreenDarkColors.TextSecondary,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.5.sp,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // 中部便签列表（点击空白退出选择模式）
+        val blankInteraction = remember { MutableInteractionSource() }
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .clickable(blankInteraction, null, enabled = isSelectionMode) {
+                    onSelectedNoteIdsChange(emptySet())
+                },
+        ) {
+            if (displayedNotes.isEmpty()) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = if (searchQuery.isNotEmpty()) "未找到匹配的便签" else "暂无便签，点右下角 + 开始记录",
+                        style = TextStyle(
+                            color = LeafGreenDarkColors.TextSecondary,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 13.sp,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(
+                        items = displayedNotes,
+                        key = { it.id },
+                    ) { note ->
+                        val isSelected = note.id in selectedNoteIds
+                        val groupBadge = if (storeState.selectedGroupId == NoteGroup.ALL_ID) {
+                            groupNameMap[note.groupId]
+                        } else {
+                            null
+                        }
+                        val previewSnippet = remember(note.content) {
+                            note.content
+                                .lineSequence()
+                                .map { it.trim().trimStart('#', '>', '-', '*', ' ') }
+                                .firstOrNull { it.isNotEmpty() }
+                                ?: "空白便签"
+                        }
+                        val cardShape = remember { RoundedCornerShape(14.dp) }
+                        val itemInteraction = remember { MutableInteractionSource() }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(cardShape)
+                                .background(
+                                    if (isSelected) LeafGreenDarkColors.SurfaceContainer else NoteCardBgIdle,
+                                )
+                                .border(
+                                    width = 1.dp,
+                                    color = if (isSelected) LeafGreenDarkColors.PrimaryGreen else NoteCardBorderIdle,
+                                    shape = cardShape,
+                                )
+                                .combinedClickable(
+                                    interactionSource = itemInteraction,
+                                    indication = null,
+                                    onClick = {
+                                        if (isSelectionMode) {
+                                            toggleSelect(note.id)
+                                        } else {
+                                            onOpenNote(note)
+                                        }
+                                    },
+                                    onLongClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        if (!isSelectionMode) {
+                                            onSelectedNoteIdsChange(setOf(note.id))
+                                        } else {
+                                            toggleSelect(note.id)
+                                        }
+                                    },
+                                )
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            // 左侧文件文档图标 + 后缀标签
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
+                                modifier = Modifier.width(34.dp),
+                            ) {
+                                FileDocumentIcon(
+                                    color = LeafGreenDarkColors.CommandHighlight,
+                                    modifier = Modifier.size(21.dp),
+                                )
+                                if (note.extension.isNotEmpty()) {
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = note.extension.take(4).uppercase(),
+                                        style = TextStyle(
+                                            color = LeafGreenDarkColors.TextSecondary,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 8.5.sp,
+                                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                        ),
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.width(12.dp))
+
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = note.name,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                        style = TextStyle(
+                                            color = LeafGreenDarkColors.TextPrimary,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 14.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (groupBadge != null) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(LeafGreenDarkColors.SurfaceContainer)
+                                                .border(
+                                                    0.8.dp,
+                                                    LeafGreenDarkColors.PrimaryGreen.copy(alpha = 0.45f),
+                                                    CircleShape,
+                                                )
+                                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                                        ) {
+                                            Text(
+                                                text = groupBadge,
+                                                style = TextStyle(
+                                                    color = LeafGreenDarkColors.CommandHighlight,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    fontSize = 9.5.sp,
+                                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                                ),
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = previewSnippet,
+                                    style = TextStyle(
+                                        color = LeafGreenDarkColors.TextSecondary,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 11.5.sp,
+                                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Spacer(modifier = Modifier.height(3.dp))
+                                Text(
+                                    text = "${note.modifiedTimeText} · ${note.sizeText}",
+                                    style = TextStyle(
+                                        color = LeafGreenDarkColors.TextSecondary.copy(alpha = 0.72f),
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 10.5.sp,
+                                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                    ),
+                                    maxLines = 1,
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.width(8.dp))
+
+                            if (isSelectionMode) {
+                                NoteSelectionCircle(selected = isSelected)
+                            } else {
+                                ChevronRightSmallIcon(
+                                    color = LeafGreenDarkColors.TextSecondary,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 底部区：正常模式展示右上角加号 + 工具快捷切换栏；选择模式展示批量操作栏
+        if (!isSelectionMode) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FileQuickNavIconRow(
+                        inSubDirectory = false,
+                        onReturnRootClick = {},
+                        onReturnUpClick = {},
+                        onCreateClick = onRequestCreateNote,
+                    )
+                }
+
+                ToolsShortcutDock(
+                    activeSubTool = ToolsSubTool.Notes,
+                    onSelectSubTool = onSelectSubTool,
+                )
+            }
+        } else {
+            NotesSelectionBottomPanel(
+                selectedCount = selectedNotes.size,
+                canRename = selectedNotes.size == 1,
+                onSelectAll = {
+                    val allIds = displayedNotes.map { it.id }.toSet()
+                    if (selectedNoteIds.size == allIds.size && allIds.isNotEmpty()) {
+                        onSelectedNoteIdsChange(emptySet())
+                    } else {
+                        onSelectedNoteIdsChange(allIds)
+                    }
+                },
+                onCancel = { onSelectedNoteIdsChange(emptySet()) },
+                onRename = { selectedNotes.singleOrNull()?.let(onRequestRenameNote) },
+                onMoveGroup = { onRequestMoveNotes(selectedNotes) },
+                onExport = { onRequestExportNotes(selectedNotes) },
+                onDelete = { onRequestDeleteNotes(selectedNotes) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun NotesSelectionBottomPanel(
+    selectedCount: Int,
+    canRename: Boolean,
+    onSelectAll: () -> Unit,
+    onCancel: () -> Unit,
+    onRename: () -> Unit,
+    onMoveGroup: () -> Unit,
+    onExport: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val selectAllInteraction = remember { MutableInteractionSource() }
+    val cancelInteraction = remember { MutableInteractionSource() }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "已选 $selectedCount 项",
+                modifier = Modifier.weight(1f),
+                style = TextStyle(
+                    color = LeafGreenDarkColors.TextPrimary,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 13.sp,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
+            )
+            Box(
+                modifier = Modifier
+                    .height(28.dp)
+                    .clip(CircleShape)
+                    .background(LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.52f))
+                    .border(1.dp, LeafGreenDarkColors.PrimaryGreen.copy(alpha = 0.55f), CircleShape)
+                    .clickable(selectAllInteraction, null, onClick = onSelectAll)
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "全选",
+                    style = TextStyle(
+                        color = LeafGreenDarkColors.CommandHighlight,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.5.sp,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Box(
+                modifier = Modifier
+                    .height(28.dp)
+                    .clip(CircleShape)
+                    .background(NoteCardBgIdle)
+                    .border(1.dp, LeafGreenDarkColors.TextSecondary.copy(alpha = 0.38f), CircleShape)
+                    .clickable(cancelInteraction, null, onClick = onCancel)
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "取消",
+                    style = TextStyle(
+                        color = LeafGreenDarkColors.TextSecondary,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.5.sp,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            NoteActionCard("命名", enabled = canRename, modifier = Modifier.weight(1f), onClick = onRename) { color ->
+                OpRenamePencilIcon(color, Modifier.size(18.dp))
+            }
+            NoteActionCard("分组", enabled = true, modifier = Modifier.weight(1f), onClick = onMoveGroup) { color ->
+                FileFolderIcon(color, Modifier.size(18.dp))
+            }
+            NoteActionCard("导出", enabled = true, modifier = Modifier.weight(1f), onClick = onExport) { color ->
+                OpCopyIcon(color, Modifier.size(18.dp))
+            }
+            NoteActionCard("删除", enabled = true, isDanger = true, modifier = Modifier.weight(1f), onClick = onDelete) { color ->
+                OpDeleteTrashIcon(color, Modifier.size(18.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun NoteActionCard(
+    label: String,
+    enabled: Boolean,
+    isDanger: Boolean = false,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+    icon: @Composable (Color) -> Unit,
+) {
+    val shape = remember { RoundedCornerShape(12.dp) }
+    val interaction = remember { MutableInteractionSource() }
+    val bgColor = if (enabled) NoteCardBgIdle else UnifiedSheetTokens.DisabledBg
+    val borderColor = if (enabled) NoteCardBorderIdle else NoteCardBorderIdle.copy(alpha = 0.45f)
+    val contentColor = when {
+        !enabled -> UnifiedSheetTokens.DisabledText
+        isDanger -> UnifiedSheetTokens.DangerAccent
+        else -> LeafGreenDarkColors.TextPrimary
+    }
+
+    Column(
+        modifier = modifier
+            .height(54.dp)
+            .clip(shape)
+            .background(bgColor)
+            .border(1.dp, borderColor, shape)
+            .clickable(interaction, null, enabled = enabled, onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        icon(contentColor)
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = label,
+            style = TextStyle(
+                color = contentColor,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 11.sp,
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+            ),
+        )
+    }
+}
+
+@Composable
+private fun NoteSelectionCircle(selected: Boolean) {
+    Box(
+        modifier = Modifier
+            .size(20.dp)
+            .clip(CircleShape)
+            .background(if (selected) LeafGreenDarkColors.PrimaryGreen else Color.Transparent)
+            .border(
+                width = 1.4.dp,
+                color = if (selected) LeafGreenDarkColors.PrimaryGreen else LeafGreenDarkColors.TextSecondary.copy(alpha = 0.5f),
+                shape = CircleShape,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (selected) {
+            Canvas(modifier = Modifier.size(11.dp)) {
+                val p = Path().apply {
+                    moveTo(size.width * 0.16f, size.height * 0.52f)
+                    lineTo(size.width * 0.42f, size.height * 0.78f)
+                    lineTo(size.width * 0.86f, size.height * 0.24f)
+                }
+                drawPath(
+                    p,
+                    LeafGreenDarkColors.TerminalBackground,
+                    style = Stroke(1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+                )
+            }
+        }
+    }
+}
+
+// ==================== 便签分组管理固定半屏面板 ====================
+
+@Composable
+fun NotesGroupManagerSheet(
+    storeState: NotesStoreState,
+    onSelectGroup: (String) -> Unit,
+    onCreateGroup: (String) -> Unit,
+    onRenameGroup: (groupId: String, newName: String) -> Unit,
+    onDeleteGroup: (groupId: String, deleteNotes: Boolean) -> Unit,
+    onRequestShowImeWindowMode: () -> Unit,
+    onLockImeHidden: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val unifiedHeight = rememberUnifiedSheetHeight()
+    val density = LocalDensity.current
+    val coroutineScope = rememberCoroutineScope()
+    val dismissThresholdPx = with(density) { 88.dp.toPx() }
+    var sheetHeightPx by remember { mutableIntStateOf(with(density) { unifiedHeight.toPx().toInt() }) }
+    val offsetY = remember { Animatable(with(density) { unifiedHeight.toPx() }) }
+    var isClosing by remember { mutableStateOf(false) }
+
+    var showCreateGroupDialog by remember { mutableStateOf(false) }
+    var renamingGroup by remember { mutableStateOf<NoteGroup?>(null) }
+    var deletingGroup by remember { mutableStateOf<NoteGroup?>(null) }
+
+    LaunchedEffect(Unit) { offsetY.animateTo(0f, tween(200)) }
+
+    fun animateDismiss() {
+        if (isClosing) return
+        isClosing = true
+        coroutineScope.launch {
+            offsetY.animateTo(sheetHeightPx.toFloat().coerceAtLeast(1f), tween(170))
+            onDismiss()
+        }
+    }
+
+    fun settleDrag(velocityY: Float) {
+        if (offsetY.value > dismissThresholdPx || velocityY > 750f) {
+            animateDismiss()
+        } else {
+            coroutineScope.launch {
+                offsetY.animateTo(
+                    0f,
+                    spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium),
+                )
+            }
+        }
+    }
+
+    BackHandler(enabled = !isClosing) {
+        when {
+            deletingGroup != null -> deletingGroup = null
+            renamingGroup != null -> {
+                renamingGroup = null
+                onLockImeHidden()
+            }
+            showCreateGroupDialog -> {
+                showCreateGroupDialog = false
+                onLockImeHidden()
+            }
+            else -> animateDismiss()
+        }
+    }
+
+    val nestedScroll = remember(dismissThresholdPx) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (available.y < 0f && offsetY.value > 0f) {
+                    val next = (offsetY.value + available.y).coerceAtLeast(0f)
+                    val consumed = next - offsetY.value
+                    coroutineScope.launch { offsetY.snapTo(next) }
+                    return Offset(0f, consumed)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (available.y > 0f && source == NestedScrollSource.UserInput) {
+                    val next = (offsetY.value + available.y).coerceAtLeast(0f)
+                    coroutineScope.launch { offsetY.snapTo(next) }
+                    return Offset(0f, available.y)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (offsetY.value > 0f) {
+                    settleDrag(available.y)
+                    return available
+                }
+                return Velocity.Zero
+            }
+        }
+    }
+
+    val dragState = rememberDraggableState { delta ->
+        coroutineScope.launch { offsetY.snapTo((offsetY.value + delta).coerceAtLeast(0f)) }
+    }
+    val scrimAlpha = (1f - (offsetY.value / sheetHeightPx.toFloat().coerceAtLeast(1f))).coerceIn(0f, 1f) * 0.60f
+    val scrimInteraction = remember { MutableInteractionSource() }
+    val sheetInteraction = remember { MutableInteractionSource() }
+
+    val allGroups = storeState.visibleGroups()
+    val existingGroupNames = remember(storeState.groups) { storeState.groups.map { it.name }.toSet() }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = scrimAlpha))
+            .clickable(scrimInteraction, null, onClick = { animateDismiss() }),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(unifiedHeight)
+                .onSizeChanged { if (it.height > 0) sheetHeightPx = it.height }
+                .graphicsLayer { translationY = offsetY.value }
+                .clip(UnifiedSheetTokens.SheetShape)
+                .background(UnifiedSheetTokens.Background)
+                .border(1.dp, UnifiedSheetTokens.Border, UnifiedSheetTokens.SheetShape)
+                .nestedScroll(nestedScroll)
+                .draggable(dragState, Orientation.Vertical, onDragStopped = { settleDrag(it) })
+                .clickable(sheetInteraction, null, onClick = {})
+                .navigationBarsPadding()
+                .padding(
+                    start = UnifiedSheetTokens.HorizontalPadding,
+                    end = UnifiedSheetTokens.HorizontalPadding,
+                    top = 10.dp,
+                    bottom = 16.dp,
+                ),
+        ) {
+            UnifiedSheetDragHandle()
+            Spacer(modifier = Modifier.height(8.dp))
+            SheetTitleHeader(title = "分组管理", trailingText = "${storeState.groups.size} 个自定义")
+            Spacer(modifier = Modifier.height(12.dp))
+
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(allGroups, key = { it.id }) { group ->
+                    val isSelected = storeState.selectedGroupId == group.id
+                    val count = storeState.countForGroup(group.id)
+                    val rowInteraction = remember { MutableInteractionSource() }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .clip(UnifiedSheetTokens.CardShape)
+                            .background(if (isSelected) LeafGreenDarkColors.SurfaceContainer else UnifiedSheetTokens.InnerCardBg)
+                            .border(
+                                1.dp,
+                                if (isSelected) LeafGreenDarkColors.PrimaryGreen else UnifiedSheetTokens.SubtleBorder,
+                                UnifiedSheetTokens.CardShape,
+                            )
+                            .clickable(rowInteraction, null) {
+                                onSelectGroup(group.id)
+                                animateDismiss()
+                            }
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        FileFolderIcon(
+                            color = if (isSelected) LeafGreenDarkColors.CommandHighlight else LeafGreenDarkColors.TextSecondary,
+                            modifier = Modifier.size(19.dp),
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = group.name,
+                            modifier = Modifier.weight(1f),
+                            style = TextStyle(
+                                color = if (isSelected) LeafGreenDarkColors.CommandHighlight else LeafGreenDarkColors.TextPrimary,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 14.sp,
+                                fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = "$count",
+                            style = TextStyle(
+                                color = LeafGreenDarkColors.TextSecondary,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 12.sp,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            ),
+                        )
+                        if (group.deletable) {
+                            Spacer(modifier = Modifier.width(10.dp))
+                            val renameInteraction = remember { MutableInteractionSource() }
+                            Text(
+                                text = "命名",
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable(renameInteraction, null) { renamingGroup = group }
+                                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                                style = TextStyle(
+                                    color = LeafGreenDarkColors.TextSecondary,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.5.sp,
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                ),
+                            )
+                            Spacer(modifier = Modifier.width(2.dp))
+                            val delInteraction = remember { MutableInteractionSource() }
+                            Text(
+                                text = "删除",
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable(delInteraction, null) { deletingGroup = group }
+                                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                                style = TextStyle(
+                                    color = UnifiedSheetTokens.DangerAccent,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.5.sp,
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            SheetSingleActionButton(
+                label = "新建分组",
+                onClick = { showCreateGroupDialog = true },
+            )
+        }
+
+        if (showCreateGroupDialog) {
+            NoteGroupNameSheet(
+                title = "新建分组",
+                initialName = "",
+                existingNames = existingGroupNames,
+                confirmLabel = "创建",
+                onRequestShowImeWindowMode = onRequestShowImeWindowMode,
+                onDismiss = {
+                    showCreateGroupDialog = false
+                    onLockImeHidden()
+                },
+                onConfirm = { name ->
+                    onCreateGroup(name)
+                    showCreateGroupDialog = false
+                    onLockImeHidden()
+                },
+            )
+        }
+
+        val targetRenameGroup = renamingGroup
+        if (targetRenameGroup != null) {
+            NoteGroupNameSheet(
+                title = "重命名分组",
+                initialName = targetRenameGroup.name,
+                existingNames = existingGroupNames - targetRenameGroup.name,
+                confirmLabel = "确定",
+                onRequestShowImeWindowMode = onRequestShowImeWindowMode,
+                onDismiss = {
+                    renamingGroup = null
+                    onLockImeHidden()
+                },
+                onConfirm = { newName ->
+                    onRenameGroup(targetRenameGroup.id, newName)
+                    renamingGroup = null
+                    onLockImeHidden()
+                },
+            )
+        }
+
+        val targetDeleteGroup = deletingGroup
+        if (targetDeleteGroup != null) {
+            val noteCountInGroup = storeState.countForGroup(targetDeleteGroup.id)
+            AdaptiveBottomSheet(
+                onDismiss = { deletingGroup = null },
+                handleBack = false,
+            ) { requestDismiss ->
+                SheetTitleHeader(title = "删除分组")
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = if (noteCountInGroup > 0) {
+                        "分组「${targetDeleteGroup.name}」包含 $noteCountInGroup 篇便签，请选择处理方式。"
+                    } else {
+                        "确定删除分组「${targetDeleteGroup.name}」？"
+                    },
+                    style = TextStyle(
+                        color = LeafGreenDarkColors.TextSecondary,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
+                )
+                Spacer(modifier = Modifier.height(16.dp))
+                if (noteCountInGroup > 0) {
+                    SheetSingleActionButton(
+                        label = "仅删分组，保留便签",
+                        onClick = {
+                            onDeleteGroup(targetDeleteGroup.id, false)
+                            deletingGroup = null
+                        },
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    SheetDualActionButtons(
+                        confirmLabel = "连同便签一并删除",
+                        isDanger = true,
+                        onCancel = requestDismiss,
+                        onConfirm = {
+                            onDeleteGroup(targetDeleteGroup.id, true)
+                            deletingGroup = null
+                        },
+                    )
+                } else {
+                    SheetDualActionButtons(
+                        confirmLabel = "删除",
+                        isDanger = true,
+                        onCancel = requestDismiss,
+                        onConfirm = {
+                            onDeleteGroup(targetDeleteGroup.id, false)
+                            deletingGroup = null
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NoteGroupNameSheet(
+    title: String,
+    initialName: String,
+    existingNames: Set<String>,
+    confirmLabel: String,
+    onRequestShowImeWindowMode: () -> Unit,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    var fieldValue by remember(initialName) {
+        mutableStateOf(TextFieldValue(initialName, TextRange(0, initialName.length)))
+    }
+    val trimmed = fieldValue.text.trim()
+    val errorMsg = remember(trimmed, existingNames, initialName) {
+        when {
+            trimmed.isEmpty() -> null
+            trimmed == initialName -> null
+            else -> {
+                val baseErr = FileToolMockData.validateSingleEntryName(trimmed)
+                when {
+                    baseErr != null -> baseErr
+                    trimmed == NoteGroup.AllGroup.name || trimmed in existingNames -> "分组名称已存在"
+                    else -> null
+                }
+            }
+        }
+    }
+    val canConfirm = trimmed.isNotEmpty() && trimmed != initialName && errorMsg == null
+
+    val focusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    val view = LocalView.current
+
+    LaunchedEffect(Unit) {
+        onRequestShowImeWindowMode()
+        runCatching { focusRequester.requestFocus() }
+        withFrameNanos { }
+        keyboardController?.show()
+        view.windowInsetsController?.show(AndroidWindowInsets.Type.ime())
+    }
+
+    fun hideIme() {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+    }
+
+    AdaptiveBottomSheet(
+        onDismiss = onDismiss,
+        handleBack = false,
+        onBeforeDismiss = ::hideIme,
+    ) { requestDismiss ->
+        SheetTitleHeader(title = title)
+        Spacer(modifier = Modifier.height(14.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(UnifiedSheetTokens.InputHeight)
+                .clip(UnifiedSheetTokens.InputShape)
+                .background(LeafGreenDarkColors.InputBackground)
+                .border(
+                    1.dp,
+                    if (errorMsg != null) UnifiedSheetTokens.DangerAccent.copy(alpha = 0.85f) else LeafGreenDarkColors.InputBorder,
+                    UnifiedSheetTokens.InputShape,
+                )
+                .padding(horizontal = 14.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            if (fieldValue.text.isEmpty()) {
+                Text(
+                    text = "输入分组名称",
+                    style = TextStyle(
+                        color = LeafGreenDarkColors.TextSecondary,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 14.sp,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
+                )
+            }
+            BasicTextField(
+                value = fieldValue,
+                onValueChange = { fieldValue = it },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focusRequester),
+                singleLine = true,
+                textStyle = TextStyle(
+                    color = LeafGreenDarkColors.TextPrimary,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 15.sp,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
+                cursorBrush = SolidColor(LeafGreenDarkColors.InputCursor),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(
+                    onDone = {
+                        if (canConfirm) {
+                            hideIme()
+                            onConfirm(trimmed)
+                        }
+                    },
+                ),
+            )
+        }
+        if (errorMsg != null) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = errorMsg,
+                style = TextStyle(
+                    color = UnifiedSheetTokens.DangerAccent,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.5.sp,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
+            )
+        }
+        Spacer(modifier = Modifier.height(18.dp))
+        SheetDualActionButtons(
+            confirmLabel = confirmLabel,
+            confirmEnabled = canConfirm,
+            onCancel = requestDismiss,
+            onConfirm = {
+                hideIme()
+                onConfirm(trimmed)
+            },
+        )
+    }
+}
+
+// ==================== 排序与编辑器设置自适应底部面板 ====================
+
+@Composable
+fun NotesSortAndSettingsSheet(
+    sortBy: NoteSortBy,
+    sortAscending: Boolean,
+    editorPrefs: EditorPreferences,
+    onChangeSort: (NoteSortBy, Boolean) -> Unit,
+    onChangeEditorPrefs: (EditorPreferences) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AdaptiveBottomSheet(onDismiss = onDismiss) { requestDismiss ->
+        SheetTitleHeader(title = "排序与编辑选项")
+        Spacer(modifier = Modifier.height(14.dp))
+
+        Text(
+            text = "排序方式",
+            style = TextStyle(
+                color = LeafGreenDarkColors.TextSecondary,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 12.sp,
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+            ),
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            for (option in NoteSortBy.entries) {
+                val selected = sortBy == option
+                val interaction = remember { MutableInteractionSource() }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(38.dp)
+                        .clip(CircleShape)
+                        .background(if (selected) LeafGreenDarkColors.SurfaceContainer else UnifiedSheetTokens.InnerCardBg)
+                        .border(
+                            1.dp,
+                            if (selected) LeafGreenDarkColors.PrimaryGreen else UnifiedSheetTokens.SubtleBorder,
+                            CircleShape,
+                        )
+                        .clickable(interaction, null) { onChangeSort(option, sortAscending) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = option.label,
+                        style = TextStyle(
+                            color = if (selected) LeafGreenDarkColors.CommandHighlight else LeafGreenDarkColors.TextSecondary,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.5.sp,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OrderChip("最新 / 降序", selected = !sortAscending, modifier = Modifier.weight(1f)) {
+                onChangeSort(sortBy, false)
+            }
+            OrderChip("最早 / 升序", selected = sortAscending, modifier = Modifier.weight(1f)) {
+                onChangeSort(sortBy, true)
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        Text(
+            text = "编辑器辅助",
+            style = TextStyle(
+                color = LeafGreenDarkColors.TextSecondary,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 12.sp,
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+            ),
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+
+        EditorPrefToggleRow("显示行号", editorPrefs.showLineNumbers) {
+            onChangeEditorPrefs(editorPrefs.copy(showLineNumbers = it))
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        EditorPrefToggleRow("自动换行", editorPrefs.wordWrap) {
+            onChangeEditorPrefs(editorPrefs.copy(wordWrap = it))
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        EditorPrefToggleRow("自动缩进与括号闭合", editorPrefs.autoIndent && editorPrefs.autoCloseBrackets) { enabled ->
+            onChangeEditorPrefs(editorPrefs.copy(autoIndent = enabled, autoCloseBrackets = enabled))
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        EditorPrefToggleRow("当前文档词汇补全", editorPrefs.wordCompletion) {
+            onChangeEditorPrefs(editorPrefs.copy(wordCompletion = it))
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        SheetSingleActionButton(
+            label = "完成",
+            onClick = requestDismiss,
+        )
+    }
+}
+
+@Composable
+private fun OrderChip(
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    Box(
+        modifier = modifier
+            .height(36.dp)
+            .clip(CircleShape)
+            .background(if (selected) LeafGreenDarkColors.SurfaceContainer else UnifiedSheetTokens.InnerCardBg)
+            .border(
+                1.dp,
+                if (selected) LeafGreenDarkColors.PrimaryGreen else UnifiedSheetTokens.SubtleBorder,
+                CircleShape,
+            )
+            .clickable(interaction, null, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = TextStyle(
+                color = if (selected) LeafGreenDarkColors.CommandHighlight else LeafGreenDarkColors.TextSecondary,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 12.sp,
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+            ),
+        )
+    }
+}
+
+@Composable
+private fun EditorPrefToggleRow(
+    label: String,
+    checked: Boolean,
+    onToggle: (Boolean) -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(42.dp)
+            .clip(UnifiedSheetTokens.CardShape)
+            .background(UnifiedSheetTokens.InnerCardBg)
+            .border(1.dp, UnifiedSheetTokens.SubtleBorder, UnifiedSheetTokens.CardShape)
+            .clickable(interaction, null) { onToggle(!checked) }
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = label,
+            style = TextStyle(
+                color = LeafGreenDarkColors.TextPrimary,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 13.sp,
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+            ),
+        )
+        Box(
+            modifier = Modifier
+                .width(40.dp)
+                .height(22.dp)
+                .clip(CircleShape)
+                .background(if (checked) LeafGreenDarkColors.PrimaryGreen else LeafGreenDarkColors.SurfaceContainer)
+                .border(1.dp, if (checked) LeafGreenDarkColors.PrimaryGreen else UnifiedSheetTokens.SubtleBorder, CircleShape)
+                .padding(3.dp),
+            contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(16.dp)
+                    .clip(CircleShape)
+                    .background(if (checked) LeafGreenDarkColors.TerminalBackground else LeafGreenDarkColors.TextSecondary),
+            )
+        }
+    }
+}
+
+// ==================== 新建 / 重命名 / 移动分组 / 删除便签弹窗 ====================
+
+@Composable
+fun CreateNoteSheet(
+    existingNames: Set<String>,
+    onRequestShowImeWindowMode: () -> Unit,
+    onDismiss: () -> Unit,
+    onConfirm: (fileName: String) -> Unit,
+) {
+    var nameText by remember { mutableStateOf("") }
+    val trimmed = nameText.trim()
+    val finalName = remember(trimmed) {
+        when {
+            trimmed.isEmpty() -> ""
+            trimmed.contains('.') && !trimmed.startsWith('.') && !trimmed.endsWith('.') -> trimmed
+            else -> "$trimmed.md"
+        }
+    }
+    val errorMsg = remember(trimmed, finalName, existingNames) {
+        if (trimmed.isEmpty()) {
+            null
+        } else {
+            val baseErr = FileToolMockData.validateSingleEntryName(finalName)
+            when {
+                baseErr != null -> baseErr
+                finalName in existingNames -> "该便签名称已存在"
+                else -> null
+            }
+        }
+    }
+    val canConfirm = trimmed.isNotEmpty() && errorMsg == null
+
+    val focusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    val view = LocalView.current
+
+    LaunchedEffect(Unit) {
+        onRequestShowImeWindowMode()
+        runCatching { focusRequester.requestFocus() }
+        withFrameNanos { }
+        keyboardController?.show()
+        view.windowInsetsController?.show(AndroidWindowInsets.Type.ime())
+    }
+
+    fun hideIme() {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+    }
+
+    AdaptiveBottomSheet(
+        onDismiss = onDismiss,
+        onBeforeDismiss = ::hideIme,
+    ) { requestDismiss ->
+        SheetTitleHeader(title = "新建便签")
+        Spacer(modifier = Modifier.height(14.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(UnifiedSheetTokens.InputHeight)
+                .clip(UnifiedSheetTokens.InputShape)
+                .background(LeafGreenDarkColors.InputBackground)
+                .border(
+                    1.dp,
+                    if (errorMsg != null) UnifiedSheetTokens.DangerAccent.copy(alpha = 0.85f) else LeafGreenDarkColors.InputBorder,
+                    UnifiedSheetTokens.InputShape,
+                )
+                .padding(horizontal = 14.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            if (nameText.isEmpty()) {
+                Text(
+                    text = "输入便签名称（默认 .md，支持自定义后缀）",
+                    style = TextStyle(
+                        color = LeafGreenDarkColors.TextSecondary,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 13.sp,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
+                )
+            }
+            BasicTextField(
+                value = nameText,
+                onValueChange = { nameText = it },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focusRequester),
+                singleLine = true,
+                textStyle = TextStyle(
+                    color = LeafGreenDarkColors.TextPrimary,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 15.sp,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
+                cursorBrush = SolidColor(LeafGreenDarkColors.InputCursor),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(
+                    onDone = {
+                        if (canConfirm) {
+                            hideIme()
+                            onConfirm(finalName)
+                        }
+                    },
+                ),
+            )
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = errorMsg ?: if (finalName.isNotEmpty()) "将创建：$finalName" else "支持 .md / .txt / .sh / .py / .html / .js 等任意文本格式",
+            style = TextStyle(
+                color = if (errorMsg != null) UnifiedSheetTokens.DangerAccent else LeafGreenDarkColors.TextSecondary,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 11.5.sp,
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+            ),
+        )
+        Spacer(modifier = Modifier.height(18.dp))
+        SheetDualActionButtons(
+            confirmLabel = "创建",
+            confirmEnabled = canConfirm,
+            onCancel = requestDismiss,
+            onConfirm = {
+                hideIme()
+                onConfirm(finalName)
+            },
+        )
+    }
+}
+
+@Composable
+fun RenameNoteSheet(
+    note: NoteItem,
+    siblingNames: Set<String>,
+    onRequestShowImeWindowMode: () -> Unit,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    val initialSel = remember(note.id, note.name) {
+        val dot = note.name.lastIndexOf('.')
+        if (dot > 0) TextRange(0, dot) else TextRange(0, note.name.length)
+    }
+    var fieldValue by remember(note.id) { mutableStateOf(TextFieldValue(note.name, initialSel)) }
+    val raw = fieldValue.text.trim()
+    val unchanged = raw == note.name
+    val errorMsg = remember(raw, unchanged, siblingNames) {
+        if (unchanged) {
+            null
+        } else {
+            val baseErr = FileToolMockData.validateSingleEntryName(raw)
+            when {
+                baseErr != null -> baseErr
+                raw in siblingNames -> "名称已存在"
+                else -> null
+            }
+        }
+    }
+    val canConfirm = !unchanged && errorMsg == null
+
+    val focusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    val view = LocalView.current
+
+    LaunchedEffect(Unit) {
+        onRequestShowImeWindowMode()
+        runCatching { focusRequester.requestFocus() }
+        withFrameNanos { }
+        keyboardController?.show()
+        view.windowInsetsController?.show(AndroidWindowInsets.Type.ime())
+    }
+
+    fun hideIme() {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+    }
+
+    AdaptiveBottomSheet(
+        onDismiss = onDismiss,
+        onBeforeDismiss = ::hideIme,
+    ) { requestDismiss ->
+        SheetTitleHeader(title = "命名")
+        Spacer(modifier = Modifier.height(14.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(UnifiedSheetTokens.InputHeight)
+                .clip(UnifiedSheetTokens.InputShape)
+                .background(LeafGreenDarkColors.InputBackground)
+                .border(
+                    1.dp,
+                    if (errorMsg != null) UnifiedSheetTokens.DangerAccent.copy(alpha = 0.85f) else LeafGreenDarkColors.InputBorder,
+                    UnifiedSheetTokens.InputShape,
+                )
+                .padding(horizontal = 14.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            if (fieldValue.text.isEmpty()) {
+                Text(
+                    text = "输入名称",
+                    style = TextStyle(
+                        color = LeafGreenDarkColors.TextSecondary,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 14.sp,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
+                )
+            }
+            BasicTextField(
+                value = fieldValue,
+                onValueChange = { fieldValue = it },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focusRequester),
+                singleLine = true,
+                textStyle = TextStyle(
+                    color = LeafGreenDarkColors.TextPrimary,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 15.sp,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
+                cursorBrush = SolidColor(LeafGreenDarkColors.InputCursor),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(
+                    onDone = {
+                        if (canConfirm) {
+                            hideIme()
+                            onConfirm(raw)
+                        }
+                    },
+                ),
+            )
+        }
+        if (errorMsg != null) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = errorMsg,
+                style = TextStyle(
+                    color = UnifiedSheetTokens.DangerAccent,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.5.sp,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
+            )
+        }
+        Spacer(modifier = Modifier.height(18.dp))
+        SheetDualActionButtons(
+            confirmLabel = "确定",
+            confirmEnabled = canConfirm,
+            onCancel = requestDismiss,
+            onConfirm = {
+                hideIme()
+                onConfirm(raw)
+            },
+        )
+    }
+}
+
+@Composable
+fun MoveNotesGroupSheet(
+    groups: List<NoteGroup>,
+    selectedCount: Int,
+    onSelectTargetGroup: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AdaptiveBottomSheet(onDismiss = onDismiss) { requestDismiss ->
+        SheetTitleHeader(title = "移动到分组", trailingText = "已选 $selectedCount 篇")
+        Spacer(modifier = Modifier.height(12.dp))
+
+        val options = remember(groups) {
+            listOf(NoteGroup(NoteGroup.UNGROUPED_ID, "未分组（根目录）", deletable = false)) + groups
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (group in options) {
+                val interaction = remember { MutableInteractionSource() }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp)
+                        .clip(UnifiedSheetTokens.CardShape)
+                        .background(UnifiedSheetTokens.InnerCardBg)
+                        .border(1.dp, UnifiedSheetTokens.SubtleBorder, UnifiedSheetTokens.CardShape)
+                        .clickable(interaction, null) { onSelectTargetGroup(group.id) }
+                        .padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FileFolderIcon(LeafGreenDarkColors.CommandHighlight, Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = group.name,
+                        modifier = Modifier.weight(1f),
+                        style = TextStyle(
+                            color = LeafGreenDarkColors.TextPrimary,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 14.sp,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
+                    )
+                    ChevronRightSmallIcon(LeafGreenDarkColors.TextSecondary, Modifier.size(14.dp))
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+        SheetSingleActionButton(label = "取消", isPrimary = false, onClick = requestDismiss)
+    }
+}
+
+@Composable
+fun DeleteNotesConfirmSheet(
+    notes: List<NoteItem>,
+    onDismiss: () -> Unit,
+    onConfirmDelete: () -> Unit,
+) {
+    val isSingle = notes.size == 1
+    AdaptiveBottomSheet(onDismiss = onDismiss) { requestDismiss ->
+        SheetTitleHeader(title = if (isSingle) "删除便签" else "删除所选便签")
+        Spacer(modifier = Modifier.height(14.dp))
+        Text(
+            text = if (isSingle) "确定删除 ${notes.first().name}？" else "确定删除选中的 ${notes.size} 篇便签？",
+            style = TextStyle(
+                color = LeafGreenDarkColors.TextPrimary,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 14.5.sp,
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+            ),
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = "删除后无法恢复。",
+            style = TextStyle(
+                color = LeafGreenDarkColors.TextSecondary,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 12.5.sp,
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+            ),
+        )
+        Spacer(modifier = Modifier.height(18.dp))
+        SheetDualActionButtons(
+            confirmLabel = "删除",
+            isDanger = true,
+            onCancel = requestDismiss,
+            onConfirm = onConfirmDelete,
+        )
+    }
+}
+
+// ==================== 便签工具矢量图标 ====================
+
+@Composable
+fun NotesPadIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val stroke = 1.6.dp.toPx()
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(size.width * 0.16f, size.height * 0.12f),
+            size = Size(size.width * 0.68f, size.height * 0.78f),
+            cornerRadius = CornerRadius(2.5.dp.toPx()),
+            style = Stroke(stroke),
+        )
+        drawLine(color, Offset(size.width * 0.30f, size.height * 0.36f), Offset(size.width * 0.70f, size.height * 0.36f), stroke, StrokeCap.Round)
+        drawLine(color, Offset(size.width * 0.30f, size.height * 0.54f), Offset(size.width * 0.70f, size.height * 0.54f), stroke, StrokeCap.Round)
+        drawLine(color, Offset(size.width * 0.30f, size.height * 0.72f), Offset(size.width * 0.54f, size.height * 0.72f), stroke, StrokeCap.Round)
+    }
+}
+
+@Composable
+fun NotesSortIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val stroke = 1.6.dp.toPx()
+        drawLine(color, Offset(size.width * 0.16f, size.height * 0.28f), Offset(size.width * 0.84f, size.height * 0.28f), stroke, StrokeCap.Round)
+        drawLine(color, Offset(size.width * 0.26f, size.height * 0.52f), Offset(size.width * 0.74f, size.height * 0.52f), stroke, StrokeCap.Round)
+        drawLine(color, Offset(size.width * 0.38f, size.height * 0.76f), Offset(size.width * 0.62f, size.height * 0.76f), stroke, StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun NotesSearchIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val stroke = 1.6.dp.toPx()
+        val r = size.minDimension * 0.30f
+        val c = Offset(size.width * 0.44f, size.height * 0.44f)
+        drawCircle(color, r, c, style = Stroke(stroke))
+        drawLine(color, Offset(c.x + r * 0.72f, c.y + r * 0.72f), Offset(size.width * 0.86f, size.height * 0.86f), stroke, StrokeCap.Round)
+    }
+}

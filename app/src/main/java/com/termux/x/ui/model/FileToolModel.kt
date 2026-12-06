@@ -59,6 +59,7 @@ data class FileNode(
     val sizeText: String = "",
     val modifiedTime: String = "2026-12-05 21:47",
     val permissions: String = if (type == FileEntryType.File) "rw-r--r-- (0644)" else "rwxr-xr-x (0755)",
+    val content: String = "",
     val children: List<FileNode> = emptyList(),
 ) {
     val isDirectory: Boolean
@@ -97,6 +98,24 @@ object FileToolMockData {
     const val PROJECT_STORAGE_DIR_NAME = "project-storage"
     const val REAL_PROJECT_STORAGE_PATH = "$REAL_HOME_PATH/$PROJECT_STORAGE_DIR_NAME"
 
+    private fun mockTextFile(
+        id: String,
+        name: String,
+        modifiedTime: String,
+        content: String,
+    ): FileNode {
+        val bytes = content.toByteArray(Charsets.UTF_8).size.toLong()
+        return FileNode(
+            id = id,
+            name = name,
+            type = FileEntryType.File,
+            sizeBytes = bytes,
+            sizeText = formatFileSize(bytes),
+            modifiedTime = modifiedTime,
+            content = content,
+        )
+    }
+
     /**
      * 统一虚拟 HOME 目录树：
      * - ~/home 对应 REAL_HOME_PATH；
@@ -123,11 +142,48 @@ object FileToolMockData {
                                 type = FileEntryType.Folder,
                                 modifiedTime = "2026-12-05 21:25",
                                 children = listOf(
-                                    FileNode("proj_dev_main", "Main.kt", FileEntryType.File, 3480L, "3.4 KB", "2026-12-05 21:25"),
+                                    mockTextFile(
+                                        id = "proj_dev_main",
+                                        name = "Main.kt",
+                                        modifiedTime = "2026-12-05 21:25",
+                                        content = """
+package com.termux.demo
+
+fun main() {
+    val greeting = "Hello from Termux-X!"
+    println(greeting)
+}
+                                        """.trimIndent(),
+                                    ),
                                 ),
                             ),
-                            FileNode("proj_dev_readme", "README.md", FileEntryType.File, 1945L, "1.9 KB", "2026-12-05 21:20"),
-                            FileNode("proj_dev_gradle", "build.gradle.kts", FileEntryType.File, 1228L, "1.2 KB", "2026-12-05 21:15"),
+                            mockTextFile(
+                                id = "proj_dev_readme",
+                                name = "README.md",
+                                modifiedTime = "2026-12-05 21:20",
+                                content = """
+# 开发项目
+
+用于存放日常脚本与源码模块。
+
+- [x] 目录与项目双模式隔离
+- [x] 内置原生代码编辑器与预览
+                                """.trimIndent(),
+                            ),
+                            mockTextFile(
+                                id = "proj_dev_gradle",
+                                name = "build.gradle.kts",
+                                modifiedTime = "2026-12-05 21:15",
+                                content = """
+plugins {
+    kotlin("jvm") version "2.1.0"
+}
+
+repositories {
+    mavenCentral()
+}
+                                """.trimIndent(),
+                            ),
                         ),
                     ),
                     FileNode(
@@ -137,7 +193,12 @@ object FileToolMockData {
                         modifiedTime = "2026-12-05 20:45",
                         children = listOf(
                             FileNode("proj_test_cases", "cases", FileEntryType.Folder, modifiedTime = "2026-12-05 20:40"),
-                            FileNode("proj_test_report", "report.txt", FileEntryType.File, 3584L, "3.5 KB", "2026-12-05 20:45"),
+                            mockTextFile(
+                                id = "proj_test_report",
+                                name = "report.txt",
+                                modifiedTime = "2026-12-05 20:45",
+                                content = "Test suite passed: 18/18\nDuration: 0.42s\nStatus: OK",
+                            ),
                         ),
                     ),
                     FileNode(
@@ -146,8 +207,18 @@ object FileToolMockData {
                         type = FileEntryType.ProjectFolder,
                         modifiedTime = "2026-12-05 20:20",
                         children = listOf(
-                            FileNode("proj_design_tokens", "tokens.md", FileEntryType.File, 1126L, "1.1 KB", "2026-12-05 20:18"),
-                            FileNode("proj_design_spec", "layout.md", FileEntryType.File, 2048L, "2.0 KB", "2026-12-05 20:20"),
+                            mockTextFile(
+                                id = "proj_design_tokens",
+                                name = "tokens.md",
+                                modifiedTime = "2026-12-05 20:18",
+                                content = "# Leaf Green Dark\n\n- Background: `#141614`\n- Surface: `#272C24`\n- Primary: `#8CB53F`\n- Highlight: `#B3DF71`",
+                            ),
+                            mockTextFile(
+                                id = "proj_design_spec",
+                                name = "layout.md",
+                                modifiedTime = "2026-12-05 20:20",
+                                content = "# 布局规范\n\n1. 全屏边缘沉浸，适配 Android 16 圆角与安全区\n2. 统一底部弹窗家族与单手操作热区",
+                            ),
                         ),
                     ),
                     FileNode(
@@ -156,8 +227,18 @@ object FileToolMockData {
                         type = FileEntryType.ProjectFolder,
                         modifiedTime = "2026-12-05 20:15",
                         children = listOf(
-                            FileNode("proj_docs_guide", "guide.md", FileEntryType.File, 4300L, "4.2 KB", "2026-12-05 20:14"),
-                            FileNode("proj_docs_notes", "notes.md", FileEntryType.File, 921L, "0.9 KB", "2026-12-05 20:15"),
+                            mockTextFile(
+                                id = "proj_docs_guide",
+                                name = "guide.md",
+                                modifiedTime = "2026-12-05 20:14",
+                                content = "# 使用指南\n\n点击任意文件即可直接进入原生编辑器，长按进入批量管理模式。",
+                            ),
+                            mockTextFile(
+                                id = "proj_docs_notes",
+                                name = "notes.md",
+                                modifiedTime = "2026-12-05 20:15",
+                                content = "# 随手记\n\n> 保持界面克制、响应丝滑。",
+                            ),
                         ),
                     ),
                 ),
@@ -174,12 +255,32 @@ object FileToolMockData {
                         type = FileEntryType.Folder,
                         modifiedTime = "2026-12-05 21:38",
                         children = listOf(
-                            FileNode("file_theme", "Theme.kt", FileEntryType.File, 1843L, "1.8 KB", "2026-12-05 21:35"),
-                            FileNode("file_screen", "Screen.kt", FileEntryType.File, 6348L, "6.2 KB", "2026-12-05 21:38"),
+                            mockTextFile(
+                                id = "file_theme",
+                                name = "Theme.kt",
+                                modifiedTime = "2026-12-05 21:35",
+                                content = "object Palette {\n    const val BG = 0xFF141614\n    const val GREEN = 0xFF8CB53F\n}",
+                            ),
+                            mockTextFile(
+                                id = "file_screen",
+                                name = "Screen.kt",
+                                modifiedTime = "2026-12-05 21:38",
+                                content = "// Termux-X Screen Entry\nfun renderScreen() {\n    println(\"Ready\")\n}",
+                            ),
                         ),
                     ),
-                    FileNode("file_app_kt", "App.kt", FileEntryType.File, 3174L, "3.1 KB", "2026-12-05 21:39"),
-                    FileNode("file_utils_kt", "Utils.kt", FileEntryType.File, 1433L, "1.4 KB", "2026-12-05 21:40"),
+                    mockTextFile(
+                        id = "file_app_kt",
+                        name = "App.kt",
+                        modifiedTime = "2026-12-05 21:39",
+                        content = "class App {\n    fun start() = println(\"Termux-X\")\n}",
+                    ),
+                    mockTextFile(
+                        id = "file_utils_kt",
+                        name = "Utils.kt",
+                        modifiedTime = "2026-12-05 21:40",
+                        content = "fun clamp(v: Int, min: Int, max: Int): Int = v.coerceIn(min, max)",
+                    ),
                 ),
             ),
             FileNode(
@@ -190,11 +291,60 @@ object FileToolMockData {
                 children = listOf(
                     FileNode("dir_downloads", "downloads", FileEntryType.Folder, modifiedTime = "2026-12-05 19:45"),
                     FileNode("dir_shared", "shared", FileEntryType.Folder, modifiedTime = "2026-12-05 19:48"),
-                    FileNode("file_storage_note", "mount.info", FileEntryType.File, 614L, "0.6 KB", "2026-12-05 19:50"),
+                    mockTextFile(
+                        id = "file_storage_note",
+                        name = "mount.info",
+                        modifiedTime = "2026-12-05 19:50",
+                        content = "shared=/storage/emulated/0\ndownloads=/storage/emulated/0/Download",
+                    ),
                 ),
             ),
-            FileNode("file_readme", "README.md", FileEntryType.File, 2458L, "2.4 KB", "2026-12-05 21:47"),
-            FileNode("file_main_py", "main.py", FileEntryType.File, 2458L, "2.4 KB", "2026-12-05 21:46"),
+            mockTextFile(
+                id = "file_readme",
+                name = "README.md",
+                modifiedTime = "2026-12-05 21:47",
+                content = """
+# Termux-X
+
+面向 Android 16 的现代化极简终端与工具工作台。
+
+## 特性
+- **终端仿真**：严格 80 列等宽网格、可定制虚拟按键条与多会话管理
+- **文件工具**：目录/项目双视图、批量管理与内置代码编辑器
+- **轻量便签**：分组管理、多语言高亮、Markdown / HTML / JS 实时预览
+
+```python
+print("Welcome to Termux-X")
+```
+                """.trimIndent(),
+            ),
+            mockTextFile(
+                id = "file_main_py",
+                name = "main.py",
+                modifiedTime = "2026-12-05 21:46",
+                content = """
+#!/usr/bin/env python3
+\"\"\"Termux-X 示例脚本\"\"\"
+
+import os
+from datetime import datetime
+
+
+def summarize_home(path: str) -> dict:
+    entries = sorted(os.listdir(path)) if os.path.exists(path) else []
+    return {
+        "cwd": path,
+        "count": len(entries),
+        "timestamp": datetime.now().isoformat(timespec="seconds"),
+    }
+
+
+if __name__ == "__main__":
+    info = summarize_home("/data/data/com.termux/files/home")
+    for k, v in info.items():
+        print(f"{k}: {v}")
+                """.trimIndent(),
+            ),
         ),
     )
 
@@ -443,6 +593,29 @@ object FileToolMockData {
                 if (child.id == nodeId) child.copy(name = newName) else child
             },
         )
+    }
+
+    fun updateFileContentAtPath(
+        homeRoot: List<FileNode>,
+        parentHomeSegments: List<String>,
+        nodeId: String,
+        newContent: String,
+    ): List<FileNode> {
+        val bytes = newContent.toByteArray(Charsets.UTF_8).size.toLong()
+        return transformDirectoryChildren(homeRoot, parentHomeSegments) { children ->
+            children.map { child ->
+                if (child.id == nodeId && !child.isDirectory) {
+                    child.copy(
+                        content = newContent,
+                        sizeBytes = bytes,
+                        sizeText = formatFileSize(bytes),
+                        modifiedTime = "刚刚",
+                    )
+                } else {
+                    child
+                }
+            }
+        }
     }
 
     fun deleteNodesAtPath(

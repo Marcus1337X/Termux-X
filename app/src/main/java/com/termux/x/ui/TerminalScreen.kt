@@ -60,6 +60,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
 import com.termux.x.ui.components.BottomNavTab
 import com.termux.x.ui.components.CreateFileEntryModal
+import com.termux.x.ui.components.CreateNoteSheet
+import com.termux.x.ui.components.DeleteNotesConfirmSheet
 import com.termux.x.ui.components.FileActionToastPill
 import com.termux.x.ui.components.FileCompressDialog
 import com.termux.x.ui.components.FileDeleteConfirmDialog
@@ -68,30 +70,42 @@ import com.termux.x.ui.components.FilePropertiesSheet
 import com.termux.x.ui.components.FileRenameDialog
 import com.termux.x.ui.components.FileToolScreen
 import com.termux.x.ui.components.KeyboardSettingsOverlay
+import com.termux.x.ui.components.MoveNotesGroupSheet
+import com.termux.x.ui.components.NotesGroupManagerSheet
+import com.termux.x.ui.components.NotesSortAndSettingsSheet
+import com.termux.x.ui.components.NotesToolScreen
+import com.termux.x.ui.components.RenameNoteSheet
 import com.termux.x.ui.components.SessionManagerOverlay
 import com.termux.x.ui.components.TargetDirectoryPickerSheet
 import com.termux.x.ui.components.TerminalActivePromptBox
 import com.termux.x.ui.components.TerminalBottomNavBar
 import com.termux.x.ui.components.TerminalOutputRow
 import com.termux.x.ui.components.VirtualKeyboardBar
+import com.termux.x.ui.editor.CodeEditorOverlay
 import com.termux.x.ui.model.DirectoryPickerPurpose
 import com.termux.x.ui.model.FileEntryType
 import com.termux.x.ui.model.FileNode
 import com.termux.x.ui.model.FileOperation
 import com.termux.x.ui.model.FileToolMockData
 import com.termux.x.ui.model.FileToolSection
+import com.termux.x.ui.model.NoteGroup
+import com.termux.x.ui.model.NoteItem
+import com.termux.x.ui.model.NotesLocalStorage
 import com.termux.x.ui.model.TerminalLine
 import com.termux.x.ui.model.TerminalMockData
 import com.termux.x.ui.model.TerminalSessionState
 import com.termux.x.ui.model.TermuxGridDefaults
+import com.termux.x.ui.model.ToolsSubTool
 import com.termux.x.ui.model.VirtualKeyboardConfig
 import com.termux.x.ui.model.VirtualKeyboardPrefs
 import com.termux.x.ui.model.computeTermuxGridMetrics
 import com.termux.x.ui.model.formatFileSize
 import com.termux.x.ui.theme.LeafGreenDarkColors
 import com.termux.x.ui.theme.TermuxXTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.max
 
 private const val ACTIVE_PROMPT_KEY = "terminal_active_prompt"
@@ -129,6 +143,21 @@ private data class FileToastState(
     val message: String,
     val isError: Boolean = false,
     val version: Int = 0,
+)
+
+private sealed interface ActiveEditorTarget {
+    data class FileDoc(
+        val parentHomeSegments: List<String>,
+        val node: FileNode,
+    ) : ActiveEditorTarget
+
+    data class NoteDoc(
+        val note: NoteItem,
+    ) : ActiveEditorTarget
+}
+
+private val NON_TEXT_BINARY_EXTENSIONS = setOf(
+    "zip", "gz", "tar", "7z", "rar", "apk", "png", "jpg", "jpeg", "webp", "gif", "mp3", "mp4", "pdf",
 )
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
@@ -221,6 +250,7 @@ fun TerminalScreen() {
 
     var focusTrigger by remember { mutableIntStateOf(0) }
     var selectedTab by remember { mutableStateOf(BottomNavTab.Terminal) }
+    var activeToolsSubTool by remember { mutableStateOf(ToolsSubTool.Files) }
     var fileToolSection by remember { mutableStateOf(FileToolSection.Directory) }
     var homeTree by remember { mutableStateOf(FileToolMockData.initialHomeTree()) }
     var directoryPath by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -228,6 +258,29 @@ fun TerminalScreen() {
     var fileSelectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var createFileModalProjectOnly by remember { mutableStateOf<Boolean?>(null) }
     var nextFileNodeId by remember { mutableLongStateOf(100L) }
+
+    // 便签工具状态（本地 JSON 轻量持久化）与共用编辑器状态
+    var notesState by remember(context) { mutableStateOf(NotesLocalStorage.load(context)) }
+    var notesInitialized by remember { mutableStateOf(false) }
+    var selectedNoteIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showNotesGroupSheet by remember { mutableStateOf(false) }
+    var showNotesSortSheet by remember { mutableStateOf(false) }
+    var showCreateNoteSheet by remember { mutableStateOf(false) }
+    var renamingNoteTarget by remember { mutableStateOf<NoteItem?>(null) }
+    var movingNotesTarget by remember { mutableStateOf<List<NoteItem>?>(null) }
+    var deletingNotesTarget by remember { mutableStateOf<List<NoteItem>?>(null) }
+    var exportingNotesTarget by remember { mutableStateOf<List<NoteItem>?>(null) }
+    var activeEditorTarget by remember { mutableStateOf<ActiveEditorTarget?>(null) }
+
+    LaunchedEffect(notesState) {
+        if (!notesInitialized) {
+            notesInitialized = true
+            return@LaunchedEffect
+        }
+        withContext(Dispatchers.IO) {
+            NotesLocalStorage.save(context, notesState)
+        }
+    }
 
     // 文件八项操作顶层弹窗状态
     var filePathDialogTarget by remember { mutableStateOf<String?>(null) }
@@ -291,8 +344,10 @@ fun TerminalScreen() {
 
     ImeHideGuard(
         onImeHidden = {
-            focusManager.clearFocus(force = true)
-            setImeLockedHidden()
+            if (activeEditorTarget == null) {
+                focusManager.clearFocus(force = true)
+                setImeLockedHidden()
+            }
         },
     )
 
@@ -472,7 +527,9 @@ fun TerminalScreen() {
                 sessionNumber = activeSessionIndex + 1,
                 sessionLabel = activeSession.name,
                 selectedTab = selectedTab,
+                activeToolsSubTool = activeToolsSubTool,
                 fileSection = fileToolSection,
+                noteGroupLabel = notesState.currentGroupName(),
                 onSessionClick = {
                     focusManager.clearFocus(force = true)
                     keyboardController?.hide()
@@ -498,6 +555,18 @@ fun TerminalScreen() {
                         fileSelectedIds = emptySet()
                     }
                     fileToolSection = section
+                },
+                onNoteGroupClick = {
+                    focusManager.clearFocus(force = true)
+                    keyboardController?.hide()
+                    setImeLockedHidden()
+                    showNotesGroupSheet = true
+                },
+                onNoteSortClick = {
+                    focusManager.clearFocus(force = true)
+                    keyboardController?.hide()
+                    setImeLockedHidden()
+                    showNotesSortSheet = true
                 },
                 bottomOffsetFromScreen = navBarBottom + NAV_BOTTOM_EXTRA_MARGIN,
             )
@@ -594,7 +663,7 @@ fun TerminalScreen() {
                             )
                         }
                     }
-                } else {
+                } else if (activeToolsSubTool == ToolsSubTool.Files) {
                     FileToolScreen(
                         section = fileToolSection,
                         homeTree = homeTree,
@@ -610,6 +679,21 @@ fun TerminalScreen() {
                             fileSelectedIds = emptySet()
                         },
                         onSelectedIdsChange = { fileSelectedIds = it },
+                        onSelectSubTool = { subTool ->
+                            if (activeToolsSubTool != subTool) {
+                                fileSelectedIds = emptySet()
+                                selectedNoteIds = emptySet()
+                                activeToolsSubTool = subTool
+                            }
+                        },
+                        onOpenFile = { parentHomeSegments, node ->
+                            val ext = node.name.substringAfterLast('.', "").lowercase()
+                            if (ext in NON_TEXT_BINARY_EXTENSIONS) {
+                                showFileToast("暂不支持以文本编辑该格式文件", isError = true)
+                            } else {
+                                activeEditorTarget = ActiveEditorTarget.FileDoc(parentHomeSegments, node)
+                            }
+                        },
                         onRequestCreateEntry = { isProjectRootOnly ->
                             createFileModalProjectOnly = isProjectRootOnly
                         },
@@ -707,6 +791,29 @@ fun TerminalScreen() {
                                 }
                             }
                         },
+                        statusBarTopPadding = statusBarTop,
+                    )
+                } else {
+                    NotesToolScreen(
+                        storeState = notesState,
+                        selectedNoteIds = selectedNoteIds,
+                        onSelectedNoteIdsChange = { selectedNoteIds = it },
+                        onSelectSubTool = { subTool ->
+                            if (activeToolsSubTool != subTool) {
+                                fileSelectedIds = emptySet()
+                                selectedNoteIds = emptySet()
+                                activeToolsSubTool = subTool
+                            }
+                        },
+                        onOpenNote = { note ->
+                            activeEditorTarget = ActiveEditorTarget.NoteDoc(note)
+                        },
+                        onRequestCreateNote = { showCreateNoteSheet = true },
+                        onRequestOpenGroups = { showNotesGroupSheet = true },
+                        onRequestRenameNote = { note -> renamingNoteTarget = note },
+                        onRequestMoveNotes = { notes -> movingNotesTarget = notes },
+                        onRequestExportNotes = { notes -> exportingNotesTarget = notes },
+                        onRequestDeleteNotes = { notes -> deletingNotesTarget = notes },
                         statusBarTopPadding = statusBarTop,
                     )
                 }
@@ -1127,6 +1234,283 @@ fun TerminalScreen() {
                         fileCompressState = activeCompress.copy(pickingTargetDir = false)
                     },
                 )
+            }
+        }
+
+        // 顶层：便签「分组管理」固定半屏面板
+        if (showNotesGroupSheet) {
+            NotesGroupManagerSheet(
+                storeState = notesState,
+                onSelectGroup = { groupId ->
+                    notesState = notesState.copy(selectedGroupId = groupId)
+                    selectedNoteIds = emptySet()
+                },
+                onCreateGroup = { groupName ->
+                    val newGroup = NoteGroup(
+                        id = "grp_${System.currentTimeMillis()}",
+                        name = groupName,
+                        deletable = true,
+                    )
+                    notesState = notesState.copy(
+                        groups = notesState.groups + newGroup,
+                        selectedGroupId = newGroup.id,
+                    )
+                    selectedNoteIds = emptySet()
+                    showFileToast("已新建分组")
+                },
+                onRenameGroup = { groupId, newName ->
+                    notesState = notesState.copy(
+                        groups = notesState.groups.map { g ->
+                            if (g.id == groupId) g.copy(name = newName) else g
+                        },
+                    )
+                    showFileToast("已重命名分组")
+                },
+                onDeleteGroup = { groupId, deleteNotes ->
+                    val remainingGroups = notesState.groups.filterNot { it.id == groupId }
+                    val updatedNotes = if (deleteNotes) {
+                        notesState.notes.filterNot { it.groupId == groupId }
+                    } else {
+                        notesState.notes.map { n ->
+                            if (n.groupId == groupId) n.copy(groupId = NoteGroup.UNGROUPED_ID) else n
+                        }
+                    }
+                    val nextSelected = if (notesState.selectedGroupId == groupId) {
+                        NoteGroup.ALL_ID
+                    } else {
+                        notesState.selectedGroupId
+                    }
+                    notesState = notesState.copy(
+                        groups = remainingGroups,
+                        notes = updatedNotes,
+                        selectedGroupId = nextSelected,
+                    )
+                    selectedNoteIds = emptySet()
+                    showFileToast(if (deleteNotes) "已删除分组及便签" else "已删除分组，便签已保留")
+                },
+                onRequestShowImeWindowMode = setImeAllowShow,
+                onLockImeHidden = setImeLockedHidden,
+                onDismiss = { showNotesGroupSheet = false },
+            )
+        }
+
+        // 顶层：便签「排序与编辑选项」自适应底部面板
+        if (showNotesSortSheet) {
+            NotesSortAndSettingsSheet(
+                sortBy = notesState.sortBy,
+                sortAscending = notesState.sortAscending,
+                editorPrefs = notesState.editorPrefs,
+                onChangeSort = { sortBy, asc ->
+                    notesState = notesState.copy(sortBy = sortBy, sortAscending = asc)
+                },
+                onChangeEditorPrefs = { prefs ->
+                    notesState = notesState.copy(editorPrefs = prefs)
+                },
+                onDismiss = { showNotesSortSheet = false },
+            )
+        }
+
+        // 顶层：便签「新建便签」自适应底部弹窗（创建后立即打开编辑器）
+        if (showCreateNoteSheet) {
+            val targetGroupId = if (notesState.selectedGroupId == NoteGroup.ALL_ID) {
+                NoteGroup.UNGROUPED_ID
+            } else {
+                notesState.selectedGroupId
+            }
+            val existingNamesInGroup = remember(notesState.notes, targetGroupId) {
+                notesState.notes.filter { it.groupId == targetGroupId }.map { it.name }.toSet()
+            }
+            CreateNoteSheet(
+                existingNames = existingNamesInGroup,
+                onRequestShowImeWindowMode = setImeAllowShow,
+                onDismiss = {
+                    showCreateNoteSheet = false
+                    setImeLockedHidden()
+                },
+                onConfirm = { fileName ->
+                    val created = NoteItem(
+                        id = "note_${System.currentTimeMillis()}",
+                        name = fileName,
+                        groupId = targetGroupId,
+                        content = "",
+                        modifiedAtMs = System.currentTimeMillis(),
+                    )
+                    notesState = notesState.copy(notes = listOf(created) + notesState.notes)
+                    showCreateNoteSheet = false
+                    activeEditorTarget = ActiveEditorTarget.NoteDoc(created)
+                },
+            )
+        }
+
+        // 顶层：便签「命名」自适应底部弹窗
+        val activeRenameNote = renamingNoteTarget
+        if (activeRenameNote != null) {
+            val siblingNoteNames = remember(notesState.notes, activeRenameNote) {
+                notesState.notes
+                    .filter { it.groupId == activeRenameNote.groupId && it.id != activeRenameNote.id }
+                    .map { it.name }
+                    .toSet()
+            }
+            RenameNoteSheet(
+                note = activeRenameNote,
+                siblingNames = siblingNoteNames,
+                onRequestShowImeWindowMode = setImeAllowShow,
+                onDismiss = {
+                    renamingNoteTarget = null
+                    setImeLockedHidden()
+                },
+                onConfirm = { newName ->
+                    notesState = notesState.copy(
+                        notes = notesState.notes.map { n ->
+                            if (n.id == activeRenameNote.id) {
+                                n.copy(name = newName, modifiedAtMs = System.currentTimeMillis())
+                            } else {
+                                n
+                            }
+                        },
+                    )
+                    selectedNoteIds = setOf(activeRenameNote.id)
+                    renamingNoteTarget = null
+                    setImeLockedHidden()
+                    showFileToast("已重命名")
+                },
+            )
+        }
+
+        // 顶层：便签「移动到分组」自适应底部弹窗
+        val activeMoveNotes = movingNotesTarget
+        if (activeMoveNotes != null) {
+            MoveNotesGroupSheet(
+                groups = notesState.groups,
+                selectedCount = activeMoveNotes.size,
+                onSelectTargetGroup = { targetGroupId ->
+                    val moveIds = activeMoveNotes.map { it.id }.toSet()
+                    notesState = notesState.copy(
+                        notes = notesState.notes.map { n ->
+                            if (n.id in moveIds) n.copy(groupId = targetGroupId) else n
+                        },
+                    )
+                    selectedNoteIds = emptySet()
+                    movingNotesTarget = null
+                    showFileToast("已移动 ${activeMoveNotes.size} 篇便签")
+                },
+                onDismiss = { movingNotesTarget = null },
+            )
+        }
+
+        // 顶层：便签「删除」自适应底部确认弹窗
+        val activeDeleteNotes = deletingNotesTarget
+        if (activeDeleteNotes != null) {
+            DeleteNotesConfirmSheet(
+                notes = activeDeleteNotes,
+                onDismiss = { deletingNotesTarget = null },
+                onConfirmDelete = {
+                    val delIds = activeDeleteNotes.map { it.id }.toSet()
+                    notesState = notesState.copy(
+                        notes = notesState.notes.filterNot { it.id in delIds },
+                    )
+                    selectedNoteIds = emptySet()
+                    deletingNotesTarget = null
+                    showFileToast("已删除 ${activeDeleteNotes.size} 篇便签")
+                },
+            )
+        }
+
+        // 顶层：便签「导出至文件目录」（直接复用目标目录选择器并写入文件管理器）
+        val activeExportNotes = exportingNotesTarget
+        if (activeExportNotes != null) {
+            val exportNodes = remember(activeExportNotes) {
+                activeExportNotes.map { n ->
+                    FileNode(
+                        id = "export_${n.id}",
+                        name = n.name,
+                        type = FileEntryType.File,
+                        sizeBytes = n.sizeBytes,
+                        sizeText = n.sizeText,
+                        modifiedTime = "刚刚",
+                        content = n.content,
+                    )
+                }
+            }
+            TargetDirectoryPickerSheet(
+                purpose = DirectoryPickerPurpose.Copy,
+                homeRoot = homeTree,
+                sourceParentSegments = listOf("__notes_virtual__"),
+                sourceNodes = exportNodes,
+                onCreateFolderAt = { targetSegments, folderName ->
+                    val folderNode = FileNode(
+                        id = "file_node_${nextFileNodeId++}",
+                        name = folderName,
+                        type = FileEntryType.Folder,
+                        modifiedTime = "刚刚",
+                    )
+                    homeTree = FileToolMockData.addNodeAtPath(homeTree, targetSegments, folderNode)
+                },
+                onConfirmTarget = { targetSegments ->
+                    var updatedTree = homeTree
+                    for (node in exportNodes) {
+                        val freshNode = node.copy(id = "file_node_${nextFileNodeId++}")
+                        updatedTree = FileToolMockData.addNodeAtPath(updatedTree, targetSegments, freshNode)
+                    }
+                    homeTree = updatedTree
+                    selectedNoteIds = emptySet()
+                    exportingNotesTarget = null
+                    showFileToast("已导出 ${exportNodes.size} 篇便签")
+                },
+                onRequestShowImeWindowMode = setImeAllowShow,
+                onLockImeHidden = setImeLockedHidden,
+                onDismiss = { exportingNotesTarget = null },
+            )
+        }
+
+        // 最顶层：文件管理器与便签工具共用的全屏原生代码/文本编辑器
+        val editorTarget = activeEditorTarget
+        if (editorTarget != null) {
+            when (editorTarget) {
+                is ActiveEditorTarget.FileDoc -> {
+                    CodeEditorOverlay(
+                        documentId = "file_${editorTarget.node.id}",
+                        fileName = editorTarget.node.name,
+                        initialContent = editorTarget.node.content,
+                        editorPrefs = notesState.editorPrefs,
+                        onRequestShowImeWindowMode = setImeAllowShow,
+                        onLockImeHidden = setImeLockedHidden,
+                        onSave = { updatedContent ->
+                            homeTree = FileToolMockData.updateFileContentAtPath(
+                                homeRoot = homeTree,
+                                parentHomeSegments = editorTarget.parentHomeSegments,
+                                nodeId = editorTarget.node.id,
+                                newContent = updatedContent,
+                            )
+                        },
+                        onClose = { activeEditorTarget = null },
+                    )
+                }
+                is ActiveEditorTarget.NoteDoc -> {
+                    CodeEditorOverlay(
+                        documentId = "note_${editorTarget.note.id}",
+                        fileName = editorTarget.note.name,
+                        initialContent = editorTarget.note.content,
+                        editorPrefs = notesState.editorPrefs,
+                        onRequestShowImeWindowMode = setImeAllowShow,
+                        onLockImeHidden = setImeLockedHidden,
+                        onSave = { updatedContent ->
+                            notesState = notesState.copy(
+                                notes = notesState.notes.map { n ->
+                                    if (n.id == editorTarget.note.id) {
+                                        n.copy(
+                                            content = updatedContent,
+                                            modifiedAtMs = System.currentTimeMillis(),
+                                        )
+                                    } else {
+                                        n
+                                    }
+                                },
+                            )
+                        },
+                        onClose = { activeEditorTarget = null },
+                    )
+                }
             }
         }
 

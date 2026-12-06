@@ -68,6 +68,7 @@ import com.termux.x.ui.model.FileOperation
 import com.termux.x.ui.model.FileToolMockData
 import com.termux.x.ui.model.FileToolSection
 import com.termux.x.ui.model.FileViewMode
+import com.termux.x.ui.model.ToolsSubTool
 import com.termux.x.ui.theme.LeafGreenDarkColors
 
 // 基于现有 LeafGreenDarkColors 派生的低对比度卡片与分隔层级（不硬编码外部主题色）
@@ -93,6 +94,8 @@ fun FileToolScreen(
     onDirectoryPathChange: (List<String>) -> Unit,
     onProjectPathChange: (List<String>) -> Unit,
     onSelectedIdsChange: (Set<String>) -> Unit,
+    onSelectSubTool: (ToolsSubTool) -> Unit,
+    onOpenFile: (parentHomeSegments: List<String>, node: FileNode) -> Unit,
     onRequestCreateEntry: (isProjectRootOnly: Boolean) -> Unit,
     onFileOperation: (operation: FileOperation, parentHomeSegments: List<String>, selectedNodes: List<FileNode>) -> Unit,
     statusBarTopPadding: Dp,
@@ -252,6 +255,8 @@ fun FileToolScreen(
                             toggleSelectItem(node.id)
                         } else if (node.isDirectory) {
                             enterDirectory(node.name)
+                        } else {
+                            onOpenFile(currentHomeSegments, node)
                         }
                     },
                     onItemLongClick = { node ->
@@ -273,6 +278,8 @@ fun FileToolScreen(
                             toggleSelectItem(node.id)
                         } else if (node.isDirectory) {
                             enterDirectory(node.name)
+                        } else {
+                            onOpenFile(currentHomeSegments, node)
                         }
                     },
                     onItemLongClick = { node ->
@@ -287,7 +294,7 @@ fun FileToolScreen(
             }
         }
 
-        // 底部控制区：选择模式显示控制行 + 双排 8 操作栏；正常模式上方显示导航/新建图标组、下方显示「文件」快捷工具栏
+        // 底部控制区：选择模式显示控制行 + 双排 8 操作栏；正常模式上方显示导航/新建图标组、下方显示「文件 / 便签」快捷工具栏
         if (isSelectionMode) {
             FileSelectionBottomPanel(
                 selectedCount = selectedNodes.size,
@@ -305,6 +312,7 @@ fun FileToolScreen(
         } else {
             FileNormalBottomBar(
                 inSubDirectory = currentSectionSegments.isNotEmpty(),
+                onSelectSubTool = onSelectSubTool,
                 onReturnRootClick = { navigateToRoot() },
                 onReturnUpClick = { navigateUp() },
                 onCreateClick = { onRequestCreateEntry(isProjectRoot) },
@@ -679,19 +687,18 @@ private fun FileNodeGlyph(
 @Composable
 private fun FileNormalBottomBar(
     inSubDirectory: Boolean,
+    onSelectSubTool: (ToolsSubTool) -> Unit,
     onReturnRootClick: () -> Unit,
     onReturnUpClick: () -> Unit,
     onCreateClick: () -> Unit,
 ) {
-    val shortcutShape = remember { RoundedCornerShape(14.dp) }
-
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 2.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // 上层：悬浮于「文件」工具栏之上的快捷图标操作行（从左至右：返回根目录、返回上一级、新建）
+        // 上层：悬浮于工具栏之上的快捷图标操作行（从左至右：返回根目录、返回上一级、新建）
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.End,
@@ -705,41 +712,11 @@ private fun FileNormalBottomBar(
             )
         }
 
-        // 下层：独立工具快捷栏（左侧「文件」快捷入口，预留右侧空间供后续扩展工具）
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(
-                modifier = Modifier
-                    .width(56.dp)
-                    .height(52.dp)
-                    .clip(shortcutShape)
-                    .background(LeafGreenDarkColors.SurfaceContainer)
-                    .border(
-                        width = 1.dp,
-                        color = LeafGreenDarkColors.PrimaryGreen,
-                        shape = shortcutShape,
-                    ),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                FileFolderIcon(
-                    color = LeafGreenDarkColors.CommandHighlight,
-                    modifier = Modifier.size(20.dp),
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "文件",
-                    style = TextStyle(
-                        color = LeafGreenDarkColors.CommandHighlight,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                    ),
-                )
-            }
-        }
+        // 下层：独立工具快捷栏（「文件」「便签」并排一键切换）
+        ToolsShortcutDock(
+            activeSubTool = ToolsSubTool.Files,
+            onSelectSubTool = onSelectSubTool,
+        )
     }
 }
 
