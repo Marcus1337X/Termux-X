@@ -35,19 +35,19 @@ enum class EditorPreviewKind {
 }
 
 /**
- * 叶绿深色主题配套语法配色：低饱和高可读，与主界面视觉完全一致。
+ * One Dark / Tokyo Slate 护眼全谱六色语法高亮：高辨识度、久看不累。
  */
 object EditorSyntaxPalette {
-    val Keyword = Color(0xFFB3DF71)       // 叶绿高亮：关键字
-    val StringLiteral = Color(0xFFE2C58A) // 暖琥珀：字符串
-    val Number = Color(0xFF8CC7B5)        // 薄荷青：数字与布尔常量
-    val Comment = Color(0xFF748072)       // 苔灰绿：注释
-    val TypeOrTag = Color(0xFF9AD17B)     // 嫩草绿：类型名 / HTML标签 / MD标题
-    val Property = Color(0xFFD5E3C2)      // 淡芽白：属性 / 键名
-    val Punctuation = Color(0xFFA6B0A3)   // 灰白：括号与操作符
-    val SearchMatchBg = Color(0x458CB53F) // 普通查找命中背景
-    val SearchActiveBg = Color(0x998CB53F) // 当前查找命中背景
-    val SearchActiveText = Color(0xFF141614)
+    val Keyword = Color(0xFFC678DD)        // 柔紫罗兰：关键字
+    val StringLiteral = Color(0xFF98C379)  // 翠叶绿：字符串
+    val Number = Color(0xFFFF9E64)         // 暖琥珀橙：数字 / 常量 / 行内代码
+    val Comment = Color(0xFF6C768C)        // 灰雾蓝：注释
+    val TypeOrTag = Color(0xFFE5C07B)      // 暖金：类型 / HTML标签 / MD加粗
+    val Property = Color(0xFF7AA2F7)       // 晴空蓝：属性 / 函数 / 链接
+    val Punctuation = Color(0xFF7DCFFF)    // 天青：操作符 / Shell变量
+    val SearchMatchBg = Color(0x457AA2F7)  // 普通查找命中背景
+    val SearchActiveBg = Color(0xCC7AA2F7) // 当前查找命中背景
+    val SearchActiveText = Color(0xFF141820)
 }
 
 object CodeLanguageDetector {

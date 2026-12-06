@@ -88,11 +88,11 @@ import com.termux.x.ui.theme.LeafGreenDarkColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private val SessionIdleBorder = Color(0xFF3E473A)
-private val SessionIdleBg = Color(0xFF191D18)
-private val SessionIdleBadgeBg = Color(0xFF232721)
-private val CloseActionBg = Color(0xFF3B2220)
-private val CloseActionContent = Color(0xFFE3A19B)
+private val SessionIdleBorder = LeafGreenDarkColors.SurfaceBorder
+private val SessionIdleBg = LeafGreenDarkColors.InputBackground
+private val SessionIdleBadgeBg = LeafGreenDarkColors.SurfaceContainer
+private val CloseActionBg = LeafGreenDarkColors.DangerFill
+private val CloseActionContent = LeafGreenDarkColors.DangerAccent
 
 /**
  * 统一半屏弹窗内容高度：保证「会话管理」与「键盘设置」两个半屏弹窗高度、圆角与层次完全一致。
@@ -270,10 +270,10 @@ fun SessionManagerOverlay(
                     translationY = offsetY.value
                 }
                 .clip(sheetShape)
-                .background(LeafGreenDarkColors.TerminalBackground)
+                .background(LeafGreenDarkColors.ElevatedSurface)
                 .border(
                     width = 1.dp,
-                    color = LeafGreenDarkColors.SurfaceContainer,
+                    color = LeafGreenDarkColors.SurfaceBorder,
                     shape = sheetShape,
                 )
                 .nestedScroll(nestedScrollConnection)

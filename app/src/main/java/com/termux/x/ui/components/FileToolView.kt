@@ -72,13 +72,13 @@ import com.termux.x.ui.model.ToolsSubTool
 import com.termux.x.ui.theme.LeafGreenDarkColors
 
 // 基于现有 LeafGreenDarkColors 派生的低对比度卡片与分隔层级（不硬编码外部主题色）
-private val FileCardSurfaceIdle = LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.40f)
-private val FileCardBorderIdle = LeafGreenDarkColors.TextSecondary.copy(alpha = 0.22f)
-private val FileActionDisabledBg = LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.22f)
-private val FileActionDisabledColor = LeafGreenDarkColors.TextSecondary.copy(alpha = 0.34f)
-private val FilePathBarBg = LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.55f)
+private val FileCardSurfaceIdle = LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.50f)
+private val FileCardBorderIdle = LeafGreenDarkColors.SurfaceBorder.copy(alpha = 0.72f)
+private val FileActionDisabledBg = LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.24f)
+private val FileActionDisabledColor = LeafGreenDarkColors.TextSecondary.copy(alpha = 0.36f)
+private val FilePathBarBg = LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.62f)
 private val FileSelectionUncheckedDot = LeafGreenDarkColors.TextSecondary.copy(alpha = 0.50f)
-private val FileDeleteAccent = Color(0xFFE3A19B)
+private val FileDeleteAccent = LeafGreenDarkColors.DangerAccent
 
 /**
  * Termux 文件工具主界面（参考 ui/tool-file/ 全部截图与操作执行规则.txt 还原）。
@@ -423,12 +423,12 @@ fun FilePathBar(
     ) {
         if (section == FileToolSection.Directory) {
             HomeHouseIcon(
-                color = LeafGreenDarkColors.CommandHighlight,
+                color = LeafGreenDarkColors.AccentAmber,
                 modifier = Modifier.size(18.dp),
             )
         } else {
             ProjectFolderIcon(
-                color = LeafGreenDarkColors.CommandHighlight,
+                color = LeafGreenDarkColors.AccentPurple,
                 modifier = Modifier.size(18.dp),
             )
         }
@@ -664,15 +664,15 @@ private fun FileNodeGlyph(
 ) {
     when (type) {
         FileEntryType.Folder -> FileFolderIcon(
-            color = LeafGreenDarkColors.CommandHighlight,
+            color = LeafGreenDarkColors.AccentAmber,
             modifier = modifier,
         )
         FileEntryType.ProjectFolder -> ProjectFolderIcon(
-            color = LeafGreenDarkColors.CommandHighlight,
+            color = LeafGreenDarkColors.AccentPurple,
             modifier = modifier,
         )
         FileEntryType.File -> FileDocumentIcon(
-            color = LeafGreenDarkColors.TextSecondary,
+            color = LeafGreenDarkColors.AccentCyan,
             modifier = modifier,
         )
     }
@@ -783,8 +783,8 @@ private fun FloatingIconActionButton(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val bgColor = if (enabled) LeafGreenDarkColors.SurfaceContainer else UnifiedSheetTokens.DisabledBg
-    val borderColor = if (enabled) LeafGreenDarkColors.PrimaryGreen else UnifiedSheetTokens.SubtleBorder
-    val iconColor = if (enabled) LeafGreenDarkColors.CommandHighlight else UnifiedSheetTokens.DisabledText
+    val borderColor = if (enabled) LeafGreenDarkColors.AccentBlue else UnifiedSheetTokens.SubtleBorder
+    val iconColor = if (enabled) LeafGreenDarkColors.AccentBlue else UnifiedSheetTokens.DisabledText
 
     Box(
         modifier = Modifier

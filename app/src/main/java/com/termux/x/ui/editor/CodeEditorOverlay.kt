@@ -314,7 +314,7 @@ fun CodeEditorOverlay(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(LeafGreenDarkColors.TerminalBackground),
+            .background(LeafGreenDarkColors.EditorBarBackground),
     ) {
         Column(
             modifier = Modifier
@@ -356,13 +356,14 @@ fun CodeEditorOverlay(
                 )
             }
 
-            // 中部主编辑区域（行号槽 + 高亮代码画布，严格同步滚动）
+            // 中部主编辑区域（One Dark 级护眼深石板灰蓝画布 + 略深一级行号槽，严格同步滚动）
             Row(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .background(LeafGreenDarkColors.EditorBackground)
                     .verticalScroll(verticalScroll)
-                    .padding(top = 10.dp, bottom = 220.dp),
+                    .padding(bottom = 220.dp),
             ) {
                 if (editorPrefs.showLineNumbers) {
                     val gutterText = remember(lineCount) {
@@ -377,10 +378,11 @@ fun CodeEditorOverlay(
                     Text(
                         text = gutterText,
                         modifier = Modifier
+                            .background(LeafGreenDarkColors.EditorGutterBackground)
                             .widthIn(min = (digits * 9 + 18).dp)
-                            .padding(start = 8.dp, end = 10.dp),
+                            .padding(start = 8.dp, end = 10.dp, top = 12.dp, bottom = 12.dp),
                         style = TextStyle(
-                            color = LeafGreenDarkColors.TextSecondary.copy(alpha = 0.65f),
+                            color = LeafGreenDarkColors.TextSecondary.copy(alpha = 0.62f),
                             fontFamily = FontFamily.Monospace,
                             fontSize = 13.5.sp,
                             lineHeight = 22.sp,
@@ -391,8 +393,8 @@ fun CodeEditorOverlay(
                     Box(
                         modifier = Modifier
                             .width(1.dp)
-                            .height((lineCount * 22 + 24).dp)
-                            .background(LeafGreenDarkColors.SurfaceContainer),
+                            .height((lineCount * 22 + 36).dp)
+                            .background(LeafGreenDarkColors.SurfaceBorder.copy(alpha = 0.65f)),
                     )
                 }
 
@@ -406,7 +408,7 @@ fun CodeEditorOverlay(
                                 Modifier
                             },
                         )
-                        .padding(horizontal = 12.dp),
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
                 ) {
                     if (fieldValue.text.isEmpty()) {
                         Text(
@@ -826,7 +828,7 @@ private fun EditorBottomActionBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(52.dp)
-                .background(LeafGreenDarkColors.TerminalBackground)
+                .background(LeafGreenDarkColors.EditorBarBackground)
                 .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceEvenly,
@@ -835,6 +837,7 @@ private fun EditorBottomActionBar(
                 label = "查找",
                 enabled = true,
                 highlighted = searchActive,
+                highlightColor = LeafGreenDarkColors.AccentBlue,
                 onClick = onSearchClick,
             ) { color -> SearchLensIcon(color, Modifier.size(18.dp)) }
 
@@ -842,6 +845,7 @@ private fun EditorBottomActionBar(
                 label = "预览",
                 enabled = true,
                 highlighted = previewSupported,
+                highlightColor = LeafGreenDarkColors.AccentCyan,
                 muted = !previewSupported,
                 onClick = onPreviewClick,
             ) { color -> PreviewPlayIcon(color, Modifier.size(18.dp)) }
@@ -862,6 +866,7 @@ private fun EditorBottomActionBar(
                 label = "保存",
                 enabled = isDirty,
                 highlighted = isDirty,
+                highlightColor = LeafGreenDarkColors.AccentGreen,
                 showBadgeDot = isDirty,
                 onClick = onSaveClick,
             ) { color -> SaveDiskIcon(color, Modifier.size(18.dp)) }
@@ -874,6 +879,7 @@ private fun EditorToolButton(
     label: String,
     enabled: Boolean,
     highlighted: Boolean = false,
+    highlightColor: Color = LeafGreenDarkColors.AccentBlue,
     muted: Boolean = false,
     showBadgeDot: Boolean = false,
     onClick: () -> Unit,
@@ -882,7 +888,7 @@ private fun EditorToolButton(
     val interaction = remember { MutableInteractionSource() }
     val contentColor = when {
         !enabled || muted -> UnifiedSheetTokens.DisabledText
-        highlighted -> LeafGreenDarkColors.CommandHighlight
+        highlighted -> highlightColor
         else -> LeafGreenDarkColors.TextPrimary
     }
 
@@ -1103,7 +1109,7 @@ private fun EditorPreviewOverlay(
                     .fillMaxWidth(),
                 factory = { ctx ->
                     WebView(ctx).apply {
-                        setBackgroundColor(AndroidColor.parseColor("#141614"))
+                        setBackgroundColor(AndroidColor.parseColor("#262B35"))
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = false
                         settings.allowFileAccess = false
@@ -1141,8 +1147,8 @@ private fun EditorPreviewOverlay(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(180.dp)
-                        .background(Color(0xFF101310))
-                        .border(1.dp, LeafGreenDarkColors.SurfaceContainer),
+                        .background(LeafGreenDarkColors.EditorBarBackground)
+                        .border(1.dp, LeafGreenDarkColors.SurfaceBorder),
                 ) {
                     Row(
                         modifier = Modifier
@@ -1260,8 +1266,8 @@ private fun buildSandboxedPreviewHtml(kind: EditorPreviewKind, raw: String): Str
               <meta charset="UTF-8" />
               <meta name="viewport" content="width=device-width, initial-scale=1.0" />
               <style>
-                body { margin: 0; padding: 20px; background: #141614; color: #929B90; font-family: monospace; font-size: 13px; }
-                .box { padding: 14px; border-radius: 12px; background: #272C24; border: 1px solid #8CB53F; color: #F5F2E8; }
+                body { margin: 0; padding: 20px; background: #262B35; color: #8C97AE; font-family: monospace; font-size: 13px; }
+                .box { padding: 14px; border-radius: 12px; background: #282E3D; border: 1px solid #7AA2F7; color: #E6EDF7; }
               </style>
               $consoleBridge
             </head>

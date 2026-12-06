@@ -186,23 +186,23 @@ df -h ${'$'}HOME
     body {
       margin: 0;
       padding: 24px;
-      background: #141614;
-      color: #F5F2E8;
+      background: #262B35;
+      color: #E6EDF7;
       font-family: monospace;
     }
     .card {
       padding: 18px;
       border-radius: 14px;
-      background: #272C24;
-      border: 1px solid #8CB53F;
+      background: #282E3D;
+      border: 1px solid #7AA2F7;
     }
     button {
       margin-top: 12px;
       padding: 8px 16px;
       border-radius: 999px;
-      border: 1px solid #8CB53F;
-      background: #141614;
-      color: #B3DF71;
+      border: 1px solid #7AA2F7;
+      background: #1E232D;
+      color: #9ECE6A;
       font-family: monospace;
     }
   </style>

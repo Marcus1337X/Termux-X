@@ -70,11 +70,11 @@ object VirtualKeyboardMetrics {
 }
 
 // 机械键帽立体层级与按压反馈色（严格围绕 Leaf Green Dark 色系，无阴影/渐变/发光）
-private val KeyWellDarkColor = Color(0xFF0A0C0A)
-private val KeyBorderIdleColor = Color(0xFF3E473A)
-private val KeyTopEdgeHighlightColor = Color(0xFF5A6654)
-private val KeyActiveSurfaceColor = Color(0xFF2B3524)
-private val KeyPressedSurfaceColor = Color(0xFF3E522E)
+private val KeyWellDarkColor = LeafGreenDarkColors.KeyWell
+private val KeyBorderIdleColor = LeafGreenDarkColors.KeyBorderIdle
+private val KeyTopEdgeHighlightColor = LeafGreenDarkColors.KeyTopHighlight
+private val KeyActiveSurfaceColor = LeafGreenDarkColors.KeyActiveSurface
+private val KeyPressedSurfaceColor = LeafGreenDarkColors.KeyPressedSurface
 private const val MIN_PRESS_VISUAL_MS = 75L
 
 /**

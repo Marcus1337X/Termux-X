@@ -65,15 +65,15 @@ object UnifiedSheetTokens {
     val InputShape = RoundedCornerShape(12.dp)
     val CardShape = RoundedCornerShape(14.dp)
 
-    val Background = LeafGreenDarkColors.TerminalBackground
-    val Border = LeafGreenDarkColors.SurfaceContainer
-    val SubtleBorder = LeafGreenDarkColors.TextSecondary.copy(alpha = 0.25f)
-    val InnerCardBg = LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.36f)
-    val DisabledBg = LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.32f)
-    val DisabledText = LeafGreenDarkColors.TextSecondary.copy(alpha = 0.42f)
-    val DangerFill = Color(0xFF3B2220)
-    val DangerAccent = Color(0xFFE3A19B)
-    val DangerBorder = Color(0xFFE3A19B).copy(alpha = 0.48f)
+    val Background = LeafGreenDarkColors.ElevatedSurface
+    val Border = LeafGreenDarkColors.SurfaceBorder
+    val SubtleBorder = LeafGreenDarkColors.SurfaceBorder.copy(alpha = 0.72f)
+    val InnerCardBg = LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.52f)
+    val DisabledBg = LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.34f)
+    val DisabledText = LeafGreenDarkColors.TextSecondary.copy(alpha = 0.45f)
+    val DangerFill = LeafGreenDarkColors.DangerFill
+    val DangerAccent = LeafGreenDarkColors.DangerAccent
+    val DangerBorder = LeafGreenDarkColors.DangerBorder
 
     val ActionButtonHeight = 44.dp
     val InputHeight = 48.dp
@@ -279,7 +279,7 @@ fun SheetSingleActionButton(
     }
     val textColor = when {
         !enabled -> UnifiedSheetTokens.DisabledText
-        isPrimary -> LeafGreenDarkColors.CommandHighlight
+        isPrimary -> LeafGreenDarkColors.AccentBlue
         else -> LeafGreenDarkColors.TextSecondary
     }
 
@@ -336,7 +336,7 @@ fun SheetDualActionButtons(
     val confirmText = when {
         !confirmEnabled -> UnifiedSheetTokens.DisabledText
         isDanger -> UnifiedSheetTokens.DangerAccent
-        else -> LeafGreenDarkColors.CommandHighlight
+        else -> LeafGreenDarkColors.AccentBlue
     }
 
     Row(

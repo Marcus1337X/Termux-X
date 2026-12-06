@@ -188,10 +188,11 @@ fun TerminalBottomNavBar(
                     .fillMaxHeight(),
             )
         } else if (activeToolsSubTool == ToolsSubTool.Files) {
-            // 工具·文件页左侧：目录模式胶囊（文字在左，文件夹图标徽章在右）
+            // 工具·文件页左侧：目录模式胶囊（暖琥珀文件夹徽章）
             FileSectionModeCapsule(
                 label = FileToolSection.Directory.title,
                 isSelected = fileSection == FileToolSection.Directory,
+                accentColor = LeafGreenDarkColors.AccentAmber,
                 badgeOnEnd = true,
                 onClick = { onSelectFileSection(FileToolSection.Directory) },
                 modifier = Modifier
@@ -204,10 +205,11 @@ fun TerminalBottomNavBar(
                 )
             }
         } else {
-            // 工具·便签页左侧：分组管理胶囊
+            // 工具·便签页左侧：分组管理胶囊（暖琥珀分组徽章）
             FileSectionModeCapsule(
                 label = formatCompactSessionLabel(noteGroupLabel, 4),
                 isSelected = true,
+                accentColor = LeafGreenDarkColors.AccentAmber,
                 badgeOnEnd = true,
                 onClick = onNoteGroupClick,
                 modifier = Modifier
@@ -241,10 +243,11 @@ fun TerminalBottomNavBar(
                     .fillMaxHeight(),
             )
         } else if (activeToolsSubTool == ToolsSubTool.Files) {
-            // 工具·文件页右侧：项目模式胶囊（代码文件夹图标徽章在左，文字在右）
+            // 工具·文件页右侧：项目模式胶囊（柔靛紫项目徽章）
             FileSectionModeCapsule(
                 label = FileToolSection.Project.title,
                 isSelected = fileSection == FileToolSection.Project,
+                accentColor = LeafGreenDarkColors.AccentPurple,
                 badgeOnEnd = false,
                 onClick = { onSelectFileSection(FileToolSection.Project) },
                 modifier = Modifier
@@ -257,10 +260,11 @@ fun TerminalBottomNavBar(
                 )
             }
         } else {
-            // 工具·便签页右侧：排序与编辑选项胶囊
+            // 工具·便签页右侧：排序与编辑选项胶囊（天青蓝排序徽章）
             FileSectionModeCapsule(
                 label = "排序",
-                isSelected = false,
+                isSelected = true,
+                accentColor = LeafGreenDarkColors.AccentCyan,
                 badgeOnEnd = false,
                 onClick = onNoteSortClick,
                 modifier = Modifier
@@ -283,6 +287,7 @@ fun TerminalBottomNavBar(
 private fun FileSectionModeCapsule(
     label: String,
     isSelected: Boolean,
+    accentColor: Color = LeafGreenDarkColors.AccentBlue,
     badgeOnEnd: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -290,9 +295,9 @@ private fun FileSectionModeCapsule(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val borderColor = if (isSelected) {
-        LeafGreenDarkColors.InputBorder
+        accentColor.copy(alpha = 0.72f)
     } else {
-        LeafGreenDarkColors.TextSecondary.copy(alpha = 0.28f)
+        LeafGreenDarkColors.SurfaceBorder
     }
     val badgeBg = if (isSelected) {
         LeafGreenDarkColors.SurfaceContainer
@@ -300,7 +305,7 @@ private fun FileSectionModeCapsule(
         LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.45f)
     }
     val iconColor = if (isSelected) {
-        LeafGreenDarkColors.CommandHighlight
+        accentColor
     } else {
         LeafGreenDarkColors.TextSecondary
     }
@@ -488,7 +493,7 @@ private fun KeyboardSettingsCapsule(
         contentAlignment = Alignment.Center,
     ) {
         KeyboardSettingsIcon(
-            color = LeafGreenDarkColors.CommandHighlight,
+            color = LeafGreenDarkColors.AccentBlue,
             cutoutBg = LeafGreenDarkColors.InputBackground,
             modifier = Modifier.size(width = 26.dp, height = 20.dp),
         )
@@ -558,7 +563,7 @@ private fun ModeSwitchCapsule(
         ) {
             ToolsGridIcon(
                 color = if (isTools) {
-                    LeafGreenDarkColors.CommandHighlight
+                    LeafGreenDarkColors.AccentBlue
                 } else {
                     LeafGreenDarkColors.TextSecondary
                 },

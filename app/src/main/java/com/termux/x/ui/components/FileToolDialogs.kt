@@ -446,9 +446,9 @@ fun FilePropertiesSheet(
                     contentAlignment = Alignment.Center,
                 ) {
                     when (node.type) {
-                        FileEntryType.Folder -> FileFolderIcon(LeafGreenDarkColors.CommandHighlight, Modifier.size(24.dp))
-                        FileEntryType.ProjectFolder -> ProjectFolderIcon(LeafGreenDarkColors.CommandHighlight, Modifier.size(24.dp))
-                        FileEntryType.File -> FileDocumentIcon(LeafGreenDarkColors.CommandHighlight, Modifier.size(24.dp))
+                        FileEntryType.Folder -> FileFolderIcon(LeafGreenDarkColors.AccentAmber, Modifier.size(24.dp))
+                        FileEntryType.ProjectFolder -> ProjectFolderIcon(LeafGreenDarkColors.AccentPurple, Modifier.size(24.dp))
+                        FileEntryType.File -> FileDocumentIcon(LeafGreenDarkColors.AccentCyan, Modifier.size(24.dp))
                     }
                 }
                 Spacer(modifier = Modifier.width(14.dp))
@@ -1175,10 +1175,10 @@ fun TargetDirectoryPickerSheet(
                                         .fillMaxWidth()
                                         .height(48.dp)
                                         .clip(UnifiedSheetTokens.CardShape)
-                                        .background(LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.55f))
+                                        .background(LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.65f))
                                         .border(
                                             width = 1.dp,
-                                            color = LeafGreenDarkColors.PrimaryGreen.copy(alpha = 0.45f),
+                                            color = LeafGreenDarkColors.AccentPurple.copy(alpha = 0.55f),
                                             shape = UnifiedSheetTokens.CardShape,
                                         )
                                         .clickable(pinnedInteraction, null, enabled = !isExecuting) {
@@ -1188,7 +1188,7 @@ fun TargetDirectoryPickerSheet(
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     ProjectFolderIcon(
-                                        color = LeafGreenDarkColors.CommandHighlight,
+                                        color = LeafGreenDarkColors.AccentPurple,
                                         modifier = Modifier.size(20.dp),
                                     )
                                     Spacer(modifier = Modifier.width(12.dp))
@@ -1206,7 +1206,7 @@ fun TargetDirectoryPickerSheet(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     ChevronRightSmallIcon(
-                                        color = LeafGreenDarkColors.CommandHighlight,
+                                        color = LeafGreenDarkColors.AccentPurple,
                                         modifier = Modifier.size(15.dp),
                                     )
                                 }
@@ -1232,12 +1232,12 @@ fun TargetDirectoryPickerSheet(
                             ) {
                                 if (dirNode.type == FileEntryType.ProjectFolder) {
                                     ProjectFolderIcon(
-                                        color = LeafGreenDarkColors.CommandHighlight,
+                                        color = LeafGreenDarkColors.AccentPurple,
                                         modifier = Modifier.size(20.dp),
                                     )
                                 } else {
                                     FileFolderIcon(
-                                        color = LeafGreenDarkColors.CommandHighlight,
+                                        color = LeafGreenDarkColors.AccentAmber,
                                         modifier = Modifier.size(20.dp),
                                     )
                                 }

@@ -211,7 +211,7 @@ repositories {
                                 id = "proj_design_tokens",
                                 name = "tokens.md",
                                 modifiedTime = "2026-12-05 20:18",
-                                content = "# Leaf Green Dark\n\n- Background: `#141614`\n- Surface: `#272C24`\n- Primary: `#8CB53F`\n- Highlight: `#B3DF71`",
+                                content = "# Tokyo Slate Theme\n\n- Canvas: `#1A1E26`\n- Editor: `#262B35`\n- Accent Blue: `#7AA2F7`\n- Terminal Green: `#9ECE6A`",
                             ),
                             mockTextFile(
                                 id = "proj_design_spec",

@@ -93,12 +93,12 @@ import com.termux.x.ui.model.ToolsSubTool
 import com.termux.x.ui.theme.LeafGreenDarkColors
 import kotlinx.coroutines.launch
 
-private val NoteCardBgIdle = LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.40f)
-private val NoteCardBorderIdle = LeafGreenDarkColors.TextSecondary.copy(alpha = 0.22f)
-private val NoteSearchBg = LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.52f)
+private val NoteCardBgIdle = LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.50f)
+private val NoteCardBorderIdle = LeafGreenDarkColors.SurfaceBorder.copy(alpha = 0.72f)
+private val NoteSearchBg = LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.62f)
 
 /**
- * 「工具」页共用底部独立工具快捷栏：左侧并排「文件」「便签」入口，统一样式一键切换。
+ * 「工具」页共用底部独立工具快捷栏：左侧并排「文件」「便签」入口，专属语义色一键切换。
  */
 @Composable
 fun ToolsShortcutDock(
@@ -114,6 +114,7 @@ fun ToolsShortcutDock(
         ToolDockItemCard(
             label = ToolsSubTool.Files.title,
             selected = activeSubTool == ToolsSubTool.Files,
+            accentColor = LeafGreenDarkColors.AccentAmber,
             onClick = { onSelectSubTool(ToolsSubTool.Files) },
         ) { color ->
             FileFolderIcon(color = color, modifier = Modifier.size(20.dp))
@@ -122,6 +123,7 @@ fun ToolsShortcutDock(
         ToolDockItemCard(
             label = ToolsSubTool.Notes.title,
             selected = activeSubTool == ToolsSubTool.Notes,
+            accentColor = LeafGreenDarkColors.AccentCyan,
             onClick = { onSelectSubTool(ToolsSubTool.Notes) },
         ) { color ->
             NotesPadIcon(color = color, modifier = Modifier.size(20.dp))
@@ -133,14 +135,15 @@ fun ToolsShortcutDock(
 private fun ToolDockItemCard(
     label: String,
     selected: Boolean,
+    accentColor: Color,
     onClick: () -> Unit,
     icon: @Composable (Color) -> Unit,
 ) {
     val shape = remember { RoundedCornerShape(14.dp) }
     val interaction = remember { MutableInteractionSource() }
     val bgColor = if (selected) LeafGreenDarkColors.SurfaceContainer else NoteCardBgIdle
-    val borderColor = if (selected) LeafGreenDarkColors.PrimaryGreen else NoteCardBorderIdle
-    val contentColor = if (selected) LeafGreenDarkColors.CommandHighlight else LeafGreenDarkColors.TextSecondary
+    val borderColor = if (selected) accentColor.copy(alpha = 0.78f) else NoteCardBorderIdle
+    val contentColor = if (selected) accentColor else LeafGreenDarkColors.TextSecondary
 
     Column(
         modifier = Modifier
@@ -439,7 +442,7 @@ fun NotesToolScreen(
                                 modifier = Modifier.width(34.dp),
                             ) {
                                 FileDocumentIcon(
-                                    color = LeafGreenDarkColors.CommandHighlight,
+                                    color = LeafGreenDarkColors.AccentCyan,
                                     modifier = Modifier.size(21.dp),
                                 )
                                 if (note.extension.isNotEmpty()) {
@@ -484,7 +487,7 @@ fun NotesToolScreen(
                                                 .background(LeafGreenDarkColors.SurfaceContainer)
                                                 .border(
                                                     0.8.dp,
-                                                    LeafGreenDarkColors.PrimaryGreen.copy(alpha = 0.45f),
+                                                    LeafGreenDarkColors.AccentPurple.copy(alpha = 0.55f),
                                                     CircleShape,
                                                 )
                                                 .padding(horizontal = 6.dp, vertical = 2.dp),
@@ -492,7 +495,7 @@ fun NotesToolScreen(
                                             Text(
                                                 text = groupBadge,
                                                 style = TextStyle(
-                                                    color = LeafGreenDarkColors.CommandHighlight,
+                                                    color = LeafGreenDarkColors.AccentPurple,
                                                     fontFamily = FontFamily.Monospace,
                                                     fontSize = 9.5.sp,
                                                     platformStyle = PlatformTextStyle(includeFontPadding = false),

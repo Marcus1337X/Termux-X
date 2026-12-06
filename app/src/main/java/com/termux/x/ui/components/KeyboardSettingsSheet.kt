@@ -71,10 +71,10 @@ import com.termux.x.ui.model.VirtualKeyboardConfig
 import com.termux.x.ui.theme.LeafGreenDarkColors
 import kotlinx.coroutines.launch
 
-private val SheetPreviewWellBg = Color(0xFF0C0E0C)
-private val SheetTrackBg = Color(0xFF1B1F19)
-private val SheetChipIdleBg = Color(0xFF1D221B)
-private val SheetKeyBorderIdle = Color(0xFF3E473A)
+private val SheetPreviewWellBg = LeafGreenDarkColors.KeyWell
+private val SheetTrackBg = LeafGreenDarkColors.InputBackground
+private val SheetChipIdleBg = LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.55f)
+private val SheetKeyBorderIdle = LeafGreenDarkColors.SurfaceBorder
 
 /**
  * 主窗口内覆盖式半屏底部弹窗「键盘设置」（复刻 IMG_20261205_182024.jpg 与 IMG_20261205_182110.jpg）：
@@ -218,10 +218,10 @@ fun KeyboardSettingsOverlay(
                     translationY = offsetY.value
                 }
                 .clip(sheetShape)
-                .background(LeafGreenDarkColors.TerminalBackground)
+                .background(LeafGreenDarkColors.ElevatedSurface)
                 .border(
                     width = 1.dp,
-                    color = LeafGreenDarkColors.SurfaceContainer,
+                    color = LeafGreenDarkColors.SurfaceBorder,
                     shape = sheetShape,
                 )
                 .nestedScroll(nestedScrollConnection)
