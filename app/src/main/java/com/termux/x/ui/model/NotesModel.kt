@@ -62,8 +62,8 @@ data class NoteItem(
 
 @Immutable
 data class EditorPreferences(
-    val fontSizeSp: Float = 13f,
-    val lineHeightMultiplier: Float = 1.65f,
+    val fontSizeSp: Float = 12f,
+    val lineHeightMultiplier: Float = 2.0f,
     val tabSize: Int = 2,
     val softTab: Boolean = true,
     val showLineNumbers: Boolean = true,
@@ -294,9 +294,20 @@ object NotesLocalStorage {
             val sortAscending = root.optBoolean("sortAscending", false)
             val prefsObj = root.optJSONObject("editorPrefs")
             val editorPrefs = if (prefsObj != null) {
+                val prefsVer = prefsObj.optInt("prefsVersion", 1)
+                val fontSizeVal = if (prefsVer < 2) {
+                    12f
+                } else {
+                    prefsObj.optDouble("fontSizeSp", 12.0).toFloat().coerceIn(10f, 20f)
+                }
+                val lineHeightVal = if (prefsVer < 2) {
+                    2.0f
+                } else {
+                    prefsObj.optDouble("lineHeightMultiplier", 2.0).toFloat().coerceIn(1.3f, 2.4f)
+                }
                 EditorPreferences(
-                    fontSizeSp = prefsObj.optDouble("fontSizeSp", 13.0).toFloat().coerceIn(11f, 20f),
-                    lineHeightMultiplier = prefsObj.optDouble("lineHeightMultiplier", 1.65).toFloat().coerceIn(1.3f, 2.2f),
+                    fontSizeSp = fontSizeVal,
+                    lineHeightMultiplier = lineHeightVal,
                     tabSize = prefsObj.optInt("tabSize", 2).coerceIn(1, 8),
                     softTab = prefsObj.optBoolean("softTab", true),
                     showLineNumbers = prefsObj.optBoolean("showLineNumbers", true),
@@ -332,6 +343,7 @@ object NotesLocalStorage {
                 put(
                     "editorPrefs",
                     JSONObject().apply {
+                        put("prefsVersion", 2)
                         put("fontSizeSp", state.editorPrefs.fontSizeSp.toDouble())
                         put("lineHeightMultiplier", state.editorPrefs.lineHeightMultiplier.toDouble())
                         put("tabSize", state.editorPrefs.tabSize)

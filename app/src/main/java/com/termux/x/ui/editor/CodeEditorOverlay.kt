@@ -2,6 +2,8 @@ package com.termux.x.ui.editor
 
 import android.annotation.SuppressLint
 import android.graphics.Color as AndroidColor
+import android.graphics.Paint as AndroidPaint
+import android.graphics.Typeface as AndroidTypeface
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
@@ -84,6 +86,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -92,13 +96,11 @@ import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -185,7 +187,7 @@ fun CodeEditorOverlay(
     val searchFocusRequester = remember { FocusRequester() }
     val lifecycleOwner = LocalLifecycleOwner.current
     val density = LocalDensity.current
-    val textMeasurer = rememberTextMeasurer()
+    val syntaxBaseCache = remember(documentId) { SyntaxHighlightBaseCache() }
 
     LaunchedEffect(Unit) {
         onRequestShowImeWindowMode()
@@ -250,6 +252,7 @@ fun CodeEditorOverlay(
     }
 
     val visualTransformation = remember(
+        syntaxBaseCache,
         language,
         editorPrefs.rainbowBrackets,
         searchMatches,
@@ -258,6 +261,7 @@ fun CodeEditorOverlay(
         selectionMatches,
     ) {
         CachedSyntaxVisualTransformation(
+            baseCache = syntaxBaseCache,
             language = language,
             rainbowBrackets = editorPrefs.rainbowBrackets,
             searchMatches = searchMatches,
@@ -532,8 +536,12 @@ fun CodeEditorOverlay(
         }
     }
 
-    val fontSizeSp = editorPrefs.fontSizeSp.coerceIn(11f, 20f).sp
-    val lineHeightSp = (editorPrefs.fontSizeSp.coerceIn(11f, 20f) * editorPrefs.lineHeightMultiplier.coerceIn(1.3f, 2.2f)).sp
+    // 严格照抄 Lightnote/Acode 排版度量：CSS 12px = 12dp（不受系统 fontScale 放大影响），行高默认 2.0×
+    val fontSizeDp = editorPrefs.fontSizeSp.coerceIn(10f, 20f)
+    val lineHeightMultiplier = editorPrefs.lineHeightMultiplier.coerceIn(1.3f, 2.4f)
+    val fontSizePx = with(density) { fontSizeDp.dp.toPx() }
+    val fontSizeSp = with(density) { fontSizeDp.dp.toSp() }
+    val lineHeightSp = with(density) { (fontSizeDp * lineHeightMultiplier).dp.toSp() }
 
     val editorTextStyle = remember(fontSizeSp, lineHeightSp) {
         TextStyle(
@@ -544,25 +552,26 @@ fun CodeEditorOverlay(
             platformStyle = PlatformTextStyle(includeFontPadding = false),
         )
     }
-    val gutterTextStyle = remember(fontSizeSp, lineHeightSp) {
-        TextStyle(
-            color = LeafGreenDarkColors.TextMuted,
-            fontFamily = FontFamily.Monospace,
-            fontSize = (fontSizeSp.value * 0.90f).sp,
-            lineHeight = lineHeightSp,
-            platformStyle = PlatformTextStyle(includeFontPadding = false),
-        )
+
+    // 预分配原生 Android Paint 绘制行号：零对象分配、滚动零卡顿
+    val gutterPaint = remember(fontSizePx) {
+        AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+            typeface = AndroidTypeface.MONOSPACE
+            textSize = fontSizePx
+            color = LeafGreenDarkColors.TextMuted.toArgb()
+            textAlign = AndroidPaint.Align.RIGHT
+        }
     }
-    val gutterActiveTextStyle = remember(fontSizeSp, lineHeightSp) {
-        TextStyle(
-            color = LeafGreenDarkColors.TextPrimary,
-            fontFamily = FontFamily.Monospace,
-            fontSize = (fontSizeSp.value * 0.90f).sp,
-            lineHeight = lineHeightSp,
-            fontWeight = FontWeight.SemiBold,
-            platformStyle = PlatformTextStyle(includeFontPadding = false),
-        )
+    val gutterActivePaint = remember(fontSizePx) {
+        AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+            typeface = AndroidTypeface.create(AndroidTypeface.MONOSPACE, AndroidTypeface.BOLD)
+            textSize = fontSizePx
+            color = LeafGreenDarkColors.TextPrimary.toArgb()
+            textAlign = AndroidPaint.Align.RIGHT
+        }
     }
+    val gutterDigitWidthPx = remember(gutterPaint) { gutterPaint.measureText("0").coerceAtLeast(1f) }
+    val gutterFontMetrics = remember(gutterPaint) { gutterPaint.fontMetrics }
 
     Box(
         modifier = Modifier
@@ -601,15 +610,22 @@ fun CodeEditorOverlay(
                 val viewportHeightDp = maxHeight
                 val viewportHeightPx = with(density) { viewportHeightDp.toPx() }
                 val scrollPastEndDp = (viewportHeightDp * 0.5f).coerceAtLeast(120.dp)
-                val topPaddingDp = 10.dp
+                // 原版 CodeMirror .cm-content { padding: 4px 0 }
+                val topPaddingDp = 4.dp
                 val topPaddingPx = with(density) { topPaddingDp.toPx() }
                 val topMarginPx = with(density) { 16.dp.toPx() }
                 val bottomMarginPx = with(density) { 24.dp.toPx() }
 
+                // 原版 CodeMirror 行号槽：padding: 0 3px 0 5px, min-width: 20px；折叠槽 10px 紧凑窄条
                 val showGutter = editorPrefs.showLineNumbers || editorPrefs.codeFolding
-                val maxLineDigits = totalRealLineCount.toString().length.coerceAtLeast(2)
-                val lineNumColWidthDp = if (editorPrefs.showLineNumbers) (maxLineDigits * 8 + 14).dp else 0.dp
-                val foldColWidthDp = if (editorPrefs.codeFolding) 16.dp else 0.dp
+                val maxLineDigits = totalRealLineCount.toString().length.coerceAtLeast(1)
+                val lineNumColWidthDp = if (editorPrefs.showLineNumbers) {
+                    val exactDigitsDp = with(density) { (maxLineDigits * gutterDigitWidthPx).toDp() }
+                    (exactDigitsDp + 8.dp).coerceAtLeast(20.dp)
+                } else {
+                    0.dp
+                }
+                val foldColWidthDp = if (editorPrefs.codeFolding) 10.dp else 0.dp
                 val gutterWidthDp = if (showGutter) lineNumColWidthDp + foldColWidthDp else 0.dp
                 val dividerWidthDp = if (showGutter) 1.dp else 0.dp
                 val codeAreaWidthDp = (viewportWidthDp - gutterWidthDp - dividerWidthDp).coerceAtLeast(180.dp)
@@ -663,7 +679,7 @@ fun CodeEditorOverlay(
                     if (showGutter) {
                         val lineNumWidthPx = with(density) { lineNumColWidthDp.toPx() }
                         val foldColWidthPx = with(density) { foldColWidthDp.toPx() }
-                        val numberRightPadPx = with(density) { 4.dp.toPx() }
+                        val numberRightPadPx = with(density) { 3.dp.toPx() }
 
                         Canvas(
                             modifier = Modifier
@@ -741,16 +757,14 @@ fun CodeEditorOverlay(
                                 val isActiveLine = i == activeDisplayedLineIdx
                                 if (editorPrefs.showLineNumbers) {
                                     val numStr = realLineNumbers.getOrElse(i) { i + 1 }.toString()
-                                    val measured = textMeasurer.measure(
-                                        text = numStr,
-                                        style = if (isActiveLine) gutterActiveTextStyle else gutterTextStyle,
-                                        maxLines = 1,
-                                    )
-                                    val xPos = (lineNumWidthPx - numberRightPadPx - measured.size.width).coerceAtLeast(2f)
-                                    val yPos = lineTop + ((lineBottom - lineTop) - measured.size.height) * 0.5f
-                                    drawText(
-                                        textLayoutResult = measured,
-                                        topLeft = Offset(xPos, yPos),
+                                    val paint = if (isActiveLine) gutterActivePaint else gutterPaint
+                                    val centerY = (lineTop + lineBottom) * 0.5f
+                                    val baselineY = centerY - (gutterFontMetrics.ascent + gutterFontMetrics.descent) * 0.5f
+                                    drawContext.canvas.nativeCanvas.drawText(
+                                        numStr,
+                                        lineNumWidthPx - numberRightPadPx,
+                                        baselineY,
+                                        paint,
                                     )
                                 }
 
@@ -760,7 +774,7 @@ fun CodeEditorOverlay(
                                     if (isFolded || isFoldable) {
                                         val cx = lineNumWidthPx + foldColWidthPx * 0.45f
                                         val cy = (lineTop + lineBottom) * 0.5f
-                                        val r = 3.2.dp.toPx()
+                                        val r = 2.6.dp.toPx()
                                         val chevronPath = Path().apply {
                                             if (isFolded) {
                                                 moveTo(cx - r * 0.5f, cy - r)
@@ -776,7 +790,7 @@ fun CodeEditorOverlay(
                                             path = chevronPath,
                                             color = if (isFolded) LeafGreenDarkColors.AccentPurple else LeafGreenDarkColors.TextMuted,
                                             style = Stroke(
-                                                width = 1.4.dp.toPx(),
+                                                width = 1.2.dp.toPx(),
                                                 cap = StrokeCap.Round,
                                                 join = StrokeJoin.Round,
                                             ),
@@ -827,8 +841,8 @@ fun CodeEditorOverlay(
                                 onClick = { focusEditorAtEnd() },
                             )
                             .padding(
-                                start = 8.dp,
-                                end = if (editorPrefs.wordWrap) 8.dp else 54.dp,
+                                start = 6.dp,
+                                end = if (editorPrefs.wordWrap) 2.dp else 52.dp,
                                 top = topPaddingDp,
                                 bottom = scrollPastEndDp,
                             ),
@@ -852,7 +866,7 @@ fun CodeEditorOverlay(
                                             .defaultMinSize(minHeight = viewportHeightDp)
                                     } else {
                                         Modifier.defaultMinSize(
-                                            minWidth = (codeAreaWidthDp - 62.dp).coerceAtLeast(160.dp),
+                                            minWidth = (codeAreaWidthDp - 58.dp).coerceAtLeast(160.dp),
                                             minHeight = viewportHeightDp,
                                         )
                                     },
@@ -1616,24 +1630,24 @@ private fun EditorLiveSettingsSheet(
         ) {
             EditorOptionStepperRow(
                 label = "字号",
-                valueText = "${prefs.fontSizeSp.roundToInt()} sp",
-                canDecrease = prefs.fontSizeSp > 11f,
+                valueText = "${prefs.fontSizeSp.roundToInt()} px",
+                canDecrease = prefs.fontSizeSp > 10f,
                 canIncrease = prefs.fontSizeSp < 20f,
-                onDecrease = { onUpdate(prefs.copy(fontSizeSp = (prefs.fontSizeSp - 1f).coerceAtLeast(11f))) },
+                onDecrease = { onUpdate(prefs.copy(fontSizeSp = (prefs.fontSizeSp - 1f).coerceAtLeast(10f))) },
                 onIncrease = { onUpdate(prefs.copy(fontSizeSp = (prefs.fontSizeSp + 1f).coerceAtMost(20f))) },
             )
             EditorOptionStepperRow(
                 label = "行高倍率",
                 valueText = String.format(java.util.Locale.US, "%.2f×", prefs.lineHeightMultiplier),
                 canDecrease = prefs.lineHeightMultiplier > 1.31f,
-                canIncrease = prefs.lineHeightMultiplier < 2.19f,
+                canIncrease = prefs.lineHeightMultiplier < 2.39f,
                 onDecrease = {
                     val next = ((prefs.lineHeightMultiplier - 0.1f) * 100f).roundToInt() / 100f
                     onUpdate(prefs.copy(lineHeightMultiplier = next.coerceAtLeast(1.3f)))
                 },
                 onIncrease = {
                     val next = ((prefs.lineHeightMultiplier + 0.1f) * 100f).roundToInt() / 100f
-                    onUpdate(prefs.copy(lineHeightMultiplier = next.coerceAtMost(2.2f)))
+                    onUpdate(prefs.copy(lineHeightMultiplier = next.coerceAtMost(2.4f)))
                 },
             )
             EditorSegmentedChoiceRow(

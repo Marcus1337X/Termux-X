@@ -821,11 +821,44 @@ object CodeSyntaxHighlighter {
 }
 
 /**
+ * 持久化跨重组的基础词法高亮缓存：
+ * 即使光标移动导致括号配对/搜索高亮重建 VisualTransformation，基础语法高亮绝不丢缓存重算。
+ */
+class SyntaxHighlightBaseCache {
+    private var lastText: String? = null
+    private var lastLanguage: CodeLanguage? = null
+    private var lastRainbow: Boolean = false
+    private var lastAnnotated: AnnotatedString? = null
+
+    fun getOrCompute(
+        text: String,
+        language: CodeLanguage,
+        rainbowBrackets: Boolean,
+    ): AnnotatedString {
+        val cached = lastAnnotated
+        if (cached != null && lastText == text && lastLanguage == language && lastRainbow == rainbowBrackets) {
+            return cached
+        }
+        return CodeSyntaxHighlighter.highlightBase(
+            text = text,
+            language = language,
+            rainbowBrackets = rainbowBrackets,
+        ).also {
+            lastText = text
+            lastLanguage = language
+            lastRainbow = rainbowBrackets
+            lastAnnotated = it
+        }
+    }
+}
+
+/**
  * 两级缓存的语法高亮 VisualTransformation：
- * - 第一级：基础语法 + 彩虹括号，仅在文本内容、语言或彩虹括号开关改变时重算；
+ * - 第一级：共享 SyntaxHighlightBaseCache，仅在文本内容、语言或彩虹括号开关改变时重算；
  * - 第二级：搜索命中 / 括号配对 / 同词高亮，以 O(k) 叠加，光标移动零词法扫描开销。
  */
 class CachedSyntaxVisualTransformation(
+    private val baseCache: SyntaxHighlightBaseCache,
     private val language: CodeLanguage,
     private val rainbowBrackets: Boolean,
     private val searchMatches: List<IntRange>,
@@ -833,8 +866,6 @@ class CachedSyntaxVisualTransformation(
     private val matchedBrackets: Pair<Int, Int>?,
     private val selectionMatches: List<IntRange>,
 ) : VisualTransformation {
-    private var lastBaseText: String? = null
-    private var lastBaseAnnotated: AnnotatedString? = null
     private var lastFinalText: String? = null
     private var lastFinalResult: TransformedText? = null
 
@@ -844,18 +875,11 @@ class CachedSyntaxVisualTransformation(
         if (cachedFinal != null && lastFinalText == raw) {
             return cachedFinal
         }
-        val base = if (lastBaseText == raw && lastBaseAnnotated != null) {
-            lastBaseAnnotated!!
-        } else {
-            CodeSyntaxHighlighter.highlightBase(
-                text = raw,
-                language = language,
-                rainbowBrackets = rainbowBrackets,
-            ).also {
-                lastBaseText = raw
-                lastBaseAnnotated = it
-            }
-        }
+        val base = baseCache.getOrCompute(
+            text = raw,
+            language = language,
+            rainbowBrackets = rainbowBrackets,
+        )
         val decorated = CodeSyntaxHighlighter.overlayDecorations(
             base = base,
             searchMatches = searchMatches,

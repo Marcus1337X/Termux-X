@@ -6,7 +6,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -49,16 +48,12 @@ fun FileFolderIcon(
         }
         drawPath(path = backPath, color = backColor)
 
-        // 前盖立体圆角面板（垂直渐层）
+        // 前盖立体圆角面板（双层纯色 + 顶部高光折痕，零 Shader 分配）
         val frontTopY = h * 0.33f
         val frontHeight = h * 0.53f
         val frontRadius = CornerRadius(w * 0.12f, w * 0.12f)
         drawRoundRect(
-            brush = Brush.verticalGradient(
-                colors = listOf(frontTop, frontBottom),
-                startY = frontTopY,
-                endY = frontTopY + frontHeight,
-            ),
+            color = color,
             topLeft = Offset(w * 0.08f, frontTopY),
             size = Size(w * 0.84f, frontHeight),
             cornerRadius = frontRadius,
@@ -107,11 +102,7 @@ fun ProjectFolderIcon(
         val frontTopY = h * 0.33f
         val frontHeight = h * 0.53f
         drawRoundRect(
-            brush = Brush.verticalGradient(
-                colors = listOf(frontTop, frontBottom),
-                startY = frontTopY,
-                endY = frontTopY + frontHeight,
-            ),
+            color = color,
             topLeft = Offset(w * 0.08f, frontTopY),
             size = Size(w * 0.84f, frontHeight),
             cornerRadius = CornerRadius(w * 0.12f, w * 0.12f),
@@ -180,7 +171,7 @@ fun FileDocumentIcon(
         }
         drawPath(
             path = bodyPath,
-            brush = Brush.verticalGradient(listOf(paperTop, paperBottom)),
+            color = paperTop,
         )
 
         // 右上折页三角形
@@ -229,7 +220,7 @@ fun HomeHouseIcon(
         }
         drawPath(
             path = housePath,
-            brush = Brush.verticalGradient(listOf(roofTop, wallBottom)),
+            color = color,
         )
 
         // 立体拱门镂空
@@ -256,13 +247,12 @@ fun GridToggleIcon(
         val pad = w * 0.10f
         val cell = (w - pad * 2f - gap) / 2f
         val radius = CornerRadius(w * 0.12f, w * 0.12f)
-        val topBrush = Brush.verticalGradient(listOf(color.lighten(0.12f), color.darken(0.08f)))
         val second = pad + cell + gap
 
-        drawRoundRect(brush = topBrush, topLeft = Offset(pad, pad), size = Size(cell, cell), cornerRadius = radius)
-        drawRoundRect(brush = topBrush, topLeft = Offset(second, pad), size = Size(cell, cell), cornerRadius = radius)
-        drawRoundRect(brush = topBrush, topLeft = Offset(pad, second), size = Size(cell, cell), cornerRadius = radius)
-        drawRoundRect(brush = topBrush, topLeft = Offset(second, second), size = Size(cell, cell), cornerRadius = radius)
+        drawRoundRect(color = color, topLeft = Offset(pad, pad), size = Size(cell, cell), cornerRadius = radius)
+        drawRoundRect(color = color, topLeft = Offset(second, pad), size = Size(cell, cell), cornerRadius = radius)
+        drawRoundRect(color = color, topLeft = Offset(pad, second), size = Size(cell, cell), cornerRadius = radius)
+        drawRoundRect(color = color, topLeft = Offset(second, second), size = Size(cell, cell), cornerRadius = radius)
     }
 }
 
@@ -419,7 +409,7 @@ fun SelectionCircleIndicator(
         val center = Offset(size.width / 2f, size.height / 2f)
         if (isSelected) {
             drawCircle(
-                brush = Brush.verticalGradient(listOf(selectedFill.lighten(0.14f), selectedFill.darken(0.08f))),
+                color = selectedFill,
                 radius = r,
                 center = center,
             )
