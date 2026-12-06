@@ -191,10 +191,10 @@ fun CodeEditorOverlay(
     }
 
     // 轻量本地词汇补全（仅在输入 2+ 字符词缀时计算）
-    val completionResult by remember(fieldValue, language, editorPrefs.wordCompletion) {
+    val completionResult: Pair<String, List<String>> by remember(fieldValue, language, editorPrefs.wordCompletion) {
         derivedStateOf {
             if (!editorPrefs.wordCompletion) {
-                "" to emptyList()
+                "" to emptyList<String>()
             } else {
                 EditorSmartInput.computeLocalCompletions(fieldValue, language)
             }
@@ -420,12 +420,17 @@ fun CodeEditorOverlay(
                         value = fieldValue,
                         onValueChange = ::applyTextChange,
                         modifier = Modifier
-                            .fillMaxWidth()
+                            .then(
+                                if (editorPrefs.wordWrap) {
+                                    Modifier.fillMaxWidth()
+                                } else {
+                                    Modifier.widthIn(min = 340.dp)
+                                },
+                            )
                             .focusRequester(editorFocusRequester),
                         textStyle = editorTextStyle,
                         cursorBrush = SolidColor(LeafGreenDarkColors.InputCursor),
                         visualTransformation = visualTransformation,
-                        softWrap = editorPrefs.wordWrap,
                     )
                 }
             }
