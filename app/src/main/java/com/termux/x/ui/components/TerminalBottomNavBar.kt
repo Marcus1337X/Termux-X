@@ -294,15 +294,10 @@ private fun FileSectionModeCapsule(
     badgeIcon: @Composable (Color) -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    val borderColor = if (isSelected) {
-        accentColor.copy(alpha = 0.72f)
-    } else {
-        LeafGreenDarkColors.SurfaceBorder
-    }
     val badgeBg = if (isSelected) {
-        LeafGreenDarkColors.SurfaceContainer
+        accentColor.copy(alpha = 0.18f)
     } else {
-        LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.45f)
+        Color.White.copy(alpha = 0.05f)
     }
     val iconColor = if (isSelected) {
         accentColor
@@ -317,22 +312,26 @@ private fun FileSectionModeCapsule(
 
     Row(
         modifier = modifier
-            .clip(CircleShape)
-            .background(LeafGreenDarkColors.InputBackground)
-            .border(width = 1.dp, color = borderColor, shape = CircleShape)
+            .tactileSurface(
+                shape = CircleShape,
+                topColor = if (isSelected) Color(0xFF353B47) else Color(0xFF2B303A),
+                bottomColor = if (isSelected) Color(0xFF2A2F39) else Color(0xFF242830),
+                rimTopColor = if (isSelected) Color.White.copy(alpha = 0.22f) else LeafGreenDarkColors.SpecularTopRim,
+                elevation = if (isSelected) 6.dp else 3.dp,
+            )
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = onClick,
             )
-            .padding(1.dp),
+            .padding(3.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (!badgeOnEnd) {
             Box(
                 modifier = Modifier
                     .fillMaxHeight()
-                    .width(44.dp)
+                    .width(40.dp)
                     .clip(CircleShape)
                     .background(badgeBg),
                 contentAlignment = Alignment.Center,
@@ -352,9 +351,9 @@ private fun FileSectionModeCapsule(
                 text = label,
                 style = TextStyle(
                     color = textColor,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = LeafGreenDarkColors.UiFontFamily,
                     fontSize = 13.sp,
-                    fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                     platformStyle = PlatformTextStyle(includeFontPadding = false),
                 ),
                 maxLines = 1,
@@ -366,7 +365,7 @@ private fun FileSectionModeCapsule(
             Box(
                 modifier = Modifier
                     .fillMaxHeight()
-                    .width(44.dp)
+                    .width(40.dp)
                     .clip(CircleShape)
                     .background(badgeBg),
                 contentAlignment = Alignment.Center,
@@ -409,15 +408,18 @@ private fun SessionCapsule(
 
     Row(
         modifier = modifier
-            .clip(CircleShape)
-            .background(LeafGreenDarkColors.InputBackground)
-            .border(width = 1.dp, color = LeafGreenDarkColors.InputBorder, shape = CircleShape)
+            .tactileSurface(
+                shape = CircleShape,
+                topColor = Color(0xFF343A46),
+                bottomColor = Color(0xFF292E38),
+                elevation = 5.dp,
+            )
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = onClick,
             )
-            .padding(1.dp),
+            .padding(3.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // 精炼 36dp 全高椭圆序号徽章，为右侧 4 汉字名称留出最大净宽
@@ -426,16 +428,16 @@ private fun SessionCapsule(
                 .fillMaxHeight()
                 .width(36.dp)
                 .clip(CircleShape)
-                .background(LeafGreenDarkColors.SurfaceContainer),
+                .background(LeafGreenDarkColors.AccentGreen.copy(alpha = 0.16f)),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = formattedIndex,
                 style = TextStyle(
-                    color = LeafGreenDarkColors.CommandHighlight,
+                    color = LeafGreenDarkColors.AccentGreen,
                     fontFamily = FontFamily.Monospace,
                     fontSize = badgeFontSp,
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = FontWeight.SemiBold,
                     platformStyle = PlatformTextStyle(includeFontPadding = false),
                 ),
                 maxLines = 1,
@@ -460,9 +462,9 @@ private fun SessionCapsule(
                 text = displayLabel,
                 style = TextStyle(
                     color = LeafGreenDarkColors.TextPrimary,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = LeafGreenDarkColors.UiFontFamily,
                     fontSize = labelFontSp,
-                    fontWeight = FontWeight.Normal,
+                    fontWeight = FontWeight.Medium,
                     platformStyle = PlatformTextStyle(includeFontPadding = false),
                 ),
                 maxLines = 1,
@@ -482,9 +484,12 @@ private fun KeyboardSettingsCapsule(
 
     Box(
         modifier = modifier
-            .clip(CircleShape)
-            .background(LeafGreenDarkColors.InputBackground)
-            .border(width = 1.dp, color = LeafGreenDarkColors.InputBorder, shape = CircleShape)
+            .tactileSurface(
+                shape = CircleShape,
+                topColor = Color(0xFF343A46),
+                bottomColor = Color(0xFF292E38),
+                elevation = 5.dp,
+            )
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -493,8 +498,8 @@ private fun KeyboardSettingsCapsule(
         contentAlignment = Alignment.Center,
     ) {
         KeyboardSettingsIcon(
-            color = LeafGreenDarkColors.AccentBlue,
-            cutoutBg = LeafGreenDarkColors.InputBackground,
+            color = LeafGreenDarkColors.TextPrimary.copy(alpha = 0.90f),
+            cutoutBg = Color(0xFF2E333E),
             modifier = Modifier.size(width = 26.dp, height = 20.dp),
         )
     }
@@ -509,13 +514,16 @@ private fun ModeSwitchCapsule(
     val terminalInteraction = remember { MutableInteractionSource() }
     val toolsInteraction = remember { MutableInteractionSource() }
 
-    // 精炼为 96dp（每键 44dp 宽 × 44dp 高，满足可触控标准同时为左侧 4 字会话胶囊腾出充裕空间）
+    // 精炼为 96dp（立体悬浮分段轨道 + 凸起激活滑块）
     Row(
         modifier = modifier
             .width(96.dp)
-            .clip(CircleShape)
-            .background(LeafGreenDarkColors.InputBackground)
-            .border(width = 1.dp, color = LeafGreenDarkColors.InputBorder, shape = CircleShape)
+            .tactileSurface(
+                shape = CircleShape,
+                topColor = Color(0xFF2A2E38),
+                bottomColor = Color(0xFF22262E),
+                elevation = 5.dp,
+            )
             .padding(3.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -527,9 +535,17 @@ private fun ModeSwitchCapsule(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
-                .clip(CircleShape)
-                .background(
-                    if (isTerminal) LeafGreenDarkColors.SurfaceContainer else Color.Transparent,
+                .then(
+                    if (isTerminal) {
+                        Modifier.tactileSurface(
+                            shape = CircleShape,
+                            topColor = Color(0xFF424958),
+                            bottomColor = Color(0xFF343A46),
+                            elevation = 3.dp,
+                        )
+                    } else {
+                        Modifier.clip(CircleShape)
+                    },
                 )
                 .clickable(
                     interactionSource = terminalInteraction,
@@ -539,7 +555,7 @@ private fun ModeSwitchCapsule(
         ) {
             TerminalGlyphIcon(
                 color = if (isTerminal) {
-                    LeafGreenDarkColors.CommandHighlight
+                    LeafGreenDarkColors.AccentGreen
                 } else {
                     LeafGreenDarkColors.TextSecondary
                 },
@@ -551,9 +567,17 @@ private fun ModeSwitchCapsule(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
-                .clip(CircleShape)
-                .background(
-                    if (isTools) LeafGreenDarkColors.SurfaceContainer else Color.Transparent,
+                .then(
+                    if (isTools) {
+                        Modifier.tactileSurface(
+                            shape = CircleShape,
+                            topColor = Color(0xFF424958),
+                            bottomColor = Color(0xFF343A46),
+                            elevation = 3.dp,
+                        )
+                    } else {
+                        Modifier.clip(CircleShape)
+                    },
                 )
                 .clickable(
                     interactionSource = toolsInteraction,

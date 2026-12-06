@@ -217,12 +217,11 @@ fun KeyboardSettingsOverlay(
                 .graphicsLayer {
                     translationY = offsetY.value
                 }
-                .clip(sheetShape)
-                .background(LeafGreenDarkColors.ElevatedSurface)
-                .border(
-                    width = 1.dp,
-                    color = LeafGreenDarkColors.SurfaceBorder,
+                .tactileSurface(
                     shape = sheetShape,
+                    topColor = Color(0xFF313640),
+                    bottomColor = LeafGreenDarkColors.ElevatedSurface,
+                    elevation = 16.dp,
                 )
                 .nestedScroll(nestedScrollConnection)
                 .draggable(

@@ -96,6 +96,7 @@ import com.termux.x.ui.components.SheetDualActionButtons
 import com.termux.x.ui.components.SheetSingleActionButton
 import com.termux.x.ui.components.SheetTitleHeader
 import com.termux.x.ui.components.UnifiedSheetTokens
+import com.termux.x.ui.components.tactileSurface
 import com.termux.x.ui.model.EditorPreferences
 import com.termux.x.ui.theme.LeafGreenDarkColors
 import kotlinx.coroutines.Dispatchers
@@ -609,15 +610,13 @@ private fun EditorTopHeader(
         ) {
             Box(
                 modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.72f))
-                    .border(1.dp, UnifiedSheetTokens.SubtleBorder, CircleShape)
+                    .size(36.dp)
+                    .tactileSurface(shape = CircleShape, elevation = 3.dp)
                     .clickable(backInteraction, null, onClick = onBackClick),
                 contentAlignment = Alignment.Center,
             ) {
                 BackArrowIcon(
-                    color = LeafGreenDarkColors.CommandHighlight,
+                    color = LeafGreenDarkColors.TextPrimary,
                     modifier = Modifier.size(18.dp),
                 )
             }
@@ -630,7 +629,7 @@ private fun EditorTopHeader(
                         text = fileName,
                         style = TextStyle(
                             color = LeafGreenDarkColors.TextPrimary,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = LeafGreenDarkColors.UiFontFamily,
                             fontSize = 15.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             platformStyle = PlatformTextStyle(includeFontPadding = false),
@@ -654,8 +653,8 @@ private fun EditorTopHeader(
                     text = "$languageName · 第 $currentLine/$totalLines 行",
                     style = TextStyle(
                         color = LeafGreenDarkColors.TextSecondary,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
+                        fontFamily = LeafGreenDarkColors.UiFontFamily,
+                        fontSize = 11.5.sp,
                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                     ),
                     maxLines = 1,
@@ -667,9 +666,7 @@ private fun EditorTopHeader(
             Box(
                 modifier = Modifier
                     .height(32.dp)
-                    .clip(CircleShape)
-                    .background(LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.72f))
-                    .border(1.dp, UnifiedSheetTokens.SubtleBorder, CircleShape)
+                    .tactileSurface(shape = CircleShape, elevation = 3.dp)
                     .clickable(tabInteraction, null, onClick = onInsertTab)
                     .padding(horizontal = 12.dp),
                 contentAlignment = Alignment.Center,
@@ -677,10 +674,10 @@ private fun EditorTopHeader(
                 Text(
                     text = "TAB",
                     style = TextStyle(
-                        color = LeafGreenDarkColors.CommandHighlight,
+                        color = LeafGreenDarkColors.TextPrimary,
                         fontFamily = FontFamily.Monospace,
                         fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = FontWeight.SemiBold,
                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                     ),
                 )
@@ -918,8 +915,9 @@ private fun EditorToolButton(
             text = label,
             style = TextStyle(
                 color = contentColor,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LeafGreenDarkColors.UiFontFamily,
                 fontSize = 10.5.sp,
+                fontWeight = FontWeight.Medium,
                 platformStyle = PlatformTextStyle(includeFontPadding = false),
             ),
         )

@@ -9,58 +9,71 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 
 /**
- * 「星夜终端 · Tokyo Slate」现代终端与护眼编辑器多语义色板：
- * - 告别压抑死黑，采用通透四层石板蓝灰明度体系（主画布 -> 卡片/栏位 -> 浮层弹窗 -> One Dark 级编辑器画布）；
- * - 保留终端绿作为命令与光标灵魂，引入现代雾蓝、暖琥珀、柔靛紫、天青蓝与珊瑚红实现清晰语义分工。
+ * 现代亮阶哑光灰 × Warp 终端 × iOS 立体质感色板：
+ * - 明亮通透的哑光灰阶（主底 #202328 -> 分组卡片 #2A2E36 -> 立体浮层 #323741 -> One Dark 护眼编辑器 #282C34）；
+ * - 立体光泽依靠顶部柔光高光边与垂直微渐变构建，告别扁平与廉价彩框；
+ * - 字体分离：UI 界面使用现代无衬线（UiFontFamily），终端与代码正文使用等宽（FontFamily.Monospace）。
  */
 object LeafGreenDarkColors {
-    // 四层通透深石板表面体系
-    val TerminalBackground = Color(0xFF1A1E26)       // 主画布 / 终端背景（告别死黑）
-    val InputBackground = Color(0xFF1E232D)          // 输入框 / 导航底槽（微凹层次）
-    val ElevatedSurface = Color(0xFF212632)          // 底部弹窗 / 半屏面板（柔和抬升）
-    val SurfaceContainer = Color(0xFF282E3D)         // 卡片 / 胶囊激活 / 键帽表面
-    val SurfaceBorder = Color(0xFF363E52)            // 柔和结构描边
+    // 亮阶哑光灰四层表面体系（不压抑、立体分明）
+    val TerminalBackground = Color(0xFF202328)       // 主画布（明亮哑光深灰，告别死黑）
+    val InputBackground = Color(0xFF1A1D22)          // 凹槽 / 搜索栏 / 导航底槽
+    val ElevatedSurface = Color(0xFF282C34)          // 底部弹窗 / 半屏面板（通透立体）
+    val SurfaceContainer = Color(0xFF2E333D)         // 分组卡片 / 激活胶囊 / 按钮面
+    val SurfaceTopHighlight = Color(0xFF383E4A)      // 立体表面顶部微亮渐变色
+    val SurfaceBorder = Color(0xFF424957)            // 柔和结构描边
 
-    // 编辑器专用护眼色板（类 One Dark 舒适观感）
-    val EditorBackground = Color(0xFF262B35)         // 护眼深灰蓝编辑画布
-    val EditorGutterBackground = Color(0xFF20242D)   // 略深一级行号槽
-    val EditorBarBackground = Color(0xFF1E222B)      // 编辑器顶栏与底栏
+    // 立体微光边与分割线
+    val SpecularTopRim = Color(0x2EFFFFFF)           // 18% 顶部高光倒角边
+    val SpecularBottomRim = Color(0x14000000)        // 底部微暗深度边
+    val HairlineSeparator = Color(0x16FFFFFF)        // iOS 极细内分割线
 
-    // 核心交互与终端语义色
-    val PrimaryGreen = Color(0xFF7AA2F7)             // 主交互激活边框（现代雾蓝）
-    val InputBorder = Color(0xFF5D7EC4)              // 输入框与胶囊焦点描边
-    val CommandHighlight = Color(0xFF9ECE6A)         // 终端命令与高亮（清透终端绿）
-    val InputCursor = Color(0xFF9ECE6A)              // 终端与编辑器光标（终端绿）
+    // 编辑器专用 One Dark 护眼色板
+    val EditorBackground = Color(0xFF282C34)         // 经典 One Dark 护眼编辑画布
+    val EditorGutterBackground = Color(0xFF23272F)   // 略深一级行号槽
+    val EditorBarBackground = Color(0xFF20232A)      // 编辑器顶底栏
 
-    // 扩展多语义点缀色（各司其职，克制不花哨）
-    val AccentBlue = Color(0xFF7AA2F7)               // 交互焦点 / 链接 / 导航高亮
-    val AccentGreen = Color(0xFF9ECE6A)              // 成功 / 终端 / 保存状态
-    val AccentAmber = Color(0xFFE0AF68)              // 普通文件夹 / 目录 / 警告
-    val AccentPurple = Color(0xFFBB9AF7)             // 项目存储 / 项目目录 / 代码模块
-    val AccentCyan = Color(0xFF7DCFFF)               // 文本文件 / 便签 / 辅助信息
+    // 核心交互与终端语义色（低饱和克制，不刺眼）
+    val PrimaryGreen = Color(0xFF68A8FF)             // 现代柔和冰蓝（焦点/开关/选中）
+    val InputBorder = Color(0xFF5A8FD8)              // 输入焦点柔和描边
+    val CommandHighlight = Color(0xFF7EE0A6)         // 清透终端薄荷绿（命令/保存/成功）
+    val InputCursor = Color(0xFF7EE0A6)              // 光标
+
+    // 精致双层图标语义色
+    val AccentBlue = Color(0xFF68A8FF)               // 焦点 / 交互蓝
+    val AccentGreen = Color(0xFF7EE0A6)              // 终端绿 / 成功
+    val AccentAmber = Color(0xFFF0BC68)              // 立体文件夹暖金
+    val AccentAmberDeep = Color(0xFFC98F3B)          // 立体文件夹背板深金
+    val AccentPurple = Color(0xFF9F8FFF)             // 立体项目目录柔紫
+    val AccentPurpleDeep = Color(0xFF6E5ED4)         // 立体项目目录背板深紫
+    val AccentCyan = Color(0xFF8CC8F5)               // 文档/代码浅天青
+    val AccentSilver = Color(0xFFDCE3EE)             // 立体银白纸张高光
 
     // 危险与错误语义
-    val DangerFill = Color(0xFF3A232D)
-    val DangerAccent = Color(0xFFF7768E)
-    val DangerBorder = Color(0xFFF7768E).copy(alpha = 0.52f)
+    val DangerFill = Color(0xFF442830)
+    val DangerAccent = Color(0xFFFF7A8A)
+    val DangerBorder = Color(0xFFFF7A8A).copy(alpha = 0.45f)
 
-    // 虚拟键盘 3D 键帽色板
-    val KeyWell = Color(0xFF12161E)
-    val KeyBorderIdle = Color(0xFF3A4256)
-    val KeyTopHighlight = Color(0xFF4F5A75)
-    val KeyActiveSurface = Color(0xFF29354D)
-    val KeyPressedSurface = Color(0xFF344566)
+    // 虚拟键盘 3D 键帽色板（CNC 哑光铝键帽感）
+    val KeyWell = Color(0xFF16181D)
+    val KeyBorderIdle = Color(0xFF444B59)
+    val KeyTopHighlight = Color(0xFF5D6678)
+    val KeyActiveSurface = Color(0xFF2E3D54)
+    val KeyPressedSurface = Color(0xFF3A4E6C)
 
-    // 文字层级（冷柔象牙白 + 清晰灰蓝次文）
-    val TextPrimary = Color(0xFFE6EDF7)
-    val TextSecondary = Color(0xFF8C97AE)
+    // 文字层级
+    val TextPrimary = Color(0xFFF2F5FA)
+    val TextSecondary = Color(0xFF9BA4B5)
+
+    // 统一现代 UI 字体（与终端等宽字体分离，立刻提升 iOS 精致度）
+    val UiFontFamily = FontFamily.SansSerif
 }
 
-private val TokyoSlateColorScheme = darkColorScheme(
+private val ModernSlateColorScheme = darkColorScheme(
     primary = LeafGreenDarkColors.AccentBlue,
-    onPrimary = LeafGreenDarkColors.TerminalBackground,
+    onPrimary = Color(0xFF0E1624),
     secondary = LeafGreenDarkColors.AccentGreen,
-    onSecondary = LeafGreenDarkColors.TerminalBackground,
+    onSecondary = Color(0xFF0E1A14),
     tertiary = LeafGreenDarkColors.AccentPurple,
     background = LeafGreenDarkColors.TerminalBackground,
     onBackground = LeafGreenDarkColors.TextPrimary,
@@ -72,13 +85,13 @@ private val TokyoSlateColorScheme = darkColorScheme(
     error = LeafGreenDarkColors.DangerAccent,
 )
 
-private val TerminalTypography = Typography(
+private val AppTypography = Typography(
     bodyMedium = TextStyle(
-        fontFamily = FontFamily.Monospace,
+        fontFamily = LeafGreenDarkColors.UiFontFamily,
         color = LeafGreenDarkColors.TextPrimary,
     ),
     titleMedium = TextStyle(
-        fontFamily = FontFamily.Monospace,
+        fontFamily = LeafGreenDarkColors.UiFontFamily,
         color = LeafGreenDarkColors.TextPrimary,
     ),
 )
@@ -86,8 +99,8 @@ private val TerminalTypography = Typography(
 @Composable
 fun TermuxXTheme(content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = TokyoSlateColorScheme,
-        typography = TerminalTypography,
+        colorScheme = ModernSlateColorScheme,
+        typography = AppTypography,
         content = content,
     )
 }

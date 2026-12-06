@@ -98,7 +98,7 @@ private val NoteCardBorderIdle = LeafGreenDarkColors.SurfaceBorder.copy(alpha = 
 private val NoteSearchBg = LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.62f)
 
 /**
- * 「工具」页共用底部独立工具快捷栏：左侧并排「文件」「便签」入口，专属语义色一键切换。
+ * 「工具」页共用底部 iOS 立体分段切换器：凹陷轨道 + 微凸立体滑块，内置双层立体「文件」「便签」图标。
  */
 @Composable
 fun ToolsShortcutDock(
@@ -106,64 +106,82 @@ fun ToolsShortcutDock(
     onSelectSubTool: (ToolsSubTool) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val trackShape = remember { RoundedCornerShape(15.dp) }
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        ToolDockItemCard(
-            label = ToolsSubTool.Files.title,
-            selected = activeSubTool == ToolsSubTool.Files,
-            accentColor = LeafGreenDarkColors.AccentAmber,
-            onClick = { onSelectSubTool(ToolsSubTool.Files) },
-        ) { color ->
-            FileFolderIcon(color = color, modifier = Modifier.size(20.dp))
-        }
+        Row(
+            modifier = Modifier
+                .recessedWell(shape = trackShape)
+                .padding(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            ToolDockSegmentItem(
+                label = ToolsSubTool.Files.title,
+                selected = activeSubTool == ToolsSubTool.Files,
+                onClick = { onSelectSubTool(ToolsSubTool.Files) },
+            ) { selected ->
+                FileFolderIcon(
+                    color = if (selected) LeafGreenDarkColors.AccentAmber else LeafGreenDarkColors.TextSecondary,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
 
-        ToolDockItemCard(
-            label = ToolsSubTool.Notes.title,
-            selected = activeSubTool == ToolsSubTool.Notes,
-            accentColor = LeafGreenDarkColors.AccentCyan,
-            onClick = { onSelectSubTool(ToolsSubTool.Notes) },
-        ) { color ->
-            NotesPadIcon(color = color, modifier = Modifier.size(20.dp))
+            ToolDockSegmentItem(
+                label = ToolsSubTool.Notes.title,
+                selected = activeSubTool == ToolsSubTool.Notes,
+                onClick = { onSelectSubTool(ToolsSubTool.Notes) },
+            ) { selected ->
+                NotesPadIcon(
+                    color = if (selected) LeafGreenDarkColors.AccentAmber else LeafGreenDarkColors.TextSecondary,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun ToolDockItemCard(
+private fun ToolDockSegmentItem(
     label: String,
     selected: Boolean,
-    accentColor: Color,
     onClick: () -> Unit,
-    icon: @Composable (Color) -> Unit,
+    icon: @Composable (Boolean) -> Unit,
 ) {
-    val shape = remember { RoundedCornerShape(14.dp) }
+    val shape = remember { RoundedCornerShape(11.dp) }
     val interaction = remember { MutableInteractionSource() }
-    val bgColor = if (selected) LeafGreenDarkColors.SurfaceContainer else NoteCardBgIdle
-    val borderColor = if (selected) accentColor.copy(alpha = 0.78f) else NoteCardBorderIdle
-    val contentColor = if (selected) accentColor else LeafGreenDarkColors.TextSecondary
+    val textColor = if (selected) LeafGreenDarkColors.TextPrimary else LeafGreenDarkColors.TextSecondary
 
-    Column(
+    Row(
         modifier = Modifier
-            .width(56.dp)
-            .height(52.dp)
-            .clip(shape)
-            .background(bgColor)
-            .border(width = 1.dp, color = borderColor, shape = shape)
-            .clickable(interaction, null, onClick = onClick),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+            .height(38.dp)
+            .then(
+                if (selected) {
+                    Modifier.tactileSurface(
+                        shape = shape,
+                        topColor = Color(0xFF3A404D),
+                        bottomColor = LeafGreenDarkColors.SurfaceContainer,
+                        elevation = 4.dp,
+                    )
+                } else {
+                    Modifier.clip(shape)
+                },
+            )
+            .clickable(interaction, null, onClick = onClick)
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {
-        icon(contentColor)
-        Spacer(modifier = Modifier.height(3.dp))
+        icon(selected)
         Text(
             text = label,
             style = TextStyle(
-                color = contentColor,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 11.sp,
+                color = textColor,
+                fontFamily = LeafGreenDarkColors.UiFontFamily,
+                fontSize = 13.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 platformStyle = PlatformTextStyle(includeFontPadding = false),
             ),
         )
@@ -231,55 +249,55 @@ fun NotesToolScreen(
             .background(LeafGreenDarkColors.TerminalBackground)
             .padding(top = statusBarTopPadding + 8.dp),
     ) {
-        // 顶部标题行：便签 ○ 当前分组名 + 右侧条数
+        // 顶部 iOS 大标题行：便签 + 分组胶囊 + 条数
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
-                .height(34.dp),
+                .height(36.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 text = "便签",
                 style = TextStyle(
                     color = LeafGreenDarkColors.TextPrimary,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 21.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = LeafGreenDarkColors.UiFontFamily,
+                    fontSize = 25.sp,
+                    fontWeight = FontWeight.Bold,
                     platformStyle = PlatformTextStyle(includeFontPadding = false),
                 ),
             )
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(10.dp))
+            val groupTapInteraction = remember { MutableInteractionSource() }
             Box(
                 modifier = Modifier
-                    .size(7.dp)
                     .clip(CircleShape)
-                    .border(1.3.dp, LeafGreenDarkColors.TextSecondary.copy(alpha = 0.65f), CircleShape),
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            val groupTapInteraction = remember { MutableInteractionSource() }
-            Text(
-                text = storeState.currentGroupName(),
-                modifier = Modifier
-                    .weight(1f)
+                    .background(LeafGreenDarkColors.AccentAmber.copy(alpha = 0.16f))
                     .clickable(groupTapInteraction, null) {
                         if (!isSelectionMode) onRequestOpenGroups()
-                    },
-                style = TextStyle(
-                    color = LeafGreenDarkColors.CommandHighlight,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 14.5.sp,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false),
-                ),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+                    }
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+            ) {
+                Text(
+                    text = storeState.currentGroupName(),
+                    style = TextStyle(
+                        color = LeafGreenDarkColors.AccentAmber,
+                        fontFamily = LeafGreenDarkColors.UiFontFamily,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(modifier = Modifier.weight(1f))
             Text(
                 text = "${displayedNotes.size} 篇",
                 style = TextStyle(
                     color = LeafGreenDarkColors.TextSecondary,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 12.sp,
+                    fontFamily = LeafGreenDarkColors.UiFontFamily,
+                    fontSize = 13.sp,
                     platformStyle = PlatformTextStyle(includeFontPadding = false),
                 ),
             )
@@ -287,20 +305,18 @@ fun NotesToolScreen(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // 搜索框
+        // 凹陷 iOS 搜索槽
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp)
                 .height(40.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(NoteSearchBg)
-                .border(1.dp, NoteCardBorderIdle, RoundedCornerShape(14.dp))
+                .recessedWell(shape = RoundedCornerShape(13.dp))
                 .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             NotesSearchIcon(
-                color = LeafGreenDarkColors.CommandHighlight,
+                color = LeafGreenDarkColors.TextSecondary,
                 modifier = Modifier.size(16.dp),
             )
             Spacer(modifier = Modifier.width(8.dp))
@@ -313,8 +329,8 @@ fun NotesToolScreen(
                         text = "搜索便签名称或正文",
                         style = TextStyle(
                             color = LeafGreenDarkColors.TextSecondary,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 13.sp,
+                            fontFamily = LeafGreenDarkColors.UiFontFamily,
+                            fontSize = 13.5.sp,
                             platformStyle = PlatformTextStyle(includeFontPadding = false),
                         ),
                     )
@@ -326,8 +342,8 @@ fun NotesToolScreen(
                     singleLine = true,
                     textStyle = TextStyle(
                         color = LeafGreenDarkColors.TextPrimary,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 13.5.sp,
+                        fontFamily = LeafGreenDarkColors.UiFontFamily,
+                        fontSize = 14.sp,
                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                     ),
                     cursorBrush = SolidColor(LeafGreenDarkColors.InputCursor),
@@ -339,9 +355,10 @@ fun NotesToolScreen(
                     text = "清空",
                     modifier = Modifier.clickable(clearInteraction, null) { searchQuery = "" },
                     style = TextStyle(
-                        color = LeafGreenDarkColors.TextSecondary,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.5.sp,
+                        color = LeafGreenDarkColors.AccentBlue,
+                        fontFamily = LeafGreenDarkColors.UiFontFamily,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium,
                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                     ),
                 )
@@ -350,7 +367,7 @@ fun NotesToolScreen(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // 中部便签列表（点击空白退出选择模式）
+        // 中部便签列表（iOS Inset Grouped 立体大卡片 + 左缩进柔分割线）
         val blankInteraction = remember { MutableInteractionSource() }
         Box(
             modifier = Modifier
@@ -369,176 +386,175 @@ fun NotesToolScreen(
                         text = if (searchQuery.isNotEmpty()) "未找到匹配的便签" else "暂无便签，点右下角 + 开始记录",
                         style = TextStyle(
                             color = LeafGreenDarkColors.TextSecondary,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 13.sp,
+                            fontFamily = LeafGreenDarkColors.UiFontFamily,
+                            fontSize = 13.5.sp,
                             platformStyle = PlatformTextStyle(includeFontPadding = false),
                         ),
                     )
                 }
             } else {
+                val groupShape = remember { RoundedCornerShape(18.dp) }
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = 14.dp),
                 ) {
-                    items(
-                        items = displayedNotes,
-                        key = { it.id },
-                    ) { note ->
-                        val isSelected = note.id in selectedNoteIds
-                        val groupBadge = if (storeState.selectedGroupId == NoteGroup.ALL_ID) {
-                            groupNameMap[note.groupId]
-                        } else {
-                            null
-                        }
-                        val previewSnippet = remember(note.content) {
-                            note.content
-                                .lineSequence()
-                                .map { it.trim().trimStart('#', '>', '-', '*', ' ') }
-                                .firstOrNull { it.isNotEmpty() }
-                                ?: "空白便签"
-                        }
-                        val cardShape = remember { RoundedCornerShape(14.dp) }
-                        val itemInteraction = remember { MutableInteractionSource() }
-
-                        Row(
+                    item(key = "ios_grouped_notes_card") {
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(cardShape)
-                                .background(
-                                    if (isSelected) LeafGreenDarkColors.SurfaceContainer else NoteCardBgIdle,
-                                )
-                                .border(
-                                    width = 1.dp,
-                                    color = if (isSelected) LeafGreenDarkColors.PrimaryGreen else NoteCardBorderIdle,
-                                    shape = cardShape,
-                                )
-                                .combinedClickable(
-                                    interactionSource = itemInteraction,
-                                    indication = null,
-                                    onClick = {
-                                        if (isSelectionMode) {
-                                            toggleSelect(note.id)
-                                        } else {
-                                            onOpenNote(note)
-                                        }
-                                    },
-                                    onLongClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        if (!isSelectionMode) {
-                                            onSelectedNoteIdsChange(setOf(note.id))
-                                        } else {
-                                            toggleSelect(note.id)
-                                        }
-                                    },
-                                )
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                                .tactileSurface(
+                                    shape = groupShape,
+                                    topColor = Color(0xFF2F343E),
+                                    bottomColor = Color(0xFF282C34),
+                                    elevation = 5.dp,
+                                ),
                         ) {
-                            // 左侧文件文档图标 + 后缀标签
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center,
-                                modifier = Modifier.width(34.dp),
-                            ) {
-                                FileDocumentIcon(
-                                    color = LeafGreenDarkColors.AccentCyan,
-                                    modifier = Modifier.size(21.dp),
-                                )
-                                if (note.extension.isNotEmpty()) {
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = note.extension.take(4).uppercase(),
-                                        style = TextStyle(
-                                            color = LeafGreenDarkColors.TextSecondary,
-                                            fontFamily = FontFamily.Monospace,
-                                            fontSize = 8.5.sp,
-                                            platformStyle = PlatformTextStyle(includeFontPadding = false),
-                                        ),
-                                        maxLines = 1,
+                            displayedNotes.forEachIndexed { index, note ->
+                                val isSelected = note.id in selectedNoteIds
+                                val groupBadge = if (storeState.selectedGroupId == NoteGroup.ALL_ID) {
+                                    groupNameMap[note.groupId]
+                                } else {
+                                    null
+                                }
+                                val previewSnippet = remember(note.content) {
+                                    note.content
+                                        .lineSequence()
+                                        .map { it.trim().trimStart('#', '>', '-', '*', ' ') }
+                                        .firstOrNull { it.isNotEmpty() }
+                                        ?: "空白便签"
+                                }
+                                val itemInteraction = remember { MutableInteractionSource() }
+
+                                if (index > 0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 64.dp)
+                                            .height(0.6.dp)
+                                            .background(LeafGreenDarkColors.HairlineSeparator),
                                     )
                                 }
-                            }
 
-                            Spacer(modifier = Modifier.width(12.dp))
-
-                            Column(modifier = Modifier.weight(1f)) {
                                 Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(
+                                            if (isSelected) {
+                                                LeafGreenDarkColors.AccentBlue.copy(alpha = 0.14f)
+                                            } else {
+                                                Color.Transparent
+                                            },
+                                        )
+                                        .combinedClickable(
+                                            interactionSource = itemInteraction,
+                                            indication = null,
+                                            onClick = {
+                                                if (isSelectionMode) {
+                                                    toggleSelect(note.id)
+                                                } else {
+                                                    onOpenNote(note)
+                                                }
+                                            },
+                                            onLongClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                if (!isSelectionMode) {
+                                                    onSelectedNoteIdsChange(setOf(note.id))
+                                                } else {
+                                                    toggleSelect(note.id)
+                                                }
+                                            },
+                                        )
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
-                                    Text(
-                                        text = note.name,
-                                        modifier = Modifier.weight(1f, fill = false),
-                                        style = TextStyle(
-                                            color = LeafGreenDarkColors.TextPrimary,
-                                            fontFamily = FontFamily.Monospace,
-                                            fontSize = 14.5.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            platformStyle = PlatformTextStyle(includeFontPadding = false),
-                                        ),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    if (groupBadge != null) {
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(CircleShape)
-                                                .background(LeafGreenDarkColors.SurfaceContainer)
-                                                .border(
-                                                    0.8.dp,
-                                                    LeafGreenDarkColors.AccentPurple.copy(alpha = 0.55f),
-                                                    CircleShape,
-                                                )
-                                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                                    SquircleIconBadge(
+                                        tintColor = LeafGreenDarkColors.AccentAmber,
+                                        size = 36.dp,
+                                        cornerRadius = 10.dp,
+                                    ) {
+                                        NotesPadIcon(
+                                            color = LeafGreenDarkColors.AccentAmber,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+
+                                    Spacer(modifier = Modifier.width(14.dp))
+
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(7.dp),
                                         ) {
                                             Text(
-                                                text = groupBadge,
+                                                text = note.name,
+                                                modifier = Modifier.weight(1f, fill = false),
                                                 style = TextStyle(
-                                                    color = LeafGreenDarkColors.AccentPurple,
-                                                    fontFamily = FontFamily.Monospace,
-                                                    fontSize = 9.5.sp,
+                                                    color = LeafGreenDarkColors.TextPrimary,
+                                                    fontFamily = LeafGreenDarkColors.UiFontFamily,
+                                                    fontSize = 15.sp,
+                                                    fontWeight = FontWeight.Medium,
                                                     platformStyle = PlatformTextStyle(includeFontPadding = false),
                                                 ),
                                                 maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
                                             )
+                                            if (groupBadge != null) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(CircleShape)
+                                                        .background(LeafGreenDarkColors.AccentBlue.copy(alpha = 0.15f))
+                                                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                                                ) {
+                                                    Text(
+                                                        text = groupBadge,
+                                                        style = TextStyle(
+                                                            color = LeafGreenDarkColors.AccentBlue,
+                                                            fontFamily = LeafGreenDarkColors.UiFontFamily,
+                                                            fontSize = 10.sp,
+                                                            fontWeight = FontWeight.Medium,
+                                                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                                        ),
+                                                        maxLines = 1,
+                                                    )
+                                                }
+                                            }
                                         }
+                                        Spacer(modifier = Modifier.height(3.dp))
+                                        Text(
+                                            text = previewSnippet,
+                                            style = TextStyle(
+                                                color = LeafGreenDarkColors.TextSecondary,
+                                                fontFamily = LeafGreenDarkColors.UiFontFamily,
+                                                fontSize = 12.5.sp,
+                                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                            ),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Spacer(modifier = Modifier.height(3.dp))
+                                        Text(
+                                            text = "${note.modifiedTimeText} · ${note.sizeText}",
+                                            style = TextStyle(
+                                                color = LeafGreenDarkColors.TextSecondary.copy(alpha = 0.72f),
+                                                fontFamily = LeafGreenDarkColors.UiFontFamily,
+                                                fontSize = 11.sp,
+                                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                            ),
+                                            maxLines = 1,
+                                        )
+                                    }
+
+                                    Spacer(modifier = Modifier.width(8.dp))
+
+                                    if (isSelectionMode) {
+                                        NoteSelectionCircle(selected = isSelected)
+                                    } else {
+                                        ChevronRightSmallIcon(
+                                            color = LeafGreenDarkColors.TextSecondary.copy(alpha = 0.45f),
+                                            modifier = Modifier.size(14.dp),
+                                        )
                                     }
                                 }
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = previewSnippet,
-                                    style = TextStyle(
-                                        color = LeafGreenDarkColors.TextSecondary,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 11.5.sp,
-                                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                                    ),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Spacer(modifier = Modifier.height(3.dp))
-                                Text(
-                                    text = "${note.modifiedTimeText} · ${note.sizeText}",
-                                    style = TextStyle(
-                                        color = LeafGreenDarkColors.TextSecondary.copy(alpha = 0.72f),
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 10.5.sp,
-                                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                                    ),
-                                    maxLines = 1,
-                                )
-                            }
-
-                            Spacer(modifier = Modifier.width(8.dp))
-
-                            if (isSelectionMode) {
-                                NoteSelectionCircle(selected = isSelected)
-                            } else {
-                                ChevronRightSmallIcon(
-                                    color = LeafGreenDarkColors.TextSecondary,
-                                    modifier = Modifier.size(15.dp),
-                                )
                             }
                         }
                     }
@@ -885,9 +901,12 @@ fun NotesGroupManagerSheet(
                 .height(unifiedHeight)
                 .onSizeChanged { if (it.height > 0) sheetHeightPx = it.height }
                 .graphicsLayer { translationY = offsetY.value }
-                .clip(UnifiedSheetTokens.SheetShape)
-                .background(UnifiedSheetTokens.Background)
-                .border(1.dp, UnifiedSheetTokens.Border, UnifiedSheetTokens.SheetShape)
+                .tactileSurface(
+                    shape = UnifiedSheetTokens.SheetShape,
+                    topColor = Color(0xFF313640),
+                    bottomColor = UnifiedSheetTokens.Background,
+                    elevation = 16.dp,
+                )
                 .nestedScroll(nestedScroll)
                 .draggable(dragState, Orientation.Vertical, onDragStopped = { settleDrag(it) })
                 .clickable(sheetInteraction, null, onClick = {})
@@ -1772,20 +1791,41 @@ fun DeleteNotesConfirmSheet(
 
 // ==================== 便签工具矢量图标 ====================
 
+/**
+ * Apple 备忘录风双色立体便签本图标（暖金顶眉 + 银白柔光纸身 + 精致文本线）。
+ */
 @Composable
 fun NotesPadIcon(color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
-        val stroke = 1.6.dp.toPx()
+        val w = size.width
+        val h = size.height
+        val cr = CornerRadius(w * 0.14f, w * 0.14f)
+        // 纸张本体（柔银白）
+        drawRoundRect(
+            color = LeafGreenDarkColors.AccentSilver,
+            topLeft = Offset(w * 0.15f, h * 0.12f),
+            size = Size(w * 0.70f, h * 0.78f),
+            cornerRadius = cr,
+        )
+        // 顶部暖金便签横眉
         drawRoundRect(
             color = color,
-            topLeft = Offset(size.width * 0.16f, size.height * 0.12f),
-            size = Size(size.width * 0.68f, size.height * 0.78f),
-            cornerRadius = CornerRadius(2.5.dp.toPx()),
-            style = Stroke(stroke),
+            topLeft = Offset(w * 0.15f, h * 0.12f),
+            size = Size(w * 0.70f, h * 0.24f),
+            cornerRadius = cr,
         )
-        drawLine(color, Offset(size.width * 0.30f, size.height * 0.36f), Offset(size.width * 0.70f, size.height * 0.36f), stroke, StrokeCap.Round)
-        drawLine(color, Offset(size.width * 0.30f, size.height * 0.54f), Offset(size.width * 0.70f, size.height * 0.54f), stroke, StrokeCap.Round)
-        drawLine(color, Offset(size.width * 0.30f, size.height * 0.72f), Offset(size.width * 0.54f, size.height * 0.72f), stroke, StrokeCap.Round)
+        // 补平横眉下缘
+        drawRect(
+            color = color,
+            topLeft = Offset(w * 0.15f, h * 0.24f),
+            size = Size(w * 0.70f, h * 0.12f),
+        )
+        // 细横线
+        val lineColor = Color(0xFF1E222A).copy(alpha = 0.50f)
+        val stroke = (w * 0.065f).coerceIn(1.1.dp.toPx(), 1.5.dp.toPx())
+        drawLine(lineColor, Offset(w * 0.27f, h * 0.52f), Offset(w * 0.73f, h * 0.52f), stroke, StrokeCap.Round)
+        drawLine(lineColor, Offset(w * 0.27f, h * 0.65f), Offset(w * 0.73f, h * 0.65f), stroke, StrokeCap.Round)
+        drawLine(lineColor, Offset(w * 0.27f, h * 0.78f), Offset(w * 0.56f, h * 0.78f), stroke, StrokeCap.Round)
     }
 }
 

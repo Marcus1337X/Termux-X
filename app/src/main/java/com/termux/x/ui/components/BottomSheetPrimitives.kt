@@ -193,9 +193,12 @@ fun AdaptiveBottomSheet(
                 .fillMaxWidth()
                 .onSizeChanged { if (it.height > 0) sheetHeightPx = it.height }
                 .graphicsLayer { translationY = offsetY.value }
-                .clip(UnifiedSheetTokens.FloatingSheetShape)
-                .background(UnifiedSheetTokens.Background)
-                .border(1.dp, UnifiedSheetTokens.Border, UnifiedSheetTokens.FloatingSheetShape)
+                .tactileSurface(
+                    shape = UnifiedSheetTokens.FloatingSheetShape,
+                    topColor = Color(0xFF313640),
+                    bottomColor = UnifiedSheetTokens.Background,
+                    elevation = 14.dp,
+                )
                 .draggable(
                     state = dragState,
                     orientation = Orientation.Vertical,
@@ -235,7 +238,7 @@ fun SheetTitleHeader(
             text = title,
             style = TextStyle(
                 color = LeafGreenDarkColors.TextPrimary,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LeafGreenDarkColors.UiFontFamily,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.SemiBold,
                 platformStyle = PlatformTextStyle(includeFontPadding = false),
@@ -246,7 +249,7 @@ fun SheetTitleHeader(
                 text = trailingText,
                 style = TextStyle(
                     color = LeafGreenDarkColors.TextSecondary,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = LeafGreenDarkColors.UiFontFamily,
                     fontSize = 12.5.sp,
                     platformStyle = PlatformTextStyle(includeFontPadding = false),
                 ),
@@ -256,7 +259,7 @@ fun SheetTitleHeader(
 }
 
 /**
- * 统一全宽单按钮栏（如「关闭」「取消」）。
+ * 统一全宽立体单按钮栏（如「关闭」「取消」）。
  */
 @Composable
 fun SheetSingleActionButton(
@@ -267,29 +270,33 @@ fun SheetSingleActionButton(
     modifier: Modifier = Modifier,
 ) {
     val interaction = remember { MutableInteractionSource() }
-    val bgColor = when {
+    val topColor = when {
         !enabled -> UnifiedSheetTokens.DisabledBg
-        isPrimary -> LeafGreenDarkColors.SurfaceContainer
-        else -> UnifiedSheetTokens.InnerCardBg
+        isPrimary -> Color(0xFF394D6B)
+        else -> LeafGreenDarkColors.SurfaceTopHighlight
     }
-    val borderColor = when {
-        !enabled -> UnifiedSheetTokens.SubtleBorder
-        isPrimary -> LeafGreenDarkColors.PrimaryGreen
-        else -> UnifiedSheetTokens.SubtleBorder
+    val bottomColor = when {
+        !enabled -> UnifiedSheetTokens.DisabledBg
+        isPrimary -> Color(0xFF2D3E58)
+        else -> LeafGreenDarkColors.SurfaceContainer
     }
     val textColor = when {
         !enabled -> UnifiedSheetTokens.DisabledText
-        isPrimary -> LeafGreenDarkColors.AccentBlue
-        else -> LeafGreenDarkColors.TextSecondary
+        isPrimary -> Color(0xFFC2DCFF)
+        else -> LeafGreenDarkColors.TextPrimary
     }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(UnifiedSheetTokens.ActionButtonHeight)
-            .clip(CircleShape)
-            .background(bgColor)
-            .border(1.dp, borderColor, CircleShape)
+            .tactileSurface(
+                shape = CircleShape,
+                topColor = topColor,
+                bottomColor = bottomColor,
+                rimTopColor = if (isPrimary && enabled) LeafGreenDarkColors.AccentBlue.copy(alpha = 0.45f) else LeafGreenDarkColors.SpecularTopRim,
+                elevation = if (enabled) 4.dp else 0.dp,
+            )
             .clickable(interaction, null, enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -297,9 +304,9 @@ fun SheetSingleActionButton(
             text = label,
             style = TextStyle(
                 color = textColor,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LeafGreenDarkColors.UiFontFamily,
                 fontSize = 14.5.sp,
-                fontWeight = if (isPrimary) FontWeight.Medium else FontWeight.Normal,
+                fontWeight = if (isPrimary) FontWeight.SemiBold else FontWeight.Medium,
                 platformStyle = PlatformTextStyle(includeFontPadding = false),
             ),
         )
@@ -307,7 +314,7 @@ fun SheetSingleActionButton(
 }
 
 /**
- * 统一全宽双按钮栏：左「取消」(38%) + 右「主操作」(62%)，等高 44dp 胶囊。
+ * 统一全宽立体双按钮栏：左「取消」(38%) + 右「主操作」(62%)，等高 44dp 立体胶囊。
  */
 @Composable
 fun SheetDualActionButtons(
@@ -323,20 +330,25 @@ fun SheetDualActionButtons(
     val cancelInteraction = remember { MutableInteractionSource() }
     val confirmInteraction = remember { MutableInteractionSource() }
 
-    val confirmBg = when {
+    val confirmTop = when {
+        !confirmEnabled -> UnifiedSheetTokens.DisabledBg
+        isDanger -> Color(0xFF563039)
+        else -> Color(0xFF394D6B)
+    }
+    val confirmBottom = when {
         !confirmEnabled -> UnifiedSheetTokens.DisabledBg
         isDanger -> UnifiedSheetTokens.DangerFill
-        else -> LeafGreenDarkColors.SurfaceContainer
+        else -> Color(0xFF2D3E58)
     }
-    val confirmBorder = when {
-        !confirmEnabled -> UnifiedSheetTokens.SubtleBorder
-        isDanger -> UnifiedSheetTokens.DangerBorder
-        else -> LeafGreenDarkColors.PrimaryGreen
+    val confirmRimTop = when {
+        !confirmEnabled -> LeafGreenDarkColors.SpecularTopRim.copy(alpha = 0.35f)
+        isDanger -> UnifiedSheetTokens.DangerAccent.copy(alpha = 0.45f)
+        else -> LeafGreenDarkColors.AccentBlue.copy(alpha = 0.45f)
     }
     val confirmText = when {
         !confirmEnabled -> UnifiedSheetTokens.DisabledText
         isDanger -> UnifiedSheetTokens.DangerAccent
-        else -> LeafGreenDarkColors.AccentBlue
+        else -> Color(0xFFC2DCFF)
     }
 
     Row(
@@ -348,9 +360,12 @@ fun SheetDualActionButtons(
             modifier = Modifier
                 .weight(0.38f)
                 .height(UnifiedSheetTokens.ActionButtonHeight)
-                .clip(CircleShape)
-                .background(UnifiedSheetTokens.InnerCardBg)
-                .border(1.dp, UnifiedSheetTokens.SubtleBorder, CircleShape)
+                .tactileSurface(
+                    shape = CircleShape,
+                    topColor = LeafGreenDarkColors.SurfaceTopHighlight,
+                    bottomColor = LeafGreenDarkColors.SurfaceContainer,
+                    elevation = if (cancelEnabled) 3.dp else 0.dp,
+                )
                 .clickable(cancelInteraction, null, enabled = cancelEnabled, onClick = onCancel),
             contentAlignment = Alignment.Center,
         ) {
@@ -358,8 +373,9 @@ fun SheetDualActionButtons(
                 text = cancelLabel,
                 style = TextStyle(
                     color = if (cancelEnabled) LeafGreenDarkColors.TextSecondary else UnifiedSheetTokens.DisabledText,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = LeafGreenDarkColors.UiFontFamily,
                     fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
                     platformStyle = PlatformTextStyle(includeFontPadding = false),
                 ),
             )
@@ -369,9 +385,13 @@ fun SheetDualActionButtons(
             modifier = Modifier
                 .weight(0.62f)
                 .height(UnifiedSheetTokens.ActionButtonHeight)
-                .clip(CircleShape)
-                .background(confirmBg)
-                .border(1.dp, confirmBorder, CircleShape)
+                .tactileSurface(
+                    shape = CircleShape,
+                    topColor = confirmTop,
+                    bottomColor = confirmBottom,
+                    rimTopColor = confirmRimTop,
+                    elevation = if (confirmEnabled) 5.dp else 0.dp,
+                )
                 .clickable(confirmInteraction, null, enabled = confirmEnabled, onClick = onConfirm),
             contentAlignment = Alignment.Center,
         ) {
@@ -379,9 +399,9 @@ fun SheetDualActionButtons(
                 text = confirmLabel,
                 style = TextStyle(
                     color = confirmText,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = LeafGreenDarkColors.UiFontFamily,
                     fontSize = 14.5.sp,
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = FontWeight.SemiBold,
                     platformStyle = PlatformTextStyle(includeFontPadding = false),
                 ),
             )

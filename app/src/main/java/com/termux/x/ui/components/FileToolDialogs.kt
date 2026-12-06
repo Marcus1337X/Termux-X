@@ -411,9 +411,12 @@ fun FilePropertiesSheet(
                 .height(unifiedHeight)
                 .onSizeChanged { if (it.height > 0) sheetHeightPx = it.height }
                 .graphicsLayer { translationY = offsetY.value }
-                .clip(UnifiedSheetTokens.SheetShape)
-                .background(UnifiedSheetTokens.Background)
-                .border(1.dp, UnifiedSheetTokens.Border, UnifiedSheetTokens.SheetShape)
+                .tactileSurface(
+                    shape = UnifiedSheetTokens.SheetShape,
+                    topColor = Color(0xFF313640),
+                    bottomColor = UnifiedSheetTokens.Background,
+                    elevation = 16.dp,
+                )
                 .nestedScroll(nestedScroll)
                 .draggable(dragState, Orientation.Vertical, onDragStopped = { settleDrag(it) })
                 .clickable(sheetInteraction, null, onClick = {})
@@ -1101,9 +1104,12 @@ fun TargetDirectoryPickerSheet(
                 .height(unifiedHeight)
                 .onSizeChanged { if (it.height > 0) sheetHeightPx = it.height }
                 .graphicsLayer { translationY = offsetY.value }
-                .clip(UnifiedSheetTokens.SheetShape)
-                .background(UnifiedSheetTokens.Background)
-                .border(1.dp, UnifiedSheetTokens.Border, UnifiedSheetTokens.SheetShape)
+                .tactileSurface(
+                    shape = UnifiedSheetTokens.SheetShape,
+                    topColor = Color(0xFF313640),
+                    bottomColor = UnifiedSheetTokens.Background,
+                    elevation = 16.dp,
+                )
                 .nestedScroll(nestedScroll)
                 .draggable(dragState, Orientation.Vertical, onDragStopped = { settleDrag(it) })
                 .clickable(sheetInteraction, null, onClick = {})

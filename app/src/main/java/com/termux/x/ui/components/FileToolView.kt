@@ -327,52 +327,64 @@ private fun FileToolTopHeader(
     viewMode: FileViewMode,
     onToggleViewMode: () -> Unit,
 ) {
+    val toggleShape = remember { RoundedCornerShape(11.dp) }
+    val chipBg = if (sectionTitle == FileToolSection.Project.title) {
+        LeafGreenDarkColors.AccentPurple.copy(alpha = 0.16f)
+    } else {
+        LeafGreenDarkColors.AccentBlue.copy(alpha = 0.15f)
+    }
+    val chipFg = if (sectionTitle == FileToolSection.Project.title) {
+        LeafGreenDarkColors.AccentPurple
+    } else {
+        LeafGreenDarkColors.AccentBlue
+    }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp),
+            .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
                 text = "文件",
                 style = TextStyle(
                     color = LeafGreenDarkColors.TextPrimary,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = LeafGreenDarkColors.UiFontFamily,
+                    fontSize = 25.sp,
+                    fontWeight = FontWeight.Bold,
                     platformStyle = PlatformTextStyle(includeFontPadding = false),
                 ),
             )
-            Spacer(modifier = Modifier.width(8.dp))
-            Canvas(modifier = Modifier.size(7.dp)) {
-                drawCircle(
-                    color = LeafGreenDarkColors.TextSecondary,
-                    radius = size.minDimension * 0.42f,
-                    style = Stroke(width = 1.2.dp.toPx()),
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(chipBg)
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = sectionTitle,
+                    style = TextStyle(
+                        color = chipFg,
+                        fontFamily = LeafGreenDarkColors.UiFontFamily,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
                 )
             }
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = sectionTitle,
-                style = TextStyle(
-                    color = LeafGreenDarkColors.TextSecondary,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Normal,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false),
-                ),
-            )
         }
 
         val toggleInteraction = remember { MutableInteractionSource() }
         Box(
             modifier = Modifier
-                .size(38.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .size(36.dp)
+                .tactileSurface(shape = toggleShape, elevation = 3.dp)
                 .clickable(
                     interactionSource = toggleInteraction,
                     indication = null,
@@ -382,13 +394,13 @@ private fun FileToolTopHeader(
         ) {
             if (viewMode == FileViewMode.List) {
                 GridToggleIcon(
-                    color = LeafGreenDarkColors.CommandHighlight,
-                    modifier = Modifier.size(20.dp),
+                    color = LeafGreenDarkColors.TextPrimary.copy(alpha = 0.88f),
+                    modifier = Modifier.size(18.dp),
                 )
             } else {
                 ListToggleIcon(
-                    color = LeafGreenDarkColors.CommandHighlight,
-                    modifier = Modifier.size(20.dp),
+                    color = LeafGreenDarkColors.TextPrimary.copy(alpha = 0.88f),
+                    modifier = Modifier.size(18.dp),
                 )
             }
         }
@@ -403,16 +415,14 @@ fun FilePathBar(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val shape = remember { RoundedCornerShape(14.dp) }
+    val shape = remember { RoundedCornerShape(13.dp) }
     val interactionSource = remember { MutableInteractionSource() }
 
     Row(
         modifier = modifier
             .fillMaxWidth()
             .height(40.dp)
-            .clip(shape)
-            .background(FilePathBarBg)
-            .border(width = 1.dp, color = FileCardBorderIdle, shape = shape)
+            .recessedWell(shape = shape)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -429,7 +439,7 @@ fun FilePathBar(
         } else {
             ProjectFolderIcon(
                 color = LeafGreenDarkColors.AccentPurple,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(19.dp),
             )
         }
 
@@ -445,7 +455,7 @@ fun FilePathBar(
                     LeafGreenDarkColors.TextSecondary
                 },
                 fontFamily = FontFamily.Monospace,
-                fontSize = 13.5.sp,
+                fontSize = 13.sp,
                 platformStyle = PlatformTextStyle(includeFontPadding = false),
             ),
             maxLines = 1,
@@ -453,8 +463,8 @@ fun FilePathBar(
         )
 
         ChevronRightSmallIcon(
-            color = LeafGreenDarkColors.TextSecondary,
-            modifier = Modifier.size(15.dp),
+            color = LeafGreenDarkColors.TextSecondary.copy(alpha = 0.7f),
+            modifier = Modifier.size(14.dp),
         )
     }
 }
@@ -468,86 +478,121 @@ private fun FileListContent(
     onItemClick: (FileNode) -> Unit,
     onItemLongClick: (FileNode) -> Unit,
 ) {
-    val cardShape = remember { RoundedCornerShape(14.dp) }
+    val groupShape = remember { RoundedCornerShape(18.dp) }
 
     LazyColumn(
         modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = 14.dp),
     ) {
-        items(
-            items = entries,
-            key = { it.id },
-        ) { node ->
-            val isSelected = node.id in selectedIds
-            val interactionSource = remember { MutableInteractionSource() }
-
-            Row(
+        item(key = "ios_grouped_file_card") {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(64.dp)
-                    .clip(cardShape)
-                    .background(
-                        if (isSelected) LeafGreenDarkColors.SurfaceContainer else FileCardSurfaceIdle,
-                    )
-                    .border(
-                        width = if (isSelected) 1.4.dp else 1.dp,
-                        color = if (isSelected) LeafGreenDarkColors.PrimaryGreen else FileCardBorderIdle,
-                        shape = cardShape,
-                    )
-                    .combinedClickable(
-                        interactionSource = interactionSource,
-                        indication = null,
-                        onClick = { onItemClick(node) },
-                        onLongClick = { onItemLongClick(node) },
-                    )
-                    .padding(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .tactileSurface(
+                        shape = groupShape,
+                        topColor = Color(0xFF2F343E),
+                        bottomColor = Color(0xFF282C34),
+                        elevation = 5.dp,
+                    ),
             ) {
-                FileNodeGlyph(
-                    type = node.type,
-                    modifier = Modifier.size(23.dp),
-                )
+                entries.forEachIndexed { index, node ->
+                    val isSelected = node.id in selectedIds
+                    val interactionSource = remember { MutableInteractionSource() }
+                    val badgeTint = when (node.type) {
+                        FileEntryType.Folder -> LeafGreenDarkColors.AccentAmber
+                        FileEntryType.ProjectFolder -> LeafGreenDarkColors.AccentPurple
+                        FileEntryType.File -> LeafGreenDarkColors.AccentCyan
+                    }
 
-                Spacer(modifier = Modifier.width(14.dp))
+                    if (index > 0) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 64.dp)
+                                .height(0.6.dp)
+                                .background(LeafGreenDarkColors.HairlineSeparator),
+                        )
+                    }
 
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = node.name,
-                        style = TextStyle(
-                            color = LeafGreenDarkColors.TextPrimary,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Normal,
-                            platformStyle = PlatformTextStyle(includeFontPadding = false),
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = node.subtitle,
-                        style = TextStyle(
-                            color = LeafGreenDarkColors.TextSecondary,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp,
-                            platformStyle = PlatformTextStyle(includeFontPadding = false),
-                        ),
-                        maxLines = 1,
-                    )
-                }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(62.dp)
+                            .background(
+                                if (isSelected) {
+                                    LeafGreenDarkColors.AccentBlue.copy(alpha = 0.14f)
+                                } else {
+                                    Color.Transparent
+                                },
+                            )
+                            .combinedClickable(
+                                interactionSource = interactionSource,
+                                indication = null,
+                                onClick = { onItemClick(node) },
+                                onLongClick = { onItemLongClick(node) },
+                            )
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SquircleIconBadge(tintColor = badgeTint, size = 36.dp, cornerRadius = 10.dp) {
+                            FileNodeGlyph(
+                                type = node.type,
+                                modifier = Modifier.size(21.dp),
+                            )
+                        }
 
-                if (isSelectionMode) {
-                    Spacer(modifier = Modifier.width(10.dp))
-                    SelectionCircleIndicator(
-                        isSelected = isSelected,
-                        selectedFill = LeafGreenDarkColors.CommandHighlight,
-                        selectedCheckColor = LeafGreenDarkColors.TerminalBackground,
-                        unselectedFill = FileSelectionUncheckedDot,
-                        modifier = Modifier.size(20.dp),
-                    )
+                        Spacer(modifier = Modifier.width(14.dp))
+
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Text(
+                                text = node.name,
+                                style = TextStyle(
+                                    color = LeafGreenDarkColors.TextPrimary,
+                                    fontFamily = LeafGreenDarkColors.UiFontFamily,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = if (node.isDirectory) {
+                                    "${node.subtitle} · ${node.children.size} 项"
+                                } else {
+                                    "${node.subtitle} · ${node.modifiedTime}"
+                                },
+                                style = TextStyle(
+                                    color = LeafGreenDarkColors.TextSecondary,
+                                    fontFamily = LeafGreenDarkColors.UiFontFamily,
+                                    fontSize = 12.sp,
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.width(8.dp))
+
+                        if (isSelectionMode) {
+                            SelectionCircleIndicator(
+                                isSelected = isSelected,
+                                selectedFill = LeafGreenDarkColors.AccentBlue,
+                                selectedCheckColor = Color.White,
+                                unselectedFill = FileSelectionUncheckedDot,
+                                modifier = Modifier.size(21.dp),
+                            )
+                        } else {
+                            ChevronRightSmallIcon(
+                                color = LeafGreenDarkColors.TextSecondary.copy(alpha = 0.45f),
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -564,12 +609,12 @@ private fun FileGridContent(
     onItemLongClick: (FileNode) -> Unit,
 ) {
     val rows = remember(entries) { entries.chunked(4) }
-    val cellShape = remember { RoundedCornerShape(14.dp) }
+    val cellShape = remember { RoundedCornerShape(16.dp) }
 
     LazyColumn(
         modifier = Modifier.fillMaxWidth(),
         contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         items(
             items = rows,
@@ -577,7 +622,7 @@ private fun FileGridContent(
         ) { rowNodes ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 for (node in rowNodes) {
                     val isSelected = node.id in selectedIds
@@ -587,22 +632,16 @@ private fun FileGridContent(
                         modifier = Modifier
                             .weight(1f)
                             .height(102.dp)
-                            .clip(cellShape)
-                            .background(
-                                if (isSelected) {
-                                    LeafGreenDarkColors.SurfaceContainer
-                                } else {
-                                    FileCardSurfaceIdle
-                                },
-                            )
-                            .border(
-                                width = if (isSelected) 1.4.dp else 1.dp,
-                                color = if (isSelected) {
-                                    LeafGreenDarkColors.PrimaryGreen
-                                } else {
-                                    FileCardBorderIdle
-                                },
+                            .tactileSurface(
                                 shape = cellShape,
+                                topColor = if (isSelected) Color(0xFF33425A) else Color(0xFF303540),
+                                bottomColor = if (isSelected) Color(0xFF283448) else Color(0xFF282C34),
+                                rimTopColor = if (isSelected) {
+                                    LeafGreenDarkColors.AccentBlue.copy(alpha = 0.55f)
+                                } else {
+                                    LeafGreenDarkColors.SpecularTopRim
+                                },
+                                elevation = 4.dp,
                             )
                             .combinedClickable(
                                 interactionSource = interactionSource,
@@ -615,12 +654,12 @@ private fun FileGridContent(
                         if (isSelectionMode) {
                             SelectionCircleIndicator(
                                 isSelected = isSelected,
-                                selectedFill = LeafGreenDarkColors.CommandHighlight,
-                                selectedCheckColor = LeafGreenDarkColors.TerminalBackground,
+                                selectedFill = LeafGreenDarkColors.AccentBlue,
+                                selectedCheckColor = Color.White,
                                 unselectedFill = FileSelectionUncheckedDot,
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
-                                    .size(16.dp),
+                                    .size(17.dp),
                             )
                         }
 
@@ -782,20 +821,20 @@ private fun FloatingIconActionButton(
     icon: @Composable (Color) -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    val bgColor = if (enabled) LeafGreenDarkColors.SurfaceContainer else UnifiedSheetTokens.DisabledBg
-    val borderColor = if (enabled) LeafGreenDarkColors.AccentBlue else UnifiedSheetTokens.SubtleBorder
-    val iconColor = if (enabled) LeafGreenDarkColors.AccentBlue else UnifiedSheetTokens.DisabledText
+    val topColor = if (enabled) Color(0xFF3E4554) else UnifiedSheetTokens.DisabledBg
+    val bottomColor = if (enabled) Color(0xFF2E3340) else UnifiedSheetTokens.DisabledBg
+    val iconColor = if (enabled) LeafGreenDarkColors.TextPrimary else UnifiedSheetTokens.DisabledText
 
     Box(
         modifier = Modifier
-            .size(42.dp)
+            .size(44.dp)
             .semantics { contentDescription = contentDesc }
-            .clip(CircleShape)
-            .background(bgColor)
-            .border(
-                width = 1.dp,
-                color = borderColor,
+            .tactileSurface(
                 shape = CircleShape,
+                topColor = topColor,
+                bottomColor = bottomColor,
+                rimTopColor = if (enabled) Color.White.copy(alpha = 0.24f) else LeafGreenDarkColors.SpecularTopRim,
+                elevation = if (enabled) 7.dp else 0.dp,
             )
             .clickable(
                 interactionSource = interactionSource,
@@ -1017,22 +1056,23 @@ private fun SelectionActionCard(
     val iconColor = when {
         !enabled -> FileActionDisabledColor
         isDanger -> FileDeleteAccent
-        else -> LeafGreenDarkColors.CommandHighlight
+        else -> LeafGreenDarkColors.TextPrimary
     }
     val labelColor = when {
         !enabled -> FileActionDisabledColor
         isDanger -> FileDeleteAccent
         else -> LeafGreenDarkColors.TextSecondary
     }
-    val bgColor = if (enabled) FileCardSurfaceIdle else FileActionDisabledBg
-    val borderColor = if (enabled) FileCardBorderIdle else FileCardBorderIdle.copy(alpha = 0.55f)
 
     Column(
         modifier = modifier
             .height(54.dp)
-            .clip(cardShape)
-            .background(bgColor)
-            .border(width = 1.dp, color = borderColor, shape = cardShape)
+            .tactileSurface(
+                shape = cardShape,
+                topColor = if (enabled) LeafGreenDarkColors.SurfaceTopHighlight else FileActionDisabledBg,
+                bottomColor = if (enabled) LeafGreenDarkColors.SurfaceContainer else FileActionDisabledBg,
+                elevation = if (enabled) 3.dp else 0.dp,
+            )
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -1048,8 +1088,9 @@ private fun SelectionActionCard(
             text = label,
             style = TextStyle(
                 color = labelColor,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 11.sp,
+                fontFamily = LeafGreenDarkColors.UiFontFamily,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Medium,
                 platformStyle = PlatformTextStyle(includeFontPadding = false),
             ),
             maxLines = 1,

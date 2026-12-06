@@ -6,16 +6,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.dp
 
+private fun Color.lighten(fraction: Float): Color = lerp(this, Color.White, fraction.coerceIn(0f, 1f))
+private fun Color.darken(fraction: Float): Color = lerp(this, Color.Black, fraction.coerceIn(0f, 1f))
+
 /**
- * 普通文件夹轮廓图标（复刻 01/03.png）。
+ * 双层立体文件夹图标（macOS / iOS Files 质感）：
+ * 后盖深色折耳 + 前盖垂直微渐变立体面板 + 顶部柔光折痕高光线。
  */
 @Composable
 fun FileFolderIcon(
@@ -23,35 +28,55 @@ fun FileFolderIcon(
     modifier: Modifier = Modifier,
 ) {
     Canvas(modifier = modifier) {
-        val strokePx = 1.6.dp.toPx()
         val w = size.width
         val h = size.height
-        val path = Path().apply {
-            moveTo(w * 0.12f, h * 0.24f)
-            lineTo(w * 0.42f, h * 0.24f)
-            lineTo(w * 0.50f, h * 0.34f)
-            lineTo(w * 0.88f, h * 0.34f)
-            lineTo(w * 0.88f, h * 0.82f)
-            lineTo(w * 0.12f, h * 0.82f)
+        val backColor = color.darken(0.24f)
+        val frontTop = color.lighten(0.14f)
+        val frontBottom = color.darken(0.10f)
+
+        // 后盖（带左上标签耳）
+        val backPath = Path().apply {
+            val r = w * 0.11f
+            moveTo(w * 0.08f, h * 0.28f)
+            quadraticTo(w * 0.08f, h * 0.15f, w * 0.08f + r, h * 0.15f)
+            lineTo(w * 0.37f, h * 0.15f)
+            lineTo(w * 0.47f, h * 0.27f)
+            lineTo(w * 0.84f, h * 0.27f)
+            quadraticTo(w * 0.92f, h * 0.27f, w * 0.92f, h * 0.37f)
+            lineTo(w * 0.92f, h * 0.80f)
+            lineTo(w * 0.08f, h * 0.80f)
             close()
         }
-        drawPath(
-            path = path,
-            color = color,
-            style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        drawPath(path = backPath, color = backColor)
+
+        // 前盖立体圆角面板（垂直渐层）
+        val frontTopY = h * 0.33f
+        val frontHeight = h * 0.53f
+        val frontRadius = CornerRadius(w * 0.12f, w * 0.12f)
+        drawRoundRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(frontTop, frontBottom),
+                startY = frontTopY,
+                endY = frontTopY + frontHeight,
+            ),
+            topLeft = Offset(w * 0.08f, frontTopY),
+            size = Size(w * 0.84f, frontHeight),
+            cornerRadius = frontRadius,
         )
-        // 文件夹翻盖横线
+
+        // 顶部细微高光折痕
         drawLine(
-            color = color,
-            start = Offset(w * 0.12f, h * 0.44f),
-            end = Offset(w * 0.88f, h * 0.44f),
-            strokeWidth = strokePx * 0.85f,
+            color = Color.White.copy(alpha = 0.34f),
+            start = Offset(w * 0.15f, frontTopY + h * 0.025f),
+            end = Offset(w * 0.85f, frontTopY + h * 0.025f),
+            strokeWidth = 1.dp.toPx(),
+            cap = StrokeCap.Round,
         )
     }
 }
 
 /**
- * 项目代码文件夹图标（带内部 <> 符号，复刻 02/04.png）。
+ * 双层立体项目目录图标（带精刻反白 </> 代码符号）：
  */
 @Composable
 fun ProjectFolderIcon(
@@ -59,42 +84,74 @@ fun ProjectFolderIcon(
     modifier: Modifier = Modifier,
 ) {
     Canvas(modifier = modifier) {
-        val strokePx = 1.55.dp.toPx()
         val w = size.width
         val h = size.height
-        val folderPath = Path().apply {
-            moveTo(w * 0.10f, h * 0.22f)
-            lineTo(w * 0.40f, h * 0.22f)
-            lineTo(w * 0.48f, h * 0.33f)
-            lineTo(w * 0.90f, h * 0.33f)
-            lineTo(w * 0.90f, h * 0.82f)
-            lineTo(w * 0.10f, h * 0.82f)
+        val backColor = color.darken(0.28f)
+        val frontTop = color.lighten(0.12f)
+        val frontBottom = color.darken(0.12f)
+
+        val backPath = Path().apply {
+            val r = w * 0.11f
+            moveTo(w * 0.08f, h * 0.28f)
+            quadraticTo(w * 0.08f, h * 0.15f, w * 0.08f + r, h * 0.15f)
+            lineTo(w * 0.37f, h * 0.15f)
+            lineTo(w * 0.47f, h * 0.27f)
+            lineTo(w * 0.84f, h * 0.27f)
+            quadraticTo(w * 0.92f, h * 0.27f, w * 0.92f, h * 0.37f)
+            lineTo(w * 0.92f, h * 0.80f)
+            lineTo(w * 0.08f, h * 0.80f)
             close()
         }
-        drawPath(
-            path = folderPath,
-            color = color,
-            style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        drawPath(path = backPath, color = backColor)
+
+        val frontTopY = h * 0.33f
+        val frontHeight = h * 0.53f
+        drawRoundRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(frontTop, frontBottom),
+                startY = frontTopY,
+                endY = frontTopY + frontHeight,
+            ),
+            topLeft = Offset(w * 0.08f, frontTopY),
+            size = Size(w * 0.84f, frontHeight),
+            cornerRadius = CornerRadius(w * 0.12f, w * 0.12f),
         )
-        // 内部 < > 符号
-        val codeStroke = strokePx * 0.9f
-        val leftBracket = Path().apply {
-            moveTo(w * 0.43f, h * 0.47f)
-            lineTo(w * 0.31f, h * 0.58f)
-            lineTo(w * 0.43f, h * 0.69f)
+
+        drawLine(
+            color = Color.White.copy(alpha = 0.30f),
+            start = Offset(w * 0.15f, frontTopY + h * 0.025f),
+            end = Offset(w * 0.85f, frontTopY + h * 0.025f),
+            strokeWidth = 0.9.dp.toPx(),
+            cap = StrokeCap.Round,
+        )
+
+        // 反白精刻 <> 符号
+        val codeColor = Color(0xFF1A1E28).copy(alpha = 0.85f)
+        val strokePx = (w * 0.072f).coerceIn(1.2.dp.toPx(), 1.8.dp.toPx())
+        val leftAngle = Path().apply {
+            moveTo(w * 0.41f, h * 0.50f)
+            lineTo(w * 0.29f, h * 0.60f)
+            lineTo(w * 0.41f, h * 0.70f)
         }
-        val rightBracket = Path().apply {
-            moveTo(w * 0.57f, h * 0.47f)
-            lineTo(w * 0.69f, h * 0.58f)
-            lineTo(w * 0.57f, h * 0.69f)
+        val rightAngle = Path().apply {
+            moveTo(w * 0.59f, h * 0.50f)
+            lineTo(w * 0.71f, h * 0.60f)
+            lineTo(w * 0.59f, h * 0.70f)
         }
-        drawPath(leftBracket, color, style = Stroke(codeStroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
-        drawPath(rightBracket, color, style = Stroke(codeStroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawPath(leftAngle, codeColor, style = Stroke(strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawPath(rightAngle, codeColor, style = Stroke(strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawLine(
+            color = codeColor,
+            start = Offset(w * 0.53f, h * 0.49f),
+            end = Offset(w * 0.47f, h * 0.71f),
+            strokeWidth = strokePx * 0.9f,
+            cap = StrokeCap.Round,
+        )
     }
 }
 
 /**
- * 普通文件文档图标（复刻 01/03.png）。
+ * 双层立体折角文档图标（柔光纸面 + 折角阴影页 + 清晰文本横纹）。
  */
 @Composable
 fun FileDocumentIcon(
@@ -102,42 +159,50 @@ fun FileDocumentIcon(
     modifier: Modifier = Modifier,
 ) {
     Canvas(modifier = modifier) {
-        val strokePx = 1.55.dp.toPx()
         val w = size.width
         val h = size.height
-        val docPath = Path().apply {
-            moveTo(w * 0.22f, h * 0.14f)
-            lineTo(w * 0.60f, h * 0.14f)
-            lineTo(w * 0.80f, h * 0.34f)
-            lineTo(w * 0.80f, h * 0.86f)
-            lineTo(w * 0.22f, h * 0.86f)
+        val paperTop = color.lighten(0.18f)
+        val paperBottom = color.darken(0.08f)
+        val foldColor = color.darken(0.28f)
+        val inkColor = Color(0xFF1A1E28).copy(alpha = 0.58f)
+
+        val bodyPath = Path().apply {
+            moveTo(w * 0.24f, h * 0.10f)
+            lineTo(w * 0.60f, h * 0.10f)
+            lineTo(w * 0.82f, h * 0.32f)
+            lineTo(w * 0.82f, h * 0.84f)
+            quadraticTo(w * 0.82f, h * 0.91f, w * 0.75f, h * 0.91f)
+            lineTo(w * 0.24f, h * 0.91f)
+            quadraticTo(w * 0.17f, h * 0.91f, w * 0.17f, h * 0.84f)
+            lineTo(w * 0.17f, h * 0.17f)
+            quadraticTo(w * 0.17f, h * 0.10f, w * 0.24f, h * 0.10f)
             close()
         }
         drawPath(
-            path = docPath,
-            color = color,
-            style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round),
+            path = bodyPath,
+            brush = Brush.verticalGradient(listOf(paperTop, paperBottom)),
         )
-        // 文档内部两条文字横线
-        drawLine(
-            color = color,
-            start = Offset(w * 0.35f, h * 0.50f),
-            end = Offset(w * 0.67f, h * 0.50f),
-            strokeWidth = strokePx * 0.9f,
-            cap = StrokeCap.Round,
-        )
-        drawLine(
-            color = color,
-            start = Offset(w * 0.35f, h * 0.67f),
-            end = Offset(w * 0.58f, h * 0.67f),
-            strokeWidth = strokePx * 0.9f,
-            cap = StrokeCap.Round,
-        )
+
+        // 右上折页三角形
+        val foldPath = Path().apply {
+            moveTo(w * 0.60f, h * 0.10f)
+            lineTo(w * 0.60f, h * 0.27f)
+            quadraticTo(w * 0.60f, h * 0.32f, w * 0.65f, h * 0.32f)
+            lineTo(w * 0.82f, h * 0.32f)
+            close()
+        }
+        drawPath(path = foldPath, color = foldColor)
+
+        // 三条文本横纹
+        val lineStroke = (w * 0.068f).coerceIn(1.1.dp.toPx(), 1.6.dp.toPx())
+        drawLine(inkColor, Offset(w * 0.30f, h * 0.50f), Offset(w * 0.68f, h * 0.50f), lineStroke, StrokeCap.Round)
+        drawLine(inkColor, Offset(w * 0.30f, h * 0.63f), Offset(w * 0.68f, h * 0.63f), lineStroke, StrokeCap.Round)
+        drawLine(inkColor, Offset(w * 0.30f, h * 0.76f), Offset(w * 0.54f, h * 0.76f), lineStroke, StrokeCap.Round)
     }
 }
 
 /**
- * 路径栏小房子图标（复刻 01/03.png）。
+ * 立体实心小屋图标（用于路径栏与返回根目录）。
  */
 @Composable
 fun HomeHouseIcon(
@@ -145,30 +210,40 @@ fun HomeHouseIcon(
     modifier: Modifier = Modifier,
 ) {
     Canvas(modifier = modifier) {
-        val strokePx = 1.45.dp.toPx()
         val w = size.width
         val h = size.height
-        val path = Path().apply {
-            moveTo(w * 0.16f, h * 0.48f)
-            lineTo(w * 0.50f, h * 0.18f)
-            lineTo(w * 0.84f, h * 0.48f)
-            lineTo(w * 0.84f, h * 0.84f)
-            lineTo(w * 0.16f, h * 0.84f)
+        val roofTop = color.lighten(0.14f)
+        val wallBottom = color.darken(0.14f)
+
+        val housePath = Path().apply {
+            moveTo(w * 0.50f, h * 0.13f)
+            lineTo(w * 0.88f, h * 0.46f)
+            lineTo(w * 0.78f, h * 0.46f)
+            lineTo(w * 0.78f, h * 0.82f)
+            quadraticTo(w * 0.78f, h * 0.88f, w * 0.72f, h * 0.88f)
+            lineTo(w * 0.28f, h * 0.88f)
+            quadraticTo(w * 0.22f, h * 0.88f, w * 0.22f, h * 0.82f)
+            lineTo(w * 0.22f, h * 0.46f)
+            lineTo(w * 0.12f, h * 0.46f)
             close()
         }
-        drawPath(path, color, style = Stroke(strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round))
-        drawLine(
-            color = color,
-            start = Offset(w * 0.50f, h * 0.60f),
-            end = Offset(w * 0.50f, h * 0.84f),
-            strokeWidth = strokePx,
-            cap = StrokeCap.Round,
+        drawPath(
+            path = housePath,
+            brush = Brush.verticalGradient(listOf(roofTop, wallBottom)),
+        )
+
+        // 立体拱门镂空
+        drawRoundRect(
+            color = Color(0xFF1A1D24).copy(alpha = 0.78f),
+            topLeft = Offset(w * 0.41f, h * 0.57f),
+            size = Size(w * 0.18f, h * 0.31f),
+            cornerRadius = CornerRadius(w * 0.06f, w * 0.06f),
         )
     }
 }
 
 /**
- * 右上角网格视图切换图标（田字圆角方框，复刻 01/02.png）。
+ * 四宫格切换图标（双色圆角实心块，更有分量感）。
  */
 @Composable
 fun GridToggleIcon(
@@ -176,33 +251,23 @@ fun GridToggleIcon(
     modifier: Modifier = Modifier,
 ) {
     Canvas(modifier = modifier) {
-        val strokePx = 1.5.dp.toPx()
-        val inset = size.width * 0.14f
-        val boxSize = size.width - inset * 2
-        drawRoundRect(
-            color = color,
-            topLeft = Offset(inset, inset),
-            size = Size(boxSize, boxSize),
-            cornerRadius = CornerRadius(3.dp.toPx()),
-            style = Stroke(width = strokePx),
-        )
-        drawLine(
-            color = color,
-            start = Offset(size.width * 0.5f, inset),
-            end = Offset(size.width * 0.5f, inset + boxSize),
-            strokeWidth = strokePx,
-        )
-        drawLine(
-            color = color,
-            start = Offset(inset, size.height * 0.5f),
-            end = Offset(inset + boxSize, size.height * 0.5f),
-            strokeWidth = strokePx,
-        )
+        val w = size.width
+        val gap = w * 0.14f
+        val pad = w * 0.10f
+        val cell = (w - pad * 2f - gap) / 2f
+        val radius = CornerRadius(w * 0.12f, w * 0.12f)
+        val topBrush = Brush.verticalGradient(listOf(color.lighten(0.12f), color.darken(0.08f)))
+        val second = pad + cell + gap
+
+        drawRoundRect(brush = topBrush, topLeft = Offset(pad, pad), size = Size(cell, cell), cornerRadius = radius)
+        drawRoundRect(brush = topBrush, topLeft = Offset(second, pad), size = Size(cell, cell), cornerRadius = radius)
+        drawRoundRect(brush = topBrush, topLeft = Offset(pad, second), size = Size(cell, cell), cornerRadius = radius)
+        drawRoundRect(brush = topBrush, topLeft = Offset(second, second), size = Size(cell, cell), cornerRadius = radius)
     }
 }
 
 /**
- * 右上角列表视图切换图标（三行点+横线，复刻 03/04.png）。
+ * 列表切换图标（圆润加粗三横线 + 前置圆点）。
  */
 @Composable
 fun ListToggleIcon(
@@ -210,15 +275,15 @@ fun ListToggleIcon(
     modifier: Modifier = Modifier,
 ) {
     Canvas(modifier = modifier) {
-        val strokePx = 1.5.dp.toPx()
-        val dotR = 1.2.dp.toPx()
-        val ys = floatArrayOf(size.height * 0.25f, size.height * 0.50f, size.height * 0.75f)
-        for (y in ys) {
-            drawCircle(color = color, radius = dotR, center = Offset(size.width * 0.20f, y))
+        val strokePx = 2.0.dp.toPx()
+        val dotR = 1.4.dp.toPx()
+        val ys = listOf(0.24f, 0.50f, 0.76f)
+        for (yf in ys) {
+            drawCircle(color = color, radius = dotR, center = Offset(size.width * 0.18f, size.height * yf))
             drawLine(
                 color = color,
-                start = Offset(size.width * 0.36f, y),
-                end = Offset(size.width * 0.86f, y),
+                start = Offset(size.width * 0.34f, size.height * yf),
+                end = Offset(size.width * 0.88f, size.height * yf),
                 strokeWidth = strokePx,
                 cap = StrokeCap.Round,
             )
@@ -232,18 +297,22 @@ fun ChevronRightSmallIcon(
     modifier: Modifier = Modifier,
 ) {
     Canvas(modifier = modifier) {
-        val strokePx = 1.3.dp.toPx()
-        val path = Path().apply {
-            moveTo(size.width * 0.34f, size.height * 0.22f)
-            lineTo(size.width * 0.66f, size.height * 0.50f)
-            lineTo(size.width * 0.34f, size.height * 0.78f)
+        val strokePx = 1.8.dp.toPx()
+        val p = Path().apply {
+            moveTo(size.width * 0.34f, size.height * 0.20f)
+            lineTo(size.width * 0.68f, size.height * 0.50f)
+            lineTo(size.width * 0.34f, size.height * 0.80f)
         }
-        drawPath(path, color, style = Stroke(strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawPath(
+            path = p,
+            color = color,
+            style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
     }
 }
 
 /**
- * 返回上一级目录回旋箭头图标（U 形回旋折返向上/左箭头）。
+ * 返回上一级圆润回旋箭头图标。
  */
 @Composable
 fun ReturnUpLevelIcon(
@@ -251,86 +320,77 @@ fun ReturnUpLevelIcon(
     modifier: Modifier = Modifier,
 ) {
     Canvas(modifier = modifier) {
-        val strokePx = 1.65.dp.toPx()
         val w = size.width
         val h = size.height
+        val strokePx = 1.9.dp.toPx()
 
-        // 下方水平起点 -> 右侧半圆回旋 -> 上方水平向左箭头主干
-        val shaft = Path().apply {
-            moveTo(w * 0.28f, h * 0.78f)
-            lineTo(w * 0.62f, h * 0.78f)
-            cubicTo(
-                w * 0.88f, h * 0.78f,
-                w * 0.88f, h * 0.34f,
-                w * 0.62f, h * 0.34f,
-            )
-            lineTo(w * 0.20f, h * 0.34f)
-        }
-        drawPath(
-            path = shaft,
-            color = color,
-            style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round),
-        )
-
-        // 左上方箭头尖端
         val arrowHead = Path().apply {
             moveTo(w * 0.38f, h * 0.16f)
-            lineTo(w * 0.18f, h * 0.34f)
-            lineTo(w * 0.38f, h * 0.52f)
+            lineTo(w * 0.16f, h * 0.36f)
+            lineTo(w * 0.38f, h * 0.56f)
         }
         drawPath(
             path = arrowHead,
             color = color,
             style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round),
         )
+
+        val uTurn = Path().apply {
+            moveTo(w * 0.20f, h * 0.36f)
+            lineTo(w * 0.60f, h * 0.36f)
+            quadraticTo(w * 0.84f, h * 0.36f, w * 0.84f, h * 0.58f)
+            quadraticTo(w * 0.84f, h * 0.80f, w * 0.60f, h * 0.80f)
+            lineTo(w * 0.26f, h * 0.80f)
+        }
+        drawPath(
+            path = uTurn,
+            color = color,
+            style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
     }
 }
 
-/**
- * 新建加号矢量图标。
- */
 @Composable
 fun PlusActionIcon(
     color: Color,
     modifier: Modifier = Modifier,
 ) {
     Canvas(modifier = modifier) {
-        val strokePx = 1.8.dp.toPx()
-        val inset = size.width * 0.20f
-        val midX = size.width * 0.5f
-        val midY = size.height * 0.5f
-        drawLine(color, Offset(inset, midY), Offset(size.width - inset, midY), strokePx, StrokeCap.Round)
-        drawLine(color, Offset(midX, inset), Offset(midX, size.height - inset), strokePx, StrokeCap.Round)
+        val strokePx = 2.1.dp.toPx()
+        drawLine(color, Offset(size.width * 0.50f, size.height * 0.18f), Offset(size.width * 0.50f, size.height * 0.82f), strokePx, StrokeCap.Round)
+        drawLine(color, Offset(size.width * 0.18f, size.height * 0.50f), Offset(size.width * 0.82f, size.height * 0.50f), strokePx, StrokeCap.Round)
     }
 }
 
-/**
- * 全选图标（复刻 05~08.png 底部选择控制行「全选」图标）。
- */
 @Composable
 fun SelectAllIcon(
     color: Color,
     modifier: Modifier = Modifier,
 ) {
     Canvas(modifier = modifier) {
-        val strokePx = 1.35.dp.toPx()
+        val strokePx = 1.6.dp.toPx()
         val w = size.width
         val h = size.height
-        val check1 = Path().apply {
-            moveTo(w * 0.10f, h * 0.30f)
-            lineTo(w * 0.22f, h * 0.42f)
-            lineTo(w * 0.38f, h * 0.20f)
+        val cr = CornerRadius(w * 0.18f, w * 0.18f)
+        drawRoundRect(
+            color = color.copy(alpha = 0.22f),
+            topLeft = Offset(w * 0.14f, h * 0.14f),
+            size = Size(w * 0.72f, h * 0.72f),
+            cornerRadius = cr,
+        )
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(w * 0.14f, h * 0.14f),
+            size = Size(w * 0.72f, h * 0.72f),
+            cornerRadius = cr,
+            style = Stroke(strokePx),
+        )
+        val check = Path().apply {
+            moveTo(w * 0.30f, h * 0.52f)
+            lineTo(w * 0.45f, h * 0.67f)
+            lineTo(w * 0.72f, h * 0.35f)
         }
-        val check2 = Path().apply {
-            moveTo(w * 0.10f, h * 0.70f)
-            lineTo(w * 0.22f, h * 0.82f)
-            lineTo(w * 0.38f, h * 0.60f)
-        }
-        drawPath(check1, color, style = Stroke(strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round))
-        drawPath(check2, color, style = Stroke(strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round))
-        drawLine(color, Offset(w * 0.50f, h * 0.28f), Offset(w * 0.90f, h * 0.28f), strokePx, StrokeCap.Round)
-        drawLine(color, Offset(w * 0.50f, h * 0.52f), Offset(w * 0.90f, h * 0.52f), strokePx, StrokeCap.Round)
-        drawLine(color, Offset(w * 0.50f, h * 0.76f), Offset(w * 0.90f, h * 0.76f), strokePx, StrokeCap.Round)
+        drawPath(check, color, style = Stroke(strokePx * 1.05f, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }
 
@@ -340,16 +400,12 @@ fun CancelCrossSmallIcon(
     modifier: Modifier = Modifier,
 ) {
     Canvas(modifier = modifier) {
-        val strokePx = 1.4.dp.toPx()
-        val inset = size.width * 0.22f
-        drawLine(color, Offset(inset, inset), Offset(size.width - inset, size.height - inset), strokePx, StrokeCap.Round)
-        drawLine(color, Offset(size.width - inset, inset), Offset(inset, size.height - inset), strokePx, StrokeCap.Round)
+        val strokePx = 1.8.dp.toPx()
+        drawLine(color, Offset(size.width * 0.24f, size.height * 0.24f), Offset(size.width * 0.76f, size.height * 0.76f), strokePx, StrokeCap.Round)
+        drawLine(color, Offset(size.width * 0.76f, size.height * 0.24f), Offset(size.width * 0.24f, size.height * 0.76f), strokePx, StrokeCap.Round)
     }
 }
 
-/**
- * 选择模式圆点/勾选徽章（复刻 05~08.png）。
- */
 @Composable
 fun SelectionCircleIndicator(
     isSelected: Boolean,
@@ -359,89 +415,97 @@ fun SelectionCircleIndicator(
     modifier: Modifier = Modifier,
 ) {
     Canvas(modifier = modifier) {
-        val radius = size.minDimension * 0.5f
+        val r = size.minDimension * 0.46f
+        val center = Offset(size.width / 2f, size.height / 2f)
         if (isSelected) {
-            drawCircle(color = selectedFill, radius = radius)
-            val strokePx = 1.8.dp.toPx()
-            val checkPath = Path().apply {
-                moveTo(size.width * 0.27f, size.height * 0.52f)
+            drawCircle(
+                brush = Brush.verticalGradient(listOf(selectedFill.lighten(0.14f), selectedFill.darken(0.08f))),
+                radius = r,
+                center = center,
+            )
+            val check = Path().apply {
+                moveTo(size.width * 0.28f, size.height * 0.52f)
                 lineTo(size.width * 0.44f, size.height * 0.68f)
-                lineTo(size.width * 0.74f, size.height * 0.34f)
+                lineTo(size.width * 0.73f, size.height * 0.34f)
             }
             drawPath(
-                path = checkPath,
+                path = check,
                 color = selectedCheckColor,
-                style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                style = Stroke(width = 1.9.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
             )
         } else {
-            drawCircle(color = unselectedFill, radius = radius)
+            drawCircle(
+                color = unselectedFill.copy(alpha = 0.22f),
+                radius = r,
+                center = center,
+            )
+            drawCircle(
+                color = unselectedFill,
+                radius = r,
+                center = center,
+                style = Stroke(width = 1.3.dp.toPx()),
+            )
         }
     }
 }
 
-// --- 选择模式双排 8 项操作图标（复刻 05~08.png） ---
+// ==================== 底部双排操作栏双色调立体图标 ====================
 
 @Composable
 fun OpCompressIcon(color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
-        val strokePx = 1.45.dp.toPx()
+        val strokePx = 1.6.dp.toPx()
         val w = size.width
         val h = size.height
-        val doc = Path().apply {
-            moveTo(w * 0.22f, h * 0.14f)
-            lineTo(w * 0.60f, h * 0.14f)
-            lineTo(w * 0.78f, h * 0.32f)
-            lineTo(w * 0.78f, h * 0.86f)
-            lineTo(w * 0.22f, h * 0.86f)
-            close()
-        }
-        drawPath(doc, color, style = Stroke(strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round))
-        // 拉链齿
-        val xs = floatArrayOf(w * 0.46f, w * 0.54f, w * 0.46f, w * 0.54f)
-        val ys = floatArrayOf(h * 0.32f, h * 0.44f, h * 0.56f, h * 0.68f)
-        for (i in xs.indices) {
-            drawCircle(color, radius = 1.1.dp.toPx(), center = Offset(xs[i], ys[i]))
-        }
+        val cr = CornerRadius(w * 0.16f, w * 0.16f)
+        drawRoundRect(color.copy(alpha = 0.18f), Offset(w * 0.14f, h * 0.18f), Size(w * 0.72f, h * 0.66f), cr)
+        drawRoundRect(color, Offset(w * 0.14f, h * 0.18f), Size(w * 0.72f, h * 0.66f), cr, style = Stroke(strokePx))
+        drawLine(color, Offset(w * 0.50f, h * 0.22f), Offset(w * 0.50f, h * 0.56f), strokePx, StrokeCap.Round)
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(w * 0.41f, h * 0.54f),
+            size = Size(w * 0.18f, h * 0.20f),
+            cornerRadius = CornerRadius(2.dp.toPx()),
+        )
     }
 }
 
 @Composable
 fun OpPathLinkIcon(color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
-        val strokePx = 1.5.dp.toPx()
+        val strokePx = 1.7.dp.toPx()
         val w = size.width
         val h = size.height
-        rotate(degrees = -45f) {
-            drawRoundRect(
-                color = color,
-                topLeft = Offset(w * 0.14f, h * 0.36f),
-                size = Size(w * 0.36f, h * 0.28f),
-                cornerRadius = CornerRadius(h * 0.14f),
-                style = Stroke(strokePx),
-            )
-            drawRoundRect(
-                color = color,
-                topLeft = Offset(w * 0.50f, h * 0.36f),
-                size = Size(w * 0.36f, h * 0.28f),
-                cornerRadius = CornerRadius(h * 0.14f),
-                style = Stroke(strokePx),
-            )
-            drawLine(color, Offset(w * 0.40f, h * 0.50f), Offset(w * 0.60f, h * 0.50f), strokePx, StrokeCap.Round)
-        }
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(w * 0.10f, h * 0.34f),
+            size = Size(w * 0.44f, h * 0.32f),
+            cornerRadius = CornerRadius(h * 0.16f),
+            style = Stroke(strokePx),
+        )
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(w * 0.46f, h * 0.34f),
+            size = Size(w * 0.44f, h * 0.32f),
+            cornerRadius = CornerRadius(h * 0.16f),
+            style = Stroke(strokePx),
+        )
     }
 }
 
 @Composable
 fun OpInfoIcon(color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
-        val strokePx = 1.5.dp.toPx()
-        drawCircle(color, radius = size.minDimension * 0.40f, style = Stroke(strokePx))
-        drawCircle(color, radius = 1.1.dp.toPx(), center = Offset(size.width * 0.50f, size.height * 0.34f))
+        val strokePx = 1.6.dp.toPx()
+        val r = size.minDimension * 0.41f
+        drawCircle(color.copy(alpha = 0.18f), radius = r)
+        drawCircle(color, radius = r, style = Stroke(strokePx))
+        drawCircle(color, radius = 1.25.dp.toPx(), center = Offset(size.width * 0.50f, size.height * 0.33f))
         drawLine(
             color = color,
-            start = Offset(size.width * 0.50f, size.height * 0.48f),
+            start = Offset(size.width * 0.50f, size.height * 0.46f),
             end = Offset(size.width * 0.50f, size.height * 0.70f),
-            strokeWidth = strokePx,
+            strokeWidth = strokePx * 1.1f,
             cap = StrokeCap.Round,
         )
     }
@@ -450,102 +514,88 @@ fun OpInfoIcon(color: Color, modifier: Modifier = Modifier) {
 @Composable
 fun OpTerminalBoxIcon(color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
-        val strokePx = 1.45.dp.toPx()
+        val strokePx = 1.6.dp.toPx()
         val w = size.width
         val h = size.height
-        drawRoundRect(
-            color = color,
-            topLeft = Offset(w * 0.12f, h * 0.18f),
-            size = Size(w * 0.76f, h * 0.64f),
-            cornerRadius = CornerRadius(3.dp.toPx()),
-            style = Stroke(strokePx),
-        )
-        val chevron = Path().apply {
-            moveTo(w * 0.28f, h * 0.38f)
-            lineTo(w * 0.44f, h * 0.50f)
-            lineTo(w * 0.28f, h * 0.62f)
+        val cr = CornerRadius(w * 0.16f, w * 0.16f)
+        drawRoundRect(color.copy(alpha = 0.18f), Offset(w * 0.10f, h * 0.16f), Size(w * 0.80f, h * 0.68f), cr)
+        drawRoundRect(color, Offset(w * 0.10f, h * 0.16f), Size(w * 0.80f, h * 0.68f), cr, style = Stroke(strokePx))
+        val p = Path().apply {
+            moveTo(w * 0.27f, h * 0.38f)
+            lineTo(w * 0.42f, h * 0.50f)
+            lineTo(w * 0.27f, h * 0.62f)
         }
-        drawPath(chevron, color, style = Stroke(strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round))
-        drawLine(color, Offset(w * 0.52f, h * 0.62f), Offset(w * 0.72f, h * 0.62f), strokePx, StrokeCap.Round)
+        drawPath(p, color, style = Stroke(strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawLine(color, Offset(w * 0.49f, h * 0.62f), Offset(w * 0.72f, h * 0.62f), strokePx, StrokeCap.Round)
     }
 }
 
 @Composable
 fun OpCopyIcon(color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
-        val strokePx = 1.45.dp.toPx()
+        val strokePx = 1.6.dp.toPx()
         val w = size.width
         val h = size.height
-        val corner = CornerRadius(2.5.dp.toPx())
-        drawRoundRect(
-            color = color,
-            topLeft = Offset(w * 0.32f, h * 0.16f),
-            size = Size(w * 0.52f, h * 0.52f),
-            cornerRadius = corner,
-            style = Stroke(strokePx),
-        )
-        val backPath = Path().apply {
-            moveTo(w * 0.32f, h * 0.34f)
-            lineTo(w * 0.18f, h * 0.34f)
-            lineTo(w * 0.18f, h * 0.84f)
-            lineTo(w * 0.68f, h * 0.84f)
-            lineTo(w * 0.68f, h * 0.68f)
-        }
-        drawPath(backPath, color, style = Stroke(strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        val cr = CornerRadius(w * 0.14f, w * 0.14f)
+        drawRoundRect(color.copy(alpha = 0.20f), Offset(w * 0.32f, h * 0.12f), Size(w * 0.54f, h * 0.58f), cr)
+        drawRoundRect(color, Offset(w * 0.32f, h * 0.12f), Size(w * 0.54f, h * 0.58f), cr, style = Stroke(strokePx))
+        drawRoundRect(color, Offset(w * 0.14f, h * 0.30f), Size(w * 0.54f, h * 0.58f), cr, style = Stroke(strokePx))
     }
 }
 
 @Composable
 fun OpMoveScissorsIcon(color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
-        val strokePx = 1.45.dp.toPx()
+        val strokePx = 1.65.dp.toPx()
         val w = size.width
         val h = size.height
-        val ringR = w * 0.12f
-        drawCircle(color, radius = ringR, center = Offset(w * 0.28f, h * 0.28f), style = Stroke(strokePx))
-        drawCircle(color, radius = ringR, center = Offset(w * 0.28f, h * 0.72f), style = Stroke(strokePx))
-        drawLine(color, Offset(w * 0.38f, h * 0.36f), Offset(w * 0.82f, h * 0.74f), strokePx, StrokeCap.Round)
-        drawLine(color, Offset(w * 0.38f, h * 0.64f), Offset(w * 0.82f, h * 0.26f), strokePx, StrokeCap.Round)
+        drawLine(color, Offset(w * 0.18f, h * 0.50f), Offset(w * 0.80f, h * 0.50f), strokePx, StrokeCap.Round)
+        val arrow = Path().apply {
+            moveTo(w * 0.56f, h * 0.26f)
+            lineTo(w * 0.82f, h * 0.50f)
+            lineTo(w * 0.56f, h * 0.74f)
+        }
+        drawPath(arrow, color, style = Stroke(strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }
 
 @Composable
 fun OpRenamePencilIcon(color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
-        val strokePx = 1.45.dp.toPx()
+        val strokePx = 1.6.dp.toPx()
         val w = size.width
         val h = size.height
-        val path = Path().apply {
-            moveTo(w * 0.18f, h * 0.82f)
-            lineTo(w * 0.24f, h * 0.58f)
-            lineTo(w * 0.68f, h * 0.14f)
-            lineTo(w * 0.86f, h * 0.32f)
-            lineTo(w * 0.42f, h * 0.76f)
+        val pencil = Path().apply {
+            moveTo(w * 0.20f, h * 0.80f)
+            lineTo(w * 0.26f, h * 0.58f)
+            lineTo(w * 0.66f, h * 0.18f)
+            lineTo(w * 0.82f, h * 0.34f)
+            lineTo(w * 0.42f, h * 0.74f)
             close()
         }
-        drawPath(path, color, style = Stroke(strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawPath(pencil, color.copy(alpha = 0.22f))
+        drawPath(pencil, color, style = Stroke(strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }
 
 @Composable
 fun OpDeleteTrashIcon(color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
-        val strokePx = 1.45.dp.toPx()
+        val strokePx = 1.6.dp.toPx()
         val w = size.width
         val h = size.height
-        // 顶盖横线与提手
-        drawLine(color, Offset(w * 0.18f, h * 0.28f), Offset(w * 0.82f, h * 0.28f), strokePx, StrokeCap.Round)
-        drawLine(color, Offset(w * 0.38f, h * 0.18f), Offset(w * 0.62f, h * 0.18f), strokePx, StrokeCap.Round)
-        // 桶身
+        drawLine(color, Offset(w * 0.18f, h * 0.26f), Offset(w * 0.82f, h * 0.26f), strokePx, StrokeCap.Round)
+        drawLine(color, Offset(w * 0.38f, h * 0.16f), Offset(w * 0.62f, h * 0.16f), strokePx, StrokeCap.Round)
         val body = Path().apply {
-            moveTo(w * 0.26f, h * 0.28f)
+            moveTo(w * 0.26f, h * 0.26f)
             lineTo(w * 0.31f, h * 0.84f)
             lineTo(w * 0.69f, h * 0.84f)
-            lineTo(w * 0.74f, h * 0.28f)
+            lineTo(w * 0.74f, h * 0.26f)
+            close()
         }
+        drawPath(body, color.copy(alpha = 0.18f))
         drawPath(body, color, style = Stroke(strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round))
-        // 桶内竖纹
-        drawLine(color, Offset(w * 0.44f, h * 0.44f), Offset(w * 0.44f, h * 0.70f), strokePx * 0.9f, StrokeCap.Round)
-        drawLine(color, Offset(w * 0.56f, h * 0.44f), Offset(w * 0.56f, h * 0.70f), strokePx * 0.9f, StrokeCap.Round)
+        drawLine(color, Offset(w * 0.42f, h * 0.42f), Offset(w * 0.44f, h * 0.70f), strokePx * 0.9f, StrokeCap.Round)
+        drawLine(color, Offset(w * 0.58f, h * 0.42f), Offset(w * 0.56f, h * 0.70f), strokePx * 0.9f, StrokeCap.Round)
     }
 }
