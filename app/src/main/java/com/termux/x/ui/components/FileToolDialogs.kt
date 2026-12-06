@@ -413,7 +413,7 @@ fun FilePropertiesSheet(
                 .graphicsLayer { translationY = offsetY.value }
                 .tactileSurface(
                     shape = UnifiedSheetTokens.SheetShape,
-                    topColor = Color(0xFF313640),
+                    topColor = LeafGreenDarkColors.SheetTopHighlight,
                     bottomColor = UnifiedSheetTokens.Background,
                     elevation = 16.dp,
                 )
@@ -1106,7 +1106,7 @@ fun TargetDirectoryPickerSheet(
                 .graphicsLayer { translationY = offsetY.value }
                 .tactileSurface(
                     shape = UnifiedSheetTokens.SheetShape,
-                    topColor = Color(0xFF313640),
+                    topColor = LeafGreenDarkColors.SheetTopHighlight,
                     bottomColor = UnifiedSheetTokens.Background,
                     elevation = 16.dp,
                 )

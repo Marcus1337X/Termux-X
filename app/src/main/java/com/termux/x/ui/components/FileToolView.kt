@@ -490,8 +490,8 @@ private fun FileListContent(
                     .fillMaxWidth()
                     .tactileSurface(
                         shape = groupShape,
-                        topColor = Color(0xFF2F343E),
-                        bottomColor = Color(0xFF282C34),
+                        topColor = LeafGreenDarkColors.CardTopHighlight,
+                        bottomColor = LeafGreenDarkColors.CardBottom,
                         elevation = 5.dp,
                     ),
             ) {
@@ -634,8 +634,8 @@ private fun FileGridContent(
                             .height(102.dp)
                             .tactileSurface(
                                 shape = cellShape,
-                                topColor = if (isSelected) Color(0xFF33425A) else Color(0xFF303540),
-                                bottomColor = if (isSelected) Color(0xFF283448) else Color(0xFF282C34),
+                                topColor = if (isSelected) LeafGreenDarkColors.SelectedCardTop else LeafGreenDarkColors.CardTopHighlight,
+                                bottomColor = if (isSelected) LeafGreenDarkColors.SelectedCardBottom else LeafGreenDarkColors.CardBottom,
                                 rimTopColor = if (isSelected) {
                                     LeafGreenDarkColors.AccentBlue.copy(alpha = 0.55f)
                                 } else {
@@ -821,8 +821,8 @@ private fun FloatingIconActionButton(
     icon: @Composable (Color) -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    val topColor = if (enabled) Color(0xFF3E4554) else UnifiedSheetTokens.DisabledBg
-    val bottomColor = if (enabled) Color(0xFF2E3340) else UnifiedSheetTokens.DisabledBg
+    val topColor = if (enabled) LeafGreenDarkColors.FloatingButtonTop else UnifiedSheetTokens.DisabledBg
+    val bottomColor = if (enabled) LeafGreenDarkColors.FloatingButtonBottom else UnifiedSheetTokens.DisabledBg
     val iconColor = if (enabled) LeafGreenDarkColors.TextPrimary else UnifiedSheetTokens.DisabledText
 
     Box(

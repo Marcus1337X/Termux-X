@@ -314,8 +314,8 @@ private fun FileSectionModeCapsule(
         modifier = modifier
             .tactileSurface(
                 shape = CircleShape,
-                topColor = if (isSelected) Color(0xFF353B47) else Color(0xFF2B303A),
-                bottomColor = if (isSelected) Color(0xFF2A2F39) else Color(0xFF242830),
+                topColor = if (isSelected) LeafGreenDarkColors.CapsuleSliderTop else LeafGreenDarkColors.CardTopHighlight,
+                bottomColor = if (isSelected) LeafGreenDarkColors.CapsuleSliderBottom else LeafGreenDarkColors.ElevatedSurface,
                 rimTopColor = if (isSelected) Color.White.copy(alpha = 0.22f) else LeafGreenDarkColors.SpecularTopRim,
                 elevation = if (isSelected) 6.dp else 3.dp,
             )
@@ -410,8 +410,8 @@ private fun SessionCapsule(
         modifier = modifier
             .tactileSurface(
                 shape = CircleShape,
-                topColor = Color(0xFF343A46),
-                bottomColor = Color(0xFF292E38),
+                topColor = LeafGreenDarkColors.CapsuleTopHighlight,
+                bottomColor = LeafGreenDarkColors.CapsuleBottom,
                 elevation = 5.dp,
             )
             .clickable(
@@ -486,8 +486,8 @@ private fun KeyboardSettingsCapsule(
         modifier = modifier
             .tactileSurface(
                 shape = CircleShape,
-                topColor = Color(0xFF343A46),
-                bottomColor = Color(0xFF292E38),
+                topColor = LeafGreenDarkColors.CapsuleTopHighlight,
+                bottomColor = LeafGreenDarkColors.CapsuleBottom,
                 elevation = 5.dp,
             )
             .clickable(
@@ -499,7 +499,7 @@ private fun KeyboardSettingsCapsule(
     ) {
         KeyboardSettingsIcon(
             color = LeafGreenDarkColors.TextPrimary.copy(alpha = 0.90f),
-            cutoutBg = Color(0xFF2E333E),
+            cutoutBg = LeafGreenDarkColors.SurfaceContainer,
             modifier = Modifier.size(width = 26.dp, height = 20.dp),
         )
     }
@@ -520,8 +520,8 @@ private fun ModeSwitchCapsule(
             .width(96.dp)
             .tactileSurface(
                 shape = CircleShape,
-                topColor = Color(0xFF2A2E38),
-                bottomColor = Color(0xFF22262E),
+                topColor = LeafGreenDarkColors.SurfaceContainer,
+                bottomColor = LeafGreenDarkColors.ElevatedSurface,
                 elevation = 5.dp,
             )
             .padding(3.dp),
@@ -539,8 +539,8 @@ private fun ModeSwitchCapsule(
                     if (isTerminal) {
                         Modifier.tactileSurface(
                             shape = CircleShape,
-                            topColor = Color(0xFF424958),
-                            bottomColor = Color(0xFF343A46),
+                            topColor = LeafGreenDarkColors.CapsuleSliderTop,
+                            bottomColor = LeafGreenDarkColors.CapsuleSliderBottom,
                             elevation = 3.dp,
                         )
                     } else {
@@ -571,8 +571,8 @@ private fun ModeSwitchCapsule(
                     if (isTools) {
                         Modifier.tactileSurface(
                             shape = CircleShape,
-                            topColor = Color(0xFF424958),
-                            bottomColor = Color(0xFF343A46),
+                            topColor = LeafGreenDarkColors.CapsuleSliderTop,
+                            bottomColor = LeafGreenDarkColors.CapsuleSliderBottom,
                             elevation = 3.dp,
                         )
                     } else {

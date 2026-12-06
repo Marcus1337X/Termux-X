@@ -195,7 +195,7 @@ fun AdaptiveBottomSheet(
                 .graphicsLayer { translationY = offsetY.value }
                 .tactileSurface(
                     shape = UnifiedSheetTokens.FloatingSheetShape,
-                    topColor = Color(0xFF313640),
+                    topColor = LeafGreenDarkColors.SheetTopHighlight,
                     bottomColor = UnifiedSheetTokens.Background,
                     elevation = 14.dp,
                 )
@@ -272,17 +272,17 @@ fun SheetSingleActionButton(
     val interaction = remember { MutableInteractionSource() }
     val topColor = when {
         !enabled -> UnifiedSheetTokens.DisabledBg
-        isPrimary -> Color(0xFF394D6B)
+        isPrimary -> LeafGreenDarkColors.PrimaryButtonTop
         else -> LeafGreenDarkColors.SurfaceTopHighlight
     }
     val bottomColor = when {
         !enabled -> UnifiedSheetTokens.DisabledBg
-        isPrimary -> Color(0xFF2D3E58)
+        isPrimary -> LeafGreenDarkColors.PrimaryButtonBottom
         else -> LeafGreenDarkColors.SurfaceContainer
     }
     val textColor = when {
         !enabled -> UnifiedSheetTokens.DisabledText
-        isPrimary -> Color(0xFFC2DCFF)
+        isPrimary -> LeafGreenDarkColors.PrimaryButtonText
         else -> LeafGreenDarkColors.TextPrimary
     }
 
@@ -332,13 +332,13 @@ fun SheetDualActionButtons(
 
     val confirmTop = when {
         !confirmEnabled -> UnifiedSheetTokens.DisabledBg
-        isDanger -> Color(0xFF563039)
-        else -> Color(0xFF394D6B)
+        isDanger -> LeafGreenDarkColors.DangerButtonTop
+        else -> LeafGreenDarkColors.PrimaryButtonTop
     }
     val confirmBottom = when {
         !confirmEnabled -> UnifiedSheetTokens.DisabledBg
         isDanger -> UnifiedSheetTokens.DangerFill
-        else -> Color(0xFF2D3E58)
+        else -> LeafGreenDarkColors.PrimaryButtonBottom
     }
     val confirmRimTop = when {
         !confirmEnabled -> LeafGreenDarkColors.SpecularTopRim.copy(alpha = 0.35f)
@@ -348,7 +348,7 @@ fun SheetDualActionButtons(
     val confirmText = when {
         !confirmEnabled -> UnifiedSheetTokens.DisabledText
         isDanger -> UnifiedSheetTokens.DangerAccent
-        else -> Color(0xFFC2DCFF)
+        else -> LeafGreenDarkColors.PrimaryButtonText
     }
 
     Row(

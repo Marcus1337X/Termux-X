@@ -271,7 +271,7 @@ fun SessionManagerOverlay(
                 }
                 .tactileSurface(
                     shape = sheetShape,
-                    topColor = Color(0xFF313640),
+                    topColor = LeafGreenDarkColors.SheetTopHighlight,
                     bottomColor = LeafGreenDarkColors.ElevatedSurface,
                     elevation = 16.dp,
                 )

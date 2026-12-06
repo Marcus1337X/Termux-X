@@ -161,7 +161,7 @@ private fun ToolDockSegmentItem(
                 if (selected) {
                     Modifier.tactileSurface(
                         shape = shape,
-                        topColor = Color(0xFF3A404D),
+                        topColor = LeafGreenDarkColors.CapsuleSliderTop,
                         bottomColor = LeafGreenDarkColors.SurfaceContainer,
                         elevation = 4.dp,
                     )
@@ -404,8 +404,8 @@ fun NotesToolScreen(
                                 .fillMaxWidth()
                                 .tactileSurface(
                                     shape = groupShape,
-                                    topColor = Color(0xFF2F343E),
-                                    bottomColor = Color(0xFF282C34),
+                                    topColor = LeafGreenDarkColors.CardTopHighlight,
+                                    bottomColor = LeafGreenDarkColors.CardBottom,
                                     elevation = 5.dp,
                                 ),
                         ) {
@@ -903,7 +903,7 @@ fun NotesGroupManagerSheet(
                 .graphicsLayer { translationY = offsetY.value }
                 .tactileSurface(
                     shape = UnifiedSheetTokens.SheetShape,
-                    topColor = Color(0xFF313640),
+                    topColor = LeafGreenDarkColors.SheetTopHighlight,
                     bottomColor = UnifiedSheetTokens.Background,
                     elevation = 16.dp,
                 )
@@ -1821,7 +1821,7 @@ fun NotesPadIcon(color: Color, modifier: Modifier = Modifier) {
             size = Size(w * 0.70f, h * 0.12f),
         )
         // 细横线
-        val lineColor = Color(0xFF1E222A).copy(alpha = 0.50f)
+        val lineColor = LeafGreenDarkColors.TerminalBackground.copy(alpha = 0.56f)
         val stroke = (w * 0.065f).coerceIn(1.1.dp.toPx(), 1.5.dp.toPx())
         drawLine(lineColor, Offset(w * 0.27f, h * 0.52f), Offset(w * 0.73f, h * 0.52f), stroke, StrokeCap.Round)
         drawLine(lineColor, Offset(w * 0.27f, h * 0.65f), Offset(w * 0.73f, h * 0.65f), stroke, StrokeCap.Round)
