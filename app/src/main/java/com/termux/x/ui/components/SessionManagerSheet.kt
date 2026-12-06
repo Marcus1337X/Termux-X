@@ -23,19 +23,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -98,7 +93,6 @@ private val SessionIdleBg = Color(0xFF191D18)
 private val SessionIdleBadgeBg = Color(0xFF232721)
 private val CloseActionBg = Color(0xFF3B2220)
 private val CloseActionContent = Color(0xFFE3A19B)
-private val RenameDialogBg = Color(0xFF1D221B)
 
 /**
  * 统一半屏弹窗内容高度：保证「会话管理」与「键盘设置」两个半屏弹窗高度、圆角与层次完全一致。
@@ -774,80 +768,58 @@ private fun RenameSessionModal(
         view.windowInsetsController?.show(AndroidWindowInsets.Type.ime())
     }
 
-    fun hideImeAndRun(action: () -> Unit) {
+    fun hideIme() {
         focusManager.clearFocus(force = true)
         keyboardController?.hide()
-        action()
     }
 
-    val scrimInteraction = remember { MutableInteractionSource() }
-    val cardInteraction = remember { MutableInteractionSource() }
-    val cardShape = remember { RoundedCornerShape(20.dp) }
-    val inputShape = remember { RoundedCornerShape(12.dp) }
+    AdaptiveBottomSheet(
+        onDismiss = onCancel,
+        handleBack = false,
+        onBeforeDismiss = ::hideIme,
+    ) { requestDismiss ->
+        SheetTitleHeader(title = "命名会话")
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0x99000000))
-            .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
-            .clickable(
-                interactionSource = scrimInteraction,
-                indication = null,
-                onClick = { hideImeAndRun(onCancel) },
-            ),
-        // 下移至下半屏单手舒适热区，弹起输入法时紧贴键盘上方 18dp 方便拇指操作
-        contentAlignment = Alignment.BottomCenter,
-    ) {
-        Column(
+        Spacer(modifier = Modifier.height(14.dp))
+
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 20.dp, end = 20.dp, bottom = 18.dp)
-                .clip(cardShape)
-                .background(RenameDialogBg)
-                .border(1.dp, LeafGreenDarkColors.SurfaceContainer, cardShape)
-                .clickable(
-                    interactionSource = cardInteraction,
-                    indication = null,
-                    onClick = {},
+                .height(UnifiedSheetTokens.InputHeight)
+                .clip(UnifiedSheetTokens.InputShape)
+                .background(LeafGreenDarkColors.InputBackground)
+                .border(
+                    width = 1.dp,
+                    color = if (isOverLimit) {
+                        UnifiedSheetTokens.DangerAccent.copy(alpha = 0.85f)
+                    } else {
+                        LeafGreenDarkColors.InputBorder
+                    },
+                    shape = UnifiedSheetTokens.InputShape,
                 )
-                .padding(horizontal = 20.dp, vertical = 18.dp),
+                .padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = "命名会话",
-                style = TextStyle(
-                    color = LeafGreenDarkColors.TextPrimary,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false),
-                ),
-            )
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .clip(inputShape)
-                    .background(LeafGreenDarkColors.InputBackground)
-                    .border(
-                        width = 1.dp,
-                        color = if (isOverLimit) {
-                            CloseActionContent.copy(alpha = 0.75f)
-                        } else {
-                            LeafGreenDarkColors.InputBorder
-                        },
-                        shape = inputShape,
-                    )
-                    .padding(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.CenterStart,
             ) {
+                if (textFieldValue.text.isEmpty()) {
+                    Text(
+                        text = "输入会话名称",
+                        style = TextStyle(
+                            color = LeafGreenDarkColors.TextSecondary,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 14.sp,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
+                    )
+                }
                 BasicTextField(
                     value = textFieldValue,
                     onValueChange = { textFieldValue = it },
                     modifier = Modifier
-                        .weight(1f)
+                        .fillMaxWidth()
                         .focusRequester(focusRequester),
                     singleLine = true,
                     textStyle = TextStyle(
@@ -859,97 +831,50 @@ private fun RenameSessionModal(
                     cursorBrush = SolidColor(LeafGreenDarkColors.InputCursor),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(
-                        onDone = { hideImeAndRun { onConfirm(textFieldValue.text) } },
+                        onDone = {
+                            hideIme()
+                            onConfirm(textFieldValue.text)
+                        },
                     ),
-                )
-
-                Spacer(modifier = Modifier.width(8.dp))
-
-                Text(
-                    text = "$charCount/4",
-                    style = TextStyle(
-                        color = if (isOverLimit) CloseActionContent else LeafGreenDarkColors.TextSecondary,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                    ),
-                    maxLines = 1,
                 )
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.width(8.dp))
 
             Text(
-                text = "导航栏最多显示 4 个字符，超出将以省略号显示",
+                text = "$charCount/4",
                 style = TextStyle(
-                    color = if (isOverLimit) CloseActionContent else LeafGreenDarkColors.TextSecondary,
+                    color = if (isOverLimit) UnifiedSheetTokens.DangerAccent else LeafGreenDarkColors.TextSecondary,
                     fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     platformStyle = PlatformTextStyle(includeFontPadding = false),
                 ),
+                maxLines = 1,
             )
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                val cancelInteraction = remember { MutableInteractionSource() }
-                Box(
-                    modifier = Modifier
-                        .height(38.dp)
-                        .clip(CircleShape)
-                        .clickable(
-                            interactionSource = cancelInteraction,
-                            indication = null,
-                            onClick = { hideImeAndRun(onCancel) },
-                        )
-                        .padding(horizontal = 16.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "取消",
-                        style = TextStyle(
-                            color = LeafGreenDarkColors.TextSecondary,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 14.sp,
-                            platformStyle = PlatformTextStyle(includeFontPadding = false),
-                        ),
-                    )
-                }
-
-                Spacer(modifier = Modifier.width(8.dp))
-
-                val confirmInteraction = remember { MutableInteractionSource() }
-                Box(
-                    modifier = Modifier
-                        .height(38.dp)
-                        .clip(CircleShape)
-                        .background(LeafGreenDarkColors.SurfaceContainer)
-                        .border(1.dp, LeafGreenDarkColors.PrimaryGreen, CircleShape)
-                        .clickable(
-                            interactionSource = confirmInteraction,
-                            indication = null,
-                            onClick = { hideImeAndRun { onConfirm(textFieldValue.text) } },
-                        )
-                        .padding(horizontal = 22.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "确定",
-                        style = TextStyle(
-                            color = LeafGreenDarkColors.CommandHighlight,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
-                            platformStyle = PlatformTextStyle(includeFontPadding = false),
-                        ),
-                    )
-                }
-            }
         }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Text(
+            text = "导航栏最多显示 4 个字符，超出将以省略号显示",
+            style = TextStyle(
+                color = if (isOverLimit) UnifiedSheetTokens.DangerAccent else LeafGreenDarkColors.TextSecondary,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 11.5.sp,
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+            ),
+        )
+
+        Spacer(modifier = Modifier.height(18.dp))
+
+        SheetDualActionButtons(
+            confirmLabel = "确定",
+            onCancel = requestDismiss,
+            onConfirm = {
+                hideIme()
+                onConfirm(textFieldValue.text)
+            },
+        )
     }
 }
 

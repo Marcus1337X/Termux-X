@@ -23,18 +23,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -77,8 +72,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextRange
@@ -95,23 +88,15 @@ import com.termux.x.ui.model.DirectoryPickerPurpose
 import com.termux.x.ui.model.FileEntryType
 import com.termux.x.ui.model.FileNode
 import com.termux.x.ui.model.FileToolMockData
+import com.termux.x.ui.model.FileToolSection
 import com.termux.x.ui.model.formatFileSize
 import com.termux.x.ui.theme.LeafGreenDarkColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private val DialogScrimColor = Color(0x99000000)
-private val DialogSurfaceColor = Color(0xFF1A1E19)
-private val DialogBoxBgColor = LeafGreenDarkColors.TerminalBackground
-private val DialogSubtleBorder = LeafGreenDarkColors.TextSecondary.copy(alpha = 0.25f)
-private val DialogDisabledBg = LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.35f)
-private val DialogDisabledText = LeafGreenDarkColors.TextSecondary.copy(alpha = 0.42f)
-private val DangerFillColor = Color(0xFF3B2220)
-private val DangerTextColor = Color(0xFFE3A19B)
-
 /**
- * 1. 「路径」居中圆角弹窗（复刻 02-路径与命名.png 上半）：
- * 展示真实绝对路径、支持换行与长按选中、复制按钮写入系统剪贴板并保留原选择状态。
+ * 1. 「路径」自适应底部弹窗：
+ * 展示真实绝对路径（支持换行与长按选中），复制按钮写入剪贴板并保留当前选中态。
  */
 @Composable
 fun FilePathDialog(
@@ -120,92 +105,51 @@ fun FilePathDialog(
     onCopied: () -> Unit,
 ) {
     val clipboardManager = LocalClipboardManager.current
-    val cardShape = remember { RoundedCornerShape(20.dp) }
-    val boxShape = remember { RoundedCornerShape(14.dp) }
-    val scrimInteraction = remember { MutableInteractionSource() }
-    val cardInteraction = remember { MutableInteractionSource() }
 
-    BackHandler(enabled = true) { onDismiss() }
+    AdaptiveBottomSheet(onDismiss = onDismiss) { requestDismiss ->
+        SheetTitleHeader(title = "路径")
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(DialogScrimColor)
-            .windowInsetsPadding(WindowInsets.navigationBars)
-            .clickable(scrimInteraction, null, onClick = onDismiss),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(
+        Spacer(modifier = Modifier.height(14.dp))
+
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp)
-                .clip(cardShape)
-                .background(DialogSurfaceColor)
-                .border(1.dp, DialogSubtleBorder, cardShape)
-                .clickable(cardInteraction, null, onClick = {})
-                .padding(20.dp),
+                .clip(UnifiedSheetTokens.CardShape)
+                .background(UnifiedSheetTokens.InnerCardBg)
+                .border(1.dp, UnifiedSheetTokens.SubtleBorder, UnifiedSheetTokens.CardShape)
+                .padding(horizontal = 14.dp, vertical = 14.dp),
         ) {
-            Text(
-                text = "路径",
-                style = TextStyle(
-                    color = LeafGreenDarkColors.TextPrimary,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false),
-                ),
-            )
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(boxShape)
-                    .background(DialogBoxBgColor)
-                    .border(1.dp, DialogSubtleBorder, boxShape)
-                    .padding(horizontal = 14.dp, vertical = 14.dp),
-            ) {
-                SelectionContainer {
-                    Text(
-                        text = absolutePath,
-                        style = TextStyle(
-                            color = LeafGreenDarkColors.TextPrimary,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 13.5.sp,
-                            lineHeight = 20.sp,
-                            platformStyle = PlatformTextStyle(includeFontPadding = false),
-                        ),
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(18.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                DialogSecondaryPillButton(label = "取消", onClick = onDismiss)
-                Spacer(modifier = Modifier.width(10.dp))
-                DialogPrimaryPillButton(
-                    label = "复制",
-                    enabled = true,
-                    onClick = {
-                        clipboardManager.setText(AnnotatedString(absolutePath))
-                        onCopied()
-                    },
+            SelectionContainer {
+                Text(
+                    text = absolutePath,
+                    style = TextStyle(
+                        color = LeafGreenDarkColors.TextPrimary,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 13.5.sp,
+                        lineHeight = 20.sp,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
                 )
             }
         }
+
+        Spacer(modifier = Modifier.height(18.dp))
+
+        SheetDualActionButtons(
+            confirmLabel = "复制",
+            onCancel = requestDismiss,
+            onConfirm = {
+                clipboardManager.setText(AnnotatedString(absolutePath))
+                onCopied()
+            },
+        )
     }
 }
 
 /**
- * 2. 「命名」居中圆角弹窗（复刻 02-路径与命名.png 下半）：
- * - 常规文件默认选中主名保留扩展名未选中；目录/项目/无扩展名文件默认全选；
- * - 名称未变化、非法或同目录存在同名项时禁用「确定」并就地展示错误。
+ * 2. 「命名」自适应底部弹窗：
+ * - 常规文件默认仅选中主名保留扩展名未选中；目录/项目/无扩展名文件默认全选；
+ * - 名称未变、非法或同目录重名时禁用「确定」并就地展示提示。
  */
 @Composable
 fun FileRenameDialog(
@@ -230,15 +174,14 @@ fun FileRenameDialog(
     val rawInput = fieldValue.text
     val unchanged = rawInput == node.name
     val validationError = remember(rawInput, node.name, siblingNames) {
-        when {
-            unchanged -> null
-            else -> {
-                val baseErr = FileToolMockData.validateSingleEntryName(rawInput)
-                when {
-                    baseErr != null -> baseErr
-                    rawInput in siblingNames -> "名称已存在"
-                    else -> null
-                }
+        if (unchanged) {
+            null
+        } else {
+            val baseErr = FileToolMockData.validateSingleEntryName(rawInput)
+            when {
+                baseErr != null -> baseErr
+                rawInput in siblingNames -> "名称已存在"
+                else -> null
             }
         }
     }
@@ -257,141 +200,104 @@ fun FileRenameDialog(
         view.windowInsetsController?.show(AndroidWindowInsets.Type.ime())
     }
 
-    fun hideImeAndRun(action: () -> Unit) {
+    fun hideIme() {
         focusManager.clearFocus(force = true)
         keyboardController?.hide()
-        action()
     }
 
-    BackHandler(enabled = true) { hideImeAndRun(onDismiss) }
+    AdaptiveBottomSheet(
+        onDismiss = onDismiss,
+        onBeforeDismiss = ::hideIme,
+    ) { requestDismiss ->
+        SheetTitleHeader(title = "命名")
 
-    val cardShape = remember { RoundedCornerShape(20.dp) }
-    val inputShape = remember { RoundedCornerShape(12.dp) }
-    val scrimInteraction = remember { MutableInteractionSource() }
-    val cardInteraction = remember { MutableInteractionSource() }
+        Spacer(modifier = Modifier.height(14.dp))
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(DialogScrimColor)
-            .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
-            .clickable(scrimInteraction, null, onClick = { hideImeAndRun(onDismiss) }),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp)
-                .clip(cardShape)
-                .background(DialogSurfaceColor)
-                .border(1.dp, DialogSubtleBorder, cardShape)
-                .clickable(cardInteraction, null, onClick = {})
-                .padding(20.dp),
+                .height(UnifiedSheetTokens.InputHeight)
+                .clip(UnifiedSheetTokens.InputShape)
+                .background(LeafGreenDarkColors.InputBackground)
+                .border(
+                    width = 1.dp,
+                    color = if (validationError != null) {
+                        UnifiedSheetTokens.DangerAccent.copy(alpha = 0.85f)
+                    } else {
+                        LeafGreenDarkColors.InputBorder
+                    },
+                    shape = UnifiedSheetTokens.InputShape,
+                )
+                .padding(horizontal = 14.dp),
+            contentAlignment = Alignment.CenterStart,
         ) {
-            Text(
-                text = "命名",
-                style = TextStyle(
-                    color = LeafGreenDarkColors.TextPrimary,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false),
-                ),
-            )
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            Text(
-                text = "名称",
-                style = TextStyle(
-                    color = LeafGreenDarkColors.TextSecondary,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 12.sp,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false),
-                ),
-            )
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Box(
+            if (rawInput.isEmpty()) {
+                Text(
+                    text = "输入名称",
+                    style = TextStyle(
+                        color = LeafGreenDarkColors.TextSecondary,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 14.sp,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
+                )
+            }
+            BasicTextField(
+                value = fieldValue,
+                onValueChange = { fieldValue = it },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
-                    .clip(inputShape)
-                    .background(DialogBoxBgColor)
-                    .border(
-                        width = 1.dp,
-                        color = if (validationError != null) {
-                            DangerTextColor.copy(alpha = 0.85f)
-                        } else {
-                            LeafGreenDarkColors.InputBorder
-                        },
-                        shape = inputShape,
-                    )
-                    .padding(horizontal = 14.dp),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                BasicTextField(
-                    value = fieldValue,
-                    onValueChange = { fieldValue = it },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusRequester(focusRequester),
-                    singleLine = true,
-                    textStyle = TextStyle(
-                        color = LeafGreenDarkColors.TextPrimary,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 15.sp,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                    ),
-                    cursorBrush = SolidColor(LeafGreenDarkColors.InputCursor),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(
-                        onDone = {
-                            if (canConfirm) hideImeAndRun { onConfirm(rawInput) }
-                        },
-                    ),
-                )
-            }
-
-            if (validationError != null) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = validationError,
-                    style = TextStyle(
-                        color = DangerTextColor,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.5.sp,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                    ),
-                )
-            }
-
-            Spacer(modifier = Modifier.height(18.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                DialogSecondaryPillButton(
-                    label = "取消",
-                    onClick = { hideImeAndRun(onDismiss) },
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                DialogPrimaryPillButton(
-                    label = "确定",
-                    enabled = canConfirm,
-                    onClick = { hideImeAndRun { onConfirm(rawInput) } },
-                )
-            }
+                    .focusRequester(focusRequester),
+                singleLine = true,
+                textStyle = TextStyle(
+                    color = LeafGreenDarkColors.TextPrimary,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 15.sp,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
+                cursorBrush = SolidColor(LeafGreenDarkColors.InputCursor),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(
+                    onDone = {
+                        if (canConfirm) {
+                            hideIme()
+                            onConfirm(rawInput)
+                        }
+                    },
+                ),
+            )
         }
+
+        if (validationError != null) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = validationError,
+                style = TextStyle(
+                    color = UnifiedSheetTokens.DangerAccent,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.5.sp,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
+            )
+        }
+
+        Spacer(modifier = Modifier.height(18.dp))
+
+        SheetDualActionButtons(
+            confirmLabel = "确定",
+            confirmEnabled = canConfirm,
+            onCancel = requestDismiss,
+            onConfirm = {
+                hideIme()
+                onConfirm(rawInput)
+            },
+        )
     }
 }
 
 /**
- * 3. 「属性」半屏底部弹窗（复刻 03-属性.png）：
- * 支持向下滑动与遮罩/返回键关闭，目录大小异步统计展示「计算中…」，关闭后保留当前选中态。
+ * 3. 「属性」固定半屏底部弹窗：
+ * 与键盘设置、会话管理、目录选择器统一高度与视觉规范，目录大小异步统计展示「计算中…」。
  */
 @Composable
 fun FilePropertiesSheet(
@@ -402,7 +308,6 @@ fun FilePropertiesSheet(
     val unifiedHeight = rememberUnifiedSheetHeight()
     val density = LocalDensity.current
     val coroutineScope = rememberCoroutineScope()
-    val sheetShape = remember { RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp) }
     val dismissThresholdPx = with(density) { 88.dp.toPx() }
     var sheetHeightPx by remember {
         mutableIntStateOf(with(density) { unifiedHeight.toPx().toInt() })
@@ -410,7 +315,6 @@ fun FilePropertiesSheet(
     val offsetY = remember { Animatable(with(density) { unifiedHeight.toPx() }) }
     var isClosing by remember { mutableStateOf(false) }
 
-    // 目录大小异步统计演示（先显示「计算中…」，随后展示递归总大小与项数）
     var sizeDisplay by remember(node.id) {
         mutableStateOf(if (node.isDirectory) "计算中…" else node.subtitle)
     }
@@ -507,28 +411,24 @@ fun FilePropertiesSheet(
                 .height(unifiedHeight)
                 .onSizeChanged { if (it.height > 0) sheetHeightPx = it.height }
                 .graphicsLayer { translationY = offsetY.value }
-                .clip(sheetShape)
-                .background(LeafGreenDarkColors.TerminalBackground)
-                .border(1.dp, LeafGreenDarkColors.SurfaceContainer, sheetShape)
+                .clip(UnifiedSheetTokens.SheetShape)
+                .background(UnifiedSheetTokens.Background)
+                .border(1.dp, UnifiedSheetTokens.Border, UnifiedSheetTokens.SheetShape)
                 .nestedScroll(nestedScroll)
                 .draggable(dragState, Orientation.Vertical, onDragStopped = { settleDrag(it) })
                 .clickable(sheetInteraction, null, onClick = {})
                 .navigationBarsPadding()
-                .padding(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 16.dp),
+                .padding(
+                    start = UnifiedSheetTokens.HorizontalPadding,
+                    end = UnifiedSheetTokens.HorizontalPadding,
+                    top = 10.dp,
+                    bottom = 16.dp,
+                ),
         ) {
-            SheetDragHandle()
+            UnifiedSheetDragHandle()
             Spacer(modifier = Modifier.height(8.dp))
 
-            Text(
-                text = "属性",
-                style = TextStyle(
-                    color = LeafGreenDarkColors.TextPrimary,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false),
-                ),
-            )
+            SheetTitleHeader(title = "属性")
 
             Spacer(modifier = Modifier.height(14.dp))
 
@@ -542,7 +442,7 @@ fun FilePropertiesSheet(
                         .size(46.dp)
                         .clip(iconBoxShape)
                         .background(LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.5f))
-                        .border(1.dp, DialogSubtleBorder, iconBoxShape),
+                        .border(1.dp, UnifiedSheetTokens.SubtleBorder, iconBoxShape),
                     contentAlignment = Alignment.Center,
                 ) {
                     when (node.type) {
@@ -579,7 +479,6 @@ fun FilePropertiesSheet(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // 可滚动属性明细列表
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -622,29 +521,10 @@ fun FilePropertiesSheet(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // 底部全宽「关闭」胶囊按钮
-            val closeInteraction = remember { MutableInteractionSource() }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(46.dp)
-                    .clip(CircleShape)
-                    .background(LeafGreenDarkColors.SurfaceContainer)
-                    .border(1.dp, LeafGreenDarkColors.PrimaryGreen, CircleShape)
-                    .clickable(closeInteraction, null, onClick = { animateDismiss() }),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = "关闭",
-                    style = TextStyle(
-                        color = LeafGreenDarkColors.CommandHighlight,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Medium,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                    ),
-                )
-            }
+            SheetSingleActionButton(
+                label = "关闭",
+                onClick = { animateDismiss() },
+            )
         }
     }
 }
@@ -690,8 +570,8 @@ private fun PropertyDivider() {
 }
 
 /**
- * 4. 「删除」居中确认弹窗（复刻 04-删除.png）：
- * 支持单选与多选文案区分、目录包含内容警示与危险色「删除」按钮。
+ * 4. 「删除」自适应底部确认弹窗：
+ * 区分单选与多选文案、目录包含内容警示，底部统一双按钮（危险红确认）。
  */
 @Composable
 fun FileDeleteConfirmDialog(
@@ -709,9 +589,9 @@ fun FileDeleteConfirmDialog(
         else -> "删除文件"
     }
     val mainPrompt = if (isSingle) {
-        "确定删除 ${selectedNodes.first().name}?"
+        "确定删除 ${selectedNodes.first().name}？"
     } else {
-        "确定删除选中的 ${selectedNodes.size} 项?"
+        "确定删除选中的 ${selectedNodes.size} 项？"
     }
     val warningDesc = if (hasDirectory) {
         "文件夹及其内容也将被删除，无法恢复。"
@@ -719,140 +599,77 @@ fun FileDeleteConfirmDialog(
         "删除后无法恢复。"
     }
 
-    val cardShape = remember { RoundedCornerShape(20.dp) }
-    val scrimInteraction = remember { MutableInteractionSource() }
-    val cardInteraction = remember { MutableInteractionSource() }
+    AdaptiveBottomSheet(onDismiss = onDismiss) { requestDismiss ->
+        SheetTitleHeader(title = title)
 
-    BackHandler(enabled = true) { onDismiss() }
+        Spacer(modifier = Modifier.height(14.dp))
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(DialogScrimColor)
-            .windowInsetsPadding(WindowInsets.navigationBars)
-            .clickable(scrimInteraction, null, onClick = onDismiss),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp)
-                .clip(cardShape)
-                .background(DialogSurfaceColor)
-                .border(1.dp, DialogSubtleBorder, cardShape)
-                .clickable(cardInteraction, null, onClick = {})
-                .padding(20.dp),
-        ) {
-            Text(
-                text = title,
-                style = TextStyle(
-                    color = LeafGreenDarkColors.TextPrimary,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false),
-                ),
-            )
+        Text(
+            text = mainPrompt,
+            style = TextStyle(
+                color = LeafGreenDarkColors.TextPrimary,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 14.5.sp,
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+            ),
+        )
 
-            Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(6.dp))
 
-            Text(
-                text = mainPrompt,
-                style = TextStyle(
-                    color = LeafGreenDarkColors.TextPrimary,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 14.5.sp,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false),
-                ),
-            )
+        Text(
+            text = warningDesc,
+            style = TextStyle(
+                color = LeafGreenDarkColors.TextSecondary,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 12.5.sp,
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+            ),
+        )
 
+        if (!isSingle && selectedNodes.size <= 5) {
             Spacer(modifier = Modifier.height(8.dp))
-
             Text(
-                text = warningDesc,
+                text = selectedNodes.joinToString("、") { it.name },
                 style = TextStyle(
                     color = LeafGreenDarkColors.TextSecondary,
                     fontFamily = FontFamily.Monospace,
-                    fontSize = 12.5.sp,
+                    fontSize = 11.5.sp,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        if (blockedReason != null) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = blockedReason,
+                style = TextStyle(
+                    color = UnifiedSheetTokens.DangerAccent,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
                     platformStyle = PlatformTextStyle(includeFontPadding = false),
                 ),
             )
-
-            if (!isSingle && selectedNodes.size <= 5) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = selectedNodes.joinToString("、") { it.name },
-                    style = TextStyle(
-                        color = LeafGreenDarkColors.TextSecondary,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.5.sp,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                    ),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
-            if (blockedReason != null) {
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(
-                    text = blockedReason,
-                    style = TextStyle(
-                        color = DangerTextColor,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                    ),
-                )
-            }
-
-            Spacer(modifier = Modifier.height(20.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                DialogSecondaryPillButton(label = "取消", onClick = onDismiss)
-                Spacer(modifier = Modifier.width(10.dp))
-
-                val deleteInteraction = remember { MutableInteractionSource() }
-                val canDelete = blockedReason == null
-                Box(
-                    modifier = Modifier
-                        .height(38.dp)
-                        .clip(CircleShape)
-                        .background(if (canDelete) DangerFillColor else DialogDisabledBg)
-                        .border(
-                            width = 1.dp,
-                            color = if (canDelete) DangerTextColor.copy(alpha = 0.45f) else DialogSubtleBorder,
-                            shape = CircleShape,
-                        )
-                        .clickable(deleteInteraction, null, enabled = canDelete, onClick = onConfirmDelete)
-                        .padding(horizontal = 22.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "删除",
-                        style = TextStyle(
-                            color = if (canDelete) DangerTextColor else DialogDisabledText,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
-                            platformStyle = PlatformTextStyle(includeFontPadding = false),
-                        ),
-                    )
-                }
-            }
         }
+
+        Spacer(modifier = Modifier.height(18.dp))
+
+        SheetDualActionButtons(
+            confirmLabel = "删除",
+            confirmEnabled = blockedReason == null,
+            isDanger = true,
+            onCancel = requestDismiss,
+            onConfirm = onConfirmDelete,
+        )
     }
 }
 
 /**
- * 5. 「压缩」居中命名与保存位置选择弹窗（复刻 07-压缩.png）：
- * - 默认名称：单选主名 / 多选「压缩包」，右侧固定展示 .zip 且最终仅追加一次后缀；
- * - 自上而下提供「保存至指定目录内」「保存至当前目录内」及底部「取消」；
- * - 当前处于项目根目录或同目录重名时自动禁用「保存至当前目录内」并说明原因。
+ * 5. 「压缩」自适应底部弹窗：
+ * 默认名称（单选主名 / 多选「压缩包」），右侧固定 .zip 且仅追加一次后缀；
+ * 自上而下提供「保存至指定目录内」「保存至当前目录内」与统一全宽「取消」按钮。
  */
 @Composable
 fun FileCompressDialog(
@@ -872,10 +689,9 @@ fun FileCompressDialog(
         onRequestShowImeWindowMode()
     }
 
-    fun hideImeAndRun(action: () -> Unit) {
+    fun hideIme() {
         focusManager.clearFocus(force = true)
         keyboardController?.hide()
-        action()
     }
 
     val trimmed = archiveBaseName.trim()
@@ -893,89 +709,55 @@ fun FileCompressDialog(
     val canSaveToSpecified = nameError == null && !isExecuting
     val canSaveToCurrent = nameError == null && currentDirError == null && !isExecuting
 
-    val cardShape = remember { RoundedCornerShape(20.dp) }
-    val inputShape = remember { RoundedCornerShape(12.dp) }
-    val optionShape = remember { RoundedCornerShape(14.dp) }
-    val scrimInteraction = remember { MutableInteractionSource() }
-    val cardInteraction = remember { MutableInteractionSource() }
+    AdaptiveBottomSheet(
+        onDismiss = onDismiss,
+        dismissEnabled = !isExecuting,
+        onBeforeDismiss = ::hideIme,
+    ) { requestDismiss ->
+        SheetTitleHeader(
+            title = "压缩",
+            trailingText = "已选 $selectedCount 项",
+        )
 
-    BackHandler(enabled = !isExecuting) { hideImeAndRun(onDismiss) }
+        Spacer(modifier = Modifier.height(14.dp))
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(DialogScrimColor)
-            .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
-            .clickable(scrimInteraction, null, enabled = !isExecuting, onClick = { hideImeAndRun(onDismiss) }),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp)
-                .clip(cardShape)
-                .background(DialogSurfaceColor)
-                .border(1.dp, DialogSubtleBorder, cardShape)
-                .clickable(cardInteraction, null, onClick = {})
-                .padding(20.dp),
+                .height(UnifiedSheetTokens.InputHeight)
+                .clip(UnifiedSheetTokens.InputShape)
+                .background(LeafGreenDarkColors.InputBackground)
+                .border(
+                    width = 1.dp,
+                    color = if (nameError != null) {
+                        UnifiedSheetTokens.DangerAccent.copy(alpha = 0.85f)
+                    } else {
+                        LeafGreenDarkColors.InputBorder
+                    },
+                    shape = UnifiedSheetTokens.InputShape,
+                )
+                .padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = "压缩",
-                style = TextStyle(
-                    color = LeafGreenDarkColors.TextPrimary,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false),
-                ),
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "已选 $selectedCount 项",
-                style = TextStyle(
-                    color = LeafGreenDarkColors.TextSecondary,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 12.sp,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false),
-                ),
-            )
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            Text(
-                text = "压缩包名称",
-                style = TextStyle(
-                    color = LeafGreenDarkColors.TextSecondary,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 12.sp,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false),
-                ),
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .clip(inputShape)
-                    .background(DialogBoxBgColor)
-                    .border(
-                        width = 1.dp,
-                        color = if (nameError != null) {
-                            DangerTextColor.copy(alpha = 0.85f)
-                        } else {
-                            LeafGreenDarkColors.InputBorder
-                        },
-                        shape = inputShape,
-                    )
-                    .padding(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.CenterStart,
             ) {
+                if (archiveBaseName.isEmpty()) {
+                    Text(
+                        text = "输入压缩包名称",
+                        style = TextStyle(
+                            color = LeafGreenDarkColors.TextSecondary,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 14.sp,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
+                    )
+                }
                 BasicTextField(
                     value = archiveBaseName,
                     onValueChange = onArchiveBaseNameChange,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.fillMaxWidth(),
                     enabled = !isExecuting,
                     singleLine = true,
                     textStyle = TextStyle(
@@ -986,155 +768,151 @@ fun FileCompressDialog(
                     ),
                     cursorBrush = SolidColor(LeafGreenDarkColors.InputCursor),
                 )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = ".zip",
-                    style = TextStyle(
-                        color = LeafGreenDarkColors.TextSecondary,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 14.sp,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                    ),
-                )
             }
-
-            val feedbackText = nameError ?: currentDirError
-            if (feedbackText != null) {
-                Spacer(modifier = Modifier.height(7.dp))
-                Text(
-                    text = feedbackText,
-                    style = TextStyle(
-                        color = DangerTextColor,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.5.sp,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                    ),
-                )
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            // 入口一：保存至指定目录内
-            val specifiedInteraction = remember { MutableInteractionSource() }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .clip(optionShape)
-                    .background(
-                        if (canSaveToSpecified) LeafGreenDarkColors.SurfaceContainer else DialogDisabledBg,
-                    )
-                    .border(
-                        width = 1.dp,
-                        color = if (canSaveToSpecified) {
-                            LeafGreenDarkColors.PrimaryGreen.copy(alpha = 0.7f)
-                        } else {
-                            DialogSubtleBorder
-                        },
-                        shape = optionShape,
-                    )
-                    .clickable(
-                        interactionSource = specifiedInteraction,
-                        indication = null,
-                        enabled = canSaveToSpecified,
-                    ) { hideImeAndRun { onChooseTargetDirectory(finalZipName) } }
-                    .padding(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                FileFolderIcon(
-                    color = if (canSaveToSpecified) LeafGreenDarkColors.CommandHighlight else DialogDisabledText,
-                    modifier = Modifier.size(19.dp),
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Text(
-                    text = "保存至指定目录内",
-                    modifier = Modifier.weight(1f),
-                    style = TextStyle(
-                        color = if (canSaveToSpecified) LeafGreenDarkColors.CommandHighlight else DialogDisabledText,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                    ),
-                )
-                ChevronRightSmallIcon(
-                    color = if (canSaveToSpecified) LeafGreenDarkColors.CommandHighlight else DialogDisabledText,
-                    modifier = Modifier.size(15.dp),
-                )
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // 入口二：保存至当前目录内
-            val currentInteraction = remember { MutableInteractionSource() }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .clip(optionShape)
-                    .background(
-                        if (canSaveToCurrent) DialogBoxBgColor else DialogDisabledBg,
-                    )
-                    .border(
-                        width = 1.dp,
-                        color = if (canSaveToCurrent) DialogSubtleBorder else DialogSubtleBorder.copy(alpha = 0.5f),
-                        shape = optionShape,
-                    )
-                    .clickable(
-                        interactionSource = currentInteraction,
-                        indication = null,
-                        enabled = canSaveToCurrent,
-                    ) { hideImeAndRun { onSaveInCurrentDirectory(finalZipName) } }
-                    .padding(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                FileFolderIcon(
-                    color = if (canSaveToCurrent) LeafGreenDarkColors.CommandHighlight else DialogDisabledText,
-                    modifier = Modifier.size(19.dp),
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Text(
-                    text = if (isExecuting) "压缩中…" else "保存至当前目录内",
-                    style = TextStyle(
-                        color = if (canSaveToCurrent) LeafGreenDarkColors.CommandHighlight else DialogDisabledText,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 14.sp,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                    ),
-                )
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // 底部居中「取消」
-            val cancelInteraction = remember { MutableInteractionSource() }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(36.dp)
-                    .clip(CircleShape)
-                    .clickable(cancelInteraction, null, enabled = !isExecuting, onClick = { hideImeAndRun(onDismiss) }),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = "取消",
-                    style = TextStyle(
-                        color = LeafGreenDarkColors.TextSecondary,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 14.sp,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                    ),
-                )
-            }
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = ".zip",
+                style = TextStyle(
+                    color = LeafGreenDarkColors.TextSecondary,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 14.sp,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
+            )
         }
+
+        val feedbackText = nameError ?: currentDirError
+        if (feedbackText != null) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = feedbackText,
+                style = TextStyle(
+                    color = UnifiedSheetTokens.DangerAccent,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.5.sp,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
+            )
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        // 入口一：保存至指定目录内
+        val specifiedInteraction = remember { MutableInteractionSource() }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .clip(UnifiedSheetTokens.CardShape)
+                .background(
+                    if (canSaveToSpecified) LeafGreenDarkColors.SurfaceContainer else UnifiedSheetTokens.DisabledBg,
+                )
+                .border(
+                    width = 1.dp,
+                    color = if (canSaveToSpecified) {
+                        LeafGreenDarkColors.PrimaryGreen
+                    } else {
+                        UnifiedSheetTokens.SubtleBorder
+                    },
+                    shape = UnifiedSheetTokens.CardShape,
+                )
+                .clickable(
+                    interactionSource = specifiedInteraction,
+                    indication = null,
+                    enabled = canSaveToSpecified,
+                ) {
+                    hideIme()
+                    onChooseTargetDirectory(finalZipName)
+                }
+                .padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FileFolderIcon(
+                color = if (canSaveToSpecified) LeafGreenDarkColors.CommandHighlight else UnifiedSheetTokens.DisabledText,
+                modifier = Modifier.size(19.dp),
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(
+                text = "保存至指定目录内",
+                modifier = Modifier.weight(1f),
+                style = TextStyle(
+                    color = if (canSaveToSpecified) LeafGreenDarkColors.CommandHighlight else UnifiedSheetTokens.DisabledText,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
+            )
+            ChevronRightSmallIcon(
+                color = if (canSaveToSpecified) LeafGreenDarkColors.CommandHighlight else UnifiedSheetTokens.DisabledText,
+                modifier = Modifier.size(15.dp),
+            )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // 入口二：保存至当前目录内
+        val currentInteraction = remember { MutableInteractionSource() }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .clip(UnifiedSheetTokens.CardShape)
+                .background(
+                    if (canSaveToCurrent) UnifiedSheetTokens.InnerCardBg else UnifiedSheetTokens.DisabledBg,
+                )
+                .border(
+                    width = 1.dp,
+                    color = if (canSaveToCurrent) {
+                        UnifiedSheetTokens.SubtleBorder
+                    } else {
+                        UnifiedSheetTokens.SubtleBorder.copy(alpha = 0.5f)
+                    },
+                    shape = UnifiedSheetTokens.CardShape,
+                )
+                .clickable(
+                    interactionSource = currentInteraction,
+                    indication = null,
+                    enabled = canSaveToCurrent,
+                ) {
+                    hideIme()
+                    onSaveInCurrentDirectory(finalZipName)
+                }
+                .padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FileFolderIcon(
+                color = if (canSaveToCurrent) LeafGreenDarkColors.CommandHighlight else UnifiedSheetTokens.DisabledText,
+                modifier = Modifier.size(19.dp),
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(
+                text = if (isExecuting) "压缩中…" else "保存至当前目录内",
+                style = TextStyle(
+                    color = if (canSaveToCurrent) LeafGreenDarkColors.CommandHighlight else UnifiedSheetTokens.DisabledText,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 14.sp,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
+            )
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        SheetSingleActionButton(
+            label = "取消",
+            isPrimary = false,
+            enabled = !isExecuting,
+            onClick = requestDismiss,
+        )
     }
 }
 
 /**
- * 6. 复制 / 移动 / 压缩指定目录 共用半屏「目录」选择器（复刻 05-复制与移动.png 与 06-新建文件夹.png）：
- * - 默认从 ~/home 开始，仅展示目录，复用统一排序；
- * - 路径栏下方右侧固定三个等尺寸纯图标入口（直接复用 HomeHouseIcon、ReturnUpLevelIcon、PlusActionIcon）；
- * - 实时校验路径冲突、项目根目录限制、防自包含，无效时禁用确认按钮并展示具体原因。
+ * 6. 复制 / 移动 / 压缩指定目录 共用固定半屏「目录」选择器：
+ * - 路径栏直接复用目录主界面的 FilePathBar（图标、样式、点击返回上一级交互完全一致）；
+ * - 返回根目录、返回上一级、新建三个快捷圆形图标移至列表下方、主按钮栏正上方右侧，
+ *   直接复用 FileQuickNavIconRow，与目录主界面底部右侧操作热区与直觉完全统一。
  */
 @Composable
 fun TargetDirectoryPickerSheet(
@@ -1158,7 +936,6 @@ fun TargetDirectoryPickerSheet(
     val coroutineScope = rememberCoroutineScope()
     val density = LocalDensity.current
     val unifiedHeight = rememberUnifiedSheetHeight()
-    val sheetShape = remember { RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp) }
     val dismissThresholdPx = with(density) { 88.dp.toPx() }
     var sheetHeightPx by remember {
         mutableIntStateOf(with(density) { unifiedHeight.toPx().toInt() })
@@ -1263,7 +1040,14 @@ fun TargetDirectoryPickerSheet(
     val displayPath = remember(currentSegments) {
         FileToolMockData.toDisplayPath(currentSegments)
     }
-    val atPickerRoot = currentSegments.isEmpty()
+    val inSubDirectory = currentSegments.isNotEmpty()
+    val pathBarSection = remember(currentSegments) {
+        if (currentSegments.firstOrNull() == FileToolMockData.PROJECT_STORAGE_DIR_NAME) {
+            FileToolSection.Project
+        } else {
+            FileToolSection.Directory
+        }
+    }
 
     val validationError = remember(
         purpose,
@@ -1302,8 +1086,6 @@ fun TargetDirectoryPickerSheet(
         .coerceIn(0f, 1f) * 0.60f
     val scrimInteraction = remember { MutableInteractionSource() }
     val sheetInteraction = remember { MutableInteractionSource() }
-    val pathBarShape = remember { RoundedCornerShape(14.dp) }
-    val rowShape = remember { RoundedCornerShape(14.dp) }
 
     Box(
         modifier = Modifier
@@ -1318,111 +1100,44 @@ fun TargetDirectoryPickerSheet(
                 .height(unifiedHeight)
                 .onSizeChanged { if (it.height > 0) sheetHeightPx = it.height }
                 .graphicsLayer { translationY = offsetY.value }
-                .clip(sheetShape)
-                .background(LeafGreenDarkColors.TerminalBackground)
-                .border(1.dp, LeafGreenDarkColors.SurfaceContainer, sheetShape)
+                .clip(UnifiedSheetTokens.SheetShape)
+                .background(UnifiedSheetTokens.Background)
+                .border(1.dp, UnifiedSheetTokens.Border, UnifiedSheetTokens.SheetShape)
                 .nestedScroll(nestedScroll)
                 .draggable(dragState, Orientation.Vertical, onDragStopped = { settleDrag(it) })
                 .clickable(sheetInteraction, null, onClick = {})
                 .navigationBarsPadding()
-                .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 16.dp),
+                .padding(
+                    start = UnifiedSheetTokens.HorizontalPadding,
+                    end = UnifiedSheetTokens.HorizontalPadding,
+                    top = 10.dp,
+                    bottom = 16.dp,
+                ),
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                SheetDragHandle()
+                UnifiedSheetDragHandle()
                 Spacer(modifier = Modifier.height(8.dp))
 
-                // 标题行：左「目录」，右「复制 N 项 / 移动 N 项 / 保存压缩包」
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = "目录",
-                        style = TextStyle(
-                            color = LeafGreenDarkColors.TextPrimary,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            platformStyle = PlatformTextStyle(includeFontPadding = false),
-                        ),
-                    )
-                    Text(
-                        text = actionHeaderRight,
-                        style = TextStyle(
-                            color = LeafGreenDarkColors.TextSecondary,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 13.sp,
-                            platformStyle = PlatformTextStyle(includeFontPadding = false),
-                        ),
-                    )
-                }
+                SheetTitleHeader(
+                    title = "目录",
+                    trailingText = actionHeaderRight,
+                )
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                // 路径栏
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(40.dp)
-                        .clip(pathBarShape)
-                        .background(LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.45f))
-                        .border(1.dp, DialogSubtleBorder, pathBarShape)
-                        .padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    FileFolderIcon(
-                        color = LeafGreenDarkColors.CommandHighlight,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = displayPath,
-                        style = TextStyle(
-                            color = LeafGreenDarkColors.TextPrimary,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 13.5.sp,
-                            platformStyle = PlatformTextStyle(includeFontPadding = false),
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                // 路径栏：直接复用目录主界面的 FilePathBar（图标、样式、点击返回上一级完全统一）
+                FilePathBar(
+                    section = pathBarSection,
+                    displayPath = displayPath,
+                    canNavigateUp = inSubDirectory,
+                    onClick = {
+                        if (!isExecuting && inSubDirectory) {
+                            currentSegments = currentSegments.dropLast(1)
+                        }
+                    },
+                )
 
-                Spacer(modifier = Modifier.height(8.dp))
-
-                // 路径栏下方右侧三个等尺寸纯图标入口（严格复用现有图标组件：根目录、返回、新建）
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    PickerCircleIconButton(
-                        contentDesc = "根目录",
-                        enabled = !atPickerRoot && !isExecuting,
-                        onClick = { currentSegments = emptyList() },
-                    ) { iconColor ->
-                        HomeHouseIcon(color = iconColor, modifier = Modifier.size(17.dp))
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    PickerCircleIconButton(
-                        contentDesc = "返回",
-                        enabled = !atPickerRoot && !isExecuting,
-                        onClick = { currentSegments = currentSegments.dropLast(1) },
-                    ) { iconColor ->
-                        ReturnUpLevelIcon(color = iconColor, modifier = Modifier.size(17.dp))
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    PickerCircleIconButton(
-                        contentDesc = "新建",
-                        enabled = !isExecuting,
-                        onClick = { showNewFolderDialog = true },
-                    ) { iconColor ->
-                        PlusActionIcon(color = iconColor, modifier = Modifier.size(18.dp))
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
                 // 目录列表区（仅显示目录）
                 if (subDirectories.isEmpty()) {
@@ -1459,9 +1174,9 @@ fun TargetDirectoryPickerSheet(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(48.dp)
-                                    .clip(rowShape)
-                                    .background(LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.38f))
-                                    .border(1.dp, DialogSubtleBorder, rowShape)
+                                    .clip(UnifiedSheetTokens.CardShape)
+                                    .background(UnifiedSheetTokens.InnerCardBg)
+                                    .border(1.dp, UnifiedSheetTokens.SubtleBorder, UnifiedSheetTokens.CardShape)
                                     .clickable(rowInteraction, null, enabled = !isExecuting) {
                                         currentSegments = currentSegments + dirNode.name
                                     }
@@ -1501,85 +1216,60 @@ fun TargetDirectoryPickerSheet(
                     }
                 }
 
-                // 冲突/限制原因提示
-                if (validationError != null) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = validationError,
-                        style = TextStyle(
-                            color = DangerTextColor,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.5.sp,
-                            platformStyle = PlatformTextStyle(includeFontPadding = false),
-                        ),
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // 底部快捷控制行（位于确认按钮正上方，左侧展示校验提示，右侧复用主界面同款快捷图标行）
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 10.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        if (validationError != null) {
+                            Text(
+                                text = validationError,
+                                style = TextStyle(
+                                    color = UnifiedSheetTokens.DangerAccent,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.5.sp,
+                                    lineHeight = 16.sp,
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                ),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+
+                    FileQuickNavIconRow(
+                        inSubDirectory = inSubDirectory,
+                        enabled = !isExecuting,
+                        onReturnRootClick = { currentSegments = emptyList() },
+                        onReturnUpClick = { currentSegments = currentSegments.dropLast(1) },
+                        onCreateClick = { showNewFolderDialog = true },
                     )
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                // 底部按钮行：左「取消」，右「确认粘贴 / 确认移动 / 确认保存」
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    val cancelInteraction = remember { MutableInteractionSource() }
-                    Box(
-                        modifier = Modifier
-                            .weight(0.36f)
-                            .height(44.dp)
-                            .clip(CircleShape)
-                            .background(DialogBoxBgColor)
-                            .border(1.dp, DialogSubtleBorder, CircleShape)
-                            .clickable(cancelInteraction, null, enabled = !isExecuting) { animateDismiss() },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = "取消",
-                            style = TextStyle(
-                                color = LeafGreenDarkColors.TextSecondary,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 14.sp,
-                                platformStyle = PlatformTextStyle(includeFontPadding = false),
-                            ),
-                        )
-                    }
-
-                    val confirmInteraction = remember { MutableInteractionSource() }
-                    Box(
-                        modifier = Modifier
-                            .weight(0.64f)
-                            .height(44.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (canConfirm) LeafGreenDarkColors.SurfaceContainer else DialogDisabledBg,
-                            )
-                            .border(
-                                width = 1.dp,
-                                color = if (canConfirm) LeafGreenDarkColors.PrimaryGreen else DialogSubtleBorder,
-                                shape = CircleShape,
-                            )
-                            .clickable(confirmInteraction, null, enabled = canConfirm) {
-                                isExecuting = true
-                                coroutineScope.launch {
-                                    delay(160L)
-                                    onConfirmTarget(currentSegments)
-                                }
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = confirmButtonText,
-                            style = TextStyle(
-                                color = if (canConfirm) LeafGreenDarkColors.CommandHighlight else DialogDisabledText,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Medium,
-                                platformStyle = PlatformTextStyle(includeFontPadding = false),
-                            ),
-                        )
-                    }
-                }
+                // 底部统一双按钮栏：左「取消」，右「确认粘贴 / 确认移动 / 确认保存」
+                SheetDualActionButtons(
+                    confirmLabel = confirmButtonText,
+                    cancelEnabled = !isExecuting,
+                    confirmEnabled = canConfirm,
+                    onCancel = { animateDismiss() },
+                    onConfirm = {
+                        isExecuting = true
+                        coroutineScope.launch {
+                            delay(160L)
+                            onConfirmTarget(currentSegments)
+                        }
+                    },
+                )
             }
 
             // 面板内轻提示（如「已新建文件夹」）
@@ -1589,13 +1279,13 @@ fun TargetDirectoryPickerSheet(
                 exit = fadeOut(tween(180)),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 58.dp),
+                    .padding(bottom = 108.dp),
             ) {
                 FileActionToastPill(message = localToast.orEmpty())
             }
         }
 
-        // 目录选择器内二级弹窗：「新建文件夹」（复刻 06-新建文件夹.png）
+        // 目录选择器内二级自适应底部弹窗：「新建文件夹 / 新建项目目录」
         if (showNewFolderDialog) {
             PickerNewFolderDialog(
                 isProjectRoot = FileToolMockData.isProjectStorageRoot(currentSegments),
@@ -1618,38 +1308,8 @@ fun TargetDirectoryPickerSheet(
     }
 }
 
-@Composable
-private fun PickerCircleIconButton(
-    contentDesc: String,
-    enabled: Boolean,
-    onClick: () -> Unit,
-    icon: @Composable (Color) -> Unit,
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val iconColor = if (enabled) LeafGreenDarkColors.CommandHighlight else DialogDisabledText
-    val bgColor = if (enabled) LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.72f) else DialogDisabledBg
-    val borderColor = if (enabled) {
-        LeafGreenDarkColors.PrimaryGreen.copy(alpha = 0.55f)
-    } else {
-        DialogSubtleBorder
-    }
-
-    Box(
-        modifier = Modifier
-            .size(36.dp)
-            .semantics { contentDescription = contentDesc }
-            .clip(CircleShape)
-            .background(bgColor)
-            .border(1.dp, borderColor, CircleShape)
-            .clickable(interactionSource, null, enabled = enabled, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        icon(iconColor)
-    }
-}
-
 /**
- * 目录选择器内「新建文件夹」居中弹窗（复刻 06-新建文件夹.png）。
+ * 目录选择器内「新建文件夹 / 新建项目目录」自适应底部弹窗。
  */
 @Composable
 private fun PickerNewFolderDialog(
@@ -1662,15 +1322,14 @@ private fun PickerNewFolderDialog(
     var nameText by remember { mutableStateOf("") }
     val trimmed = nameText.trim()
     val errorMsg = remember(trimmed, existingNames) {
-        when {
-            trimmed.isEmpty() -> null
-            else -> {
-                val baseErr = FileToolMockData.validateSingleEntryName(trimmed)
-                when {
-                    baseErr != null -> baseErr
-                    trimmed in existingNames -> "名称已存在"
-                    else -> null
-                }
+        if (trimmed.isEmpty()) {
+            null
+        } else {
+            val baseErr = FileToolMockData.validateSingleEntryName(trimmed)
+            when {
+                baseErr != null -> baseErr
+                trimmed in existingNames -> "名称已存在"
+                else -> null
             }
         }
     }
@@ -1689,139 +1348,99 @@ private fun PickerNewFolderDialog(
         view.windowInsetsController?.show(AndroidWindowInsets.Type.ime())
     }
 
-    fun hideImeAndRun(action: () -> Unit) {
+    fun hideIme() {
         focusManager.clearFocus(force = true)
         keyboardController?.hide()
-        action()
     }
 
-    val cardShape = remember { RoundedCornerShape(20.dp) }
-    val inputShape = remember { RoundedCornerShape(12.dp) }
-    val scrimInteraction = remember { MutableInteractionSource() }
-    val cardInteraction = remember { MutableInteractionSource() }
+    AdaptiveBottomSheet(
+        onDismiss = onDismiss,
+        handleBack = false,
+        onBeforeDismiss = ::hideIme,
+    ) { requestDismiss ->
+        SheetTitleHeader(title = if (isProjectRoot) "新建项目目录" else "新建文件夹")
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(DialogScrimColor)
-            .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
-            .clickable(scrimInteraction, null, onClick = { hideImeAndRun(onDismiss) }),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(
+        Spacer(modifier = Modifier.height(14.dp))
+
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp)
-                .clip(cardShape)
-                .background(DialogSurfaceColor)
-                .border(1.dp, DialogSubtleBorder, cardShape)
-                .clickable(cardInteraction, null, onClick = {})
-                .padding(20.dp),
+                .height(UnifiedSheetTokens.InputHeight)
+                .clip(UnifiedSheetTokens.InputShape)
+                .background(LeafGreenDarkColors.InputBackground)
+                .border(
+                    width = 1.dp,
+                    color = if (errorMsg != null) {
+                        UnifiedSheetTokens.DangerAccent.copy(alpha = 0.85f)
+                    } else {
+                        LeafGreenDarkColors.InputBorder
+                    },
+                    shape = UnifiedSheetTokens.InputShape,
+                )
+                .padding(horizontal = 14.dp),
+            contentAlignment = Alignment.CenterStart,
         ) {
-            Text(
-                text = if (isProjectRoot) "新建项目目录" else "新建文件夹",
-                style = TextStyle(
-                    color = LeafGreenDarkColors.TextPrimary,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false),
-                ),
-            )
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            Text(
-                text = "名称",
-                style = TextStyle(
-                    color = LeafGreenDarkColors.TextSecondary,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 12.sp,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false),
-                ),
-            )
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Box(
+            if (nameText.isEmpty()) {
+                Text(
+                    text = if (isProjectRoot) "输入项目名称" else "输入文件夹名称",
+                    style = TextStyle(
+                        color = LeafGreenDarkColors.TextSecondary,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 14.sp,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
+                )
+            }
+            BasicTextField(
+                value = nameText,
+                onValueChange = { nameText = it },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
-                    .clip(inputShape)
-                    .background(DialogBoxBgColor)
-                    .border(
-                        width = 1.dp,
-                        color = if (errorMsg != null) {
-                            DangerTextColor.copy(alpha = 0.85f)
-                        } else {
-                            LeafGreenDarkColors.InputBorder
-                        },
-                        shape = inputShape,
-                    )
-                    .padding(horizontal = 14.dp),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                if (nameText.isEmpty()) {
-                    Text(
-                        text = if (isProjectRoot) "请输入项目目录名称" else "请输入文件夹名称",
-                        style = TextStyle(
-                            color = LeafGreenDarkColors.TextSecondary,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 14.sp,
-                            platformStyle = PlatformTextStyle(includeFontPadding = false),
-                        ),
-                    )
-                }
-                BasicTextField(
-                    value = nameText,
-                    onValueChange = { nameText = it },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusRequester(focusRequester),
-                    singleLine = true,
-                    textStyle = TextStyle(
-                        color = LeafGreenDarkColors.TextPrimary,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 15.sp,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                    ),
-                    cursorBrush = SolidColor(LeafGreenDarkColors.InputCursor),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(
-                        onDone = { if (canConfirm) hideImeAndRun { onConfirm(trimmed) } },
-                    ),
-                )
-            }
-
-            if (errorMsg != null) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = errorMsg,
-                    style = TextStyle(
-                        color = DangerTextColor,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.5.sp,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                    ),
-                )
-            }
-
-            Spacer(modifier = Modifier.height(18.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                DialogSecondaryPillButton(label = "取消", onClick = { hideImeAndRun(onDismiss) })
-                Spacer(modifier = Modifier.width(10.dp))
-                DialogPrimaryPillButton(
-                    label = "确定",
-                    enabled = canConfirm,
-                    onClick = { hideImeAndRun { onConfirm(trimmed) } },
-                )
-            }
+                    .focusRequester(focusRequester),
+                singleLine = true,
+                textStyle = TextStyle(
+                    color = LeafGreenDarkColors.TextPrimary,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 15.sp,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
+                cursorBrush = SolidColor(LeafGreenDarkColors.InputCursor),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(
+                    onDone = {
+                        if (canConfirm) {
+                            hideIme()
+                            onConfirm(trimmed)
+                        }
+                    },
+                ),
+            )
         }
+
+        if (errorMsg != null) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = errorMsg,
+                style = TextStyle(
+                    color = UnifiedSheetTokens.DangerAccent,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.5.sp,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
+            )
+        }
+
+        Spacer(modifier = Modifier.height(18.dp))
+
+        SheetDualActionButtons(
+            confirmLabel = "创建",
+            confirmEnabled = canConfirm,
+            onCancel = requestDismiss,
+            onConfirm = {
+                hideIme()
+                onConfirm(trimmed)
+            },
+        )
     }
 }
 
@@ -1834,9 +1453,9 @@ fun FileActionToastPill(
     isError: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    val bgColor = if (isError) DangerFillColor else LeafGreenDarkColors.SurfaceContainer
-    val borderColor = if (isError) DangerTextColor.copy(alpha = 0.45f) else DialogSubtleBorder
-    val iconColor = if (isError) DangerTextColor else LeafGreenDarkColors.CommandHighlight
+    val bgColor = if (isError) UnifiedSheetTokens.DangerFill else LeafGreenDarkColors.SurfaceContainer
+    val borderColor = if (isError) UnifiedSheetTokens.DangerBorder else UnifiedSheetTokens.SubtleBorder
+    val iconColor = if (isError) UnifiedSheetTokens.DangerAccent else LeafGreenDarkColors.CommandHighlight
 
     Row(
         modifier = modifier
@@ -1852,8 +1471,18 @@ fun FileActionToastPill(
             val strokePx = 1.4.dp.toPx()
             drawCircle(iconColor, radius = (size.minDimension - strokePx) * 0.5f, style = Stroke(strokePx))
             if (isError) {
-                drawLine(iconColor, Offset(size.width * 0.5f, size.height * 0.28f), Offset(size.width * 0.5f, size.height * 0.56f), strokePx, StrokeCap.Round)
-                drawCircle(iconColor, radius = strokePx * 0.65f, center = Offset(size.width * 0.5f, size.height * 0.72f))
+                drawLine(
+                    iconColor,
+                    Offset(size.width * 0.5f, size.height * 0.28f),
+                    Offset(size.width * 0.5f, size.height * 0.56f),
+                    strokePx,
+                    StrokeCap.Round,
+                )
+                drawCircle(
+                    iconColor,
+                    radius = strokePx * 0.65f,
+                    center = Offset(size.width * 0.5f, size.height * 0.72f),
+                )
             } else {
                 val p = Path().apply {
                     moveTo(size.width * 0.28f, size.height * 0.52f)
@@ -1866,92 +1495,12 @@ fun FileActionToastPill(
         Text(
             text = message,
             style = TextStyle(
-                color = if (isError) DangerTextColor else LeafGreenDarkColors.TextPrimary,
+                color = if (isError) UnifiedSheetTokens.DangerAccent else LeafGreenDarkColors.TextPrimary,
                 fontFamily = FontFamily.Monospace,
                 fontSize = 12.sp,
                 platformStyle = PlatformTextStyle(includeFontPadding = false),
             ),
             maxLines = 1,
-        )
-    }
-}
-
-@Composable
-private fun SheetDragHandle() {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            modifier = Modifier
-                .width(38.dp)
-                .height(4.dp)
-                .clip(CircleShape)
-                .background(LeafGreenDarkColors.TextSecondary.copy(alpha = 0.45f)),
-        )
-    }
-}
-
-@Composable
-private fun DialogSecondaryPillButton(
-    label: String,
-    onClick: () -> Unit,
-) {
-    val interaction = remember { MutableInteractionSource() }
-    Box(
-        modifier = Modifier
-            .height(38.dp)
-            .clip(CircleShape)
-            .background(DialogBoxBgColor)
-            .border(1.dp, DialogSubtleBorder, CircleShape)
-            .clickable(interaction, null, onClick = onClick)
-            .padding(horizontal = 20.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label,
-            style = TextStyle(
-                color = LeafGreenDarkColors.TextSecondary,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 14.sp,
-                platformStyle = PlatformTextStyle(includeFontPadding = false),
-            ),
-        )
-    }
-}
-
-@Composable
-private fun DialogPrimaryPillButton(
-    label: String,
-    enabled: Boolean,
-    onClick: () -> Unit,
-) {
-    val interaction = remember { MutableInteractionSource() }
-    Box(
-        modifier = Modifier
-            .height(38.dp)
-            .clip(CircleShape)
-            .background(if (enabled) LeafGreenDarkColors.SurfaceContainer else DialogDisabledBg)
-            .border(
-                width = 1.dp,
-                color = if (enabled) LeafGreenDarkColors.PrimaryGreen else DialogSubtleBorder,
-                shape = CircleShape,
-            )
-            .clickable(interaction, null, enabled = enabled, onClick = onClick)
-            .padding(horizontal = 22.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label,
-            style = TextStyle(
-                color = if (enabled) LeafGreenDarkColors.CommandHighlight else DialogDisabledText,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                platformStyle = PlatformTextStyle(includeFontPadding = false),
-            ),
         )
     }
 }

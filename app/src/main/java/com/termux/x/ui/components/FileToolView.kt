@@ -15,17 +15,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -54,6 +49,8 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -208,6 +205,7 @@ fun FileToolScreen(
                     navigateUp()
                 }
             },
+            modifier = Modifier.padding(horizontal = 14.dp),
         )
 
         Spacer(modifier = Modifier.height(12.dp))
@@ -386,19 +384,19 @@ private fun FileToolTopHeader(
 }
 
 @Composable
-private fun FilePathBar(
+fun FilePathBar(
     section: FileToolSection,
     displayPath: String,
     canNavigateUp: Boolean,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val shape = remember { RoundedCornerShape(14.dp) }
     val interactionSource = remember { MutableInteractionSource() }
 
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp)
             .height(40.dp)
             .clip(shape)
             .background(FilePathBarBg)
@@ -695,35 +693,12 @@ private fun FileNormalBottomBar(
             horizontalArrangement = Arrangement.End,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (inSubDirectory) {
-                FloatingIconActionButton(
-                    onClick = onReturnRootClick,
-                ) {
-                    HomeHouseIcon(
-                        color = LeafGreenDarkColors.CommandHighlight,
-                        modifier = Modifier.size(19.dp),
-                    )
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                FloatingIconActionButton(
-                    onClick = onReturnUpClick,
-                ) {
-                    ReturnUpLevelIcon(
-                        color = LeafGreenDarkColors.CommandHighlight,
-                        modifier = Modifier.size(19.dp),
-                    )
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-            }
-
-            FloatingIconActionButton(
-                onClick = onCreateClick,
-            ) {
-                PlusActionIcon(
-                    color = LeafGreenDarkColors.CommandHighlight,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
+            FileQuickNavIconRow(
+                inSubDirectory = inSubDirectory,
+                onReturnRootClick = onReturnRootClick,
+                onReturnUpClick = onReturnUpClick,
+                onCreateClick = onCreateClick,
+            )
         }
 
         // 下层：独立工具快捷栏（左侧「文件」快捷入口，预留右侧空间供后续扩展工具）
@@ -764,30 +739,92 @@ private fun FileNormalBottomBar(
     }
 }
 
+/**
+ * 目录浏览主界面与目标目录选择器共用的右下角快捷图标操作行：
+ * 根目录仅展示「新建(+)」；进入子目录后在新建左侧依次出现「返回根目录(房子)」「返回上一级(回旋箭头)」「新建(+)」。
+ */
+@Composable
+fun FileQuickNavIconRow(
+    inSubDirectory: Boolean,
+    onReturnRootClick: () -> Unit,
+    onReturnUpClick: () -> Unit,
+    onCreateClick: () -> Unit,
+    enabled: Boolean = true,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (inSubDirectory) {
+            FloatingIconActionButton(
+                contentDesc = "根目录",
+                enabled = enabled,
+                onClick = onReturnRootClick,
+            ) { iconColor ->
+                HomeHouseIcon(
+                    color = iconColor,
+                    modifier = Modifier.size(19.dp),
+                )
+            }
+            FloatingIconActionButton(
+                contentDesc = "返回",
+                enabled = enabled,
+                onClick = onReturnUpClick,
+            ) { iconColor ->
+                ReturnUpLevelIcon(
+                    color = iconColor,
+                    modifier = Modifier.size(19.dp),
+                )
+            }
+        }
+
+        FloatingIconActionButton(
+            contentDesc = "新建",
+            enabled = enabled,
+            onClick = onCreateClick,
+        ) { iconColor ->
+            PlusActionIcon(
+                color = iconColor,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    }
+}
+
 @Composable
 private fun FloatingIconActionButton(
+    contentDesc: String,
+    enabled: Boolean,
     onClick: () -> Unit,
-    icon: @Composable () -> Unit,
+    icon: @Composable (Color) -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
+    val bgColor = if (enabled) LeafGreenDarkColors.SurfaceContainer else UnifiedSheetTokens.DisabledBg
+    val borderColor = if (enabled) LeafGreenDarkColors.PrimaryGreen else UnifiedSheetTokens.SubtleBorder
+    val iconColor = if (enabled) LeafGreenDarkColors.CommandHighlight else UnifiedSheetTokens.DisabledText
+
     Box(
         modifier = Modifier
             .size(42.dp)
+            .semantics { contentDescription = contentDesc }
             .clip(CircleShape)
-            .background(LeafGreenDarkColors.SurfaceContainer)
+            .background(bgColor)
             .border(
                 width = 1.dp,
-                color = LeafGreenDarkColors.PrimaryGreen,
+                color = borderColor,
                 shape = CircleShape,
             )
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
+                enabled = enabled,
                 onClick = onClick,
             ),
         contentAlignment = Alignment.Center,
     ) {
-        icon()
+        icon(iconColor)
     }
 }
 
@@ -1106,283 +1143,188 @@ fun CreateFileEntryModal(
         view.windowInsetsController?.show(AndroidWindowInsets.Type.ime())
     }
 
-    fun hideImeAndRun(action: () -> Unit) {
+    fun hideIme() {
         focusManager.clearFocus(force = true)
         keyboardController?.hide()
-        action()
     }
 
     fun submit() {
         if (isNameValid) {
-            hideImeAndRun { onConfirm(trimmedName, selectedType) }
+            hideIme()
+            onConfirm(trimmedName, selectedType)
         }
     }
 
-    BackHandler(enabled = true) {
-        hideImeAndRun(onCancel)
-    }
+    AdaptiveBottomSheet(
+        onDismiss = onCancel,
+        onBeforeDismiss = ::hideIme,
+    ) { requestDismiss ->
+        SheetTitleHeader(title = if (isProjectRootOnly) "新建项目目录" else "新建")
 
-    val scrimInteraction = remember { MutableInteractionSource() }
-    val cardInteraction = remember { MutableInteractionSource() }
-    val cardShape = remember { RoundedCornerShape(20.dp) }
-    val inputShape = remember { RoundedCornerShape(12.dp) }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0x99000000))
-            .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
-            .clickable(
-                interactionSource = scrimInteraction,
-                indication = null,
-                onClick = { hideImeAndRun(onCancel) },
-            ),
-        contentAlignment = Alignment.BottomCenter,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 20.dp, end = 20.dp, bottom = 18.dp)
-                .clip(cardShape)
-                .background(LeafGreenDarkColors.TerminalBackground)
-                .border(1.dp, LeafGreenDarkColors.SurfaceContainer, cardShape)
-                .clickable(
-                    interactionSource = cardInteraction,
-                    indication = null,
-                    onClick = {},
-                )
-                .padding(horizontal = 20.dp, vertical = 18.dp),
-        ) {
-            Text(
-                text = if (isProjectRootOnly) "新建项目目录" else "新建",
-                style = TextStyle(
-                    color = LeafGreenDarkColors.TextPrimary,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false),
-                ),
-            )
-
-            if (!isProjectRootOnly) {
-                Spacer(modifier = Modifier.height(12.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    val folderSelected = selectedType == FileEntryType.Folder
-                    val fileSelected = selectedType == FileEntryType.File
-                    val folderInteraction = remember { MutableInteractionSource() }
-                    val fileInteraction = remember { MutableInteractionSource() }
-
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(36.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (folderSelected) LeafGreenDarkColors.SurfaceContainer else FileCardSurfaceIdle,
-                            )
-                            .border(
-                                width = 1.dp,
-                                color = if (folderSelected) LeafGreenDarkColors.PrimaryGreen else FileCardBorderIdle,
-                                shape = CircleShape,
-                            )
-                            .clickable(folderInteraction, null) { selectedType = FileEntryType.Folder },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = "文件夹",
-                            style = TextStyle(
-                                color = if (folderSelected) {
-                                    LeafGreenDarkColors.CommandHighlight
-                                } else {
-                                    LeafGreenDarkColors.TextSecondary
-                                },
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 13.sp,
-                                platformStyle = PlatformTextStyle(includeFontPadding = false),
-                            ),
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(36.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (fileSelected) LeafGreenDarkColors.SurfaceContainer else FileCardSurfaceIdle,
-                            )
-                            .border(
-                                width = 1.dp,
-                                color = if (fileSelected) LeafGreenDarkColors.PrimaryGreen else FileCardBorderIdle,
-                                shape = CircleShape,
-                            )
-                            .clickable(fileInteraction, null) { selectedType = FileEntryType.File },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = "文件",
-                            style = TextStyle(
-                                color = if (fileSelected) {
-                                    LeafGreenDarkColors.CommandHighlight
-                                } else {
-                                    LeafGreenDarkColors.TextSecondary
-                                },
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 13.sp,
-                                platformStyle = PlatformTextStyle(includeFontPadding = false),
-                            ),
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .clip(inputShape)
-                    .background(LeafGreenDarkColors.InputBackground)
-                    .border(
-                        width = 1.dp,
-                        color = if (showInputErrorBorder) {
-                            FileDeleteAccent.copy(alpha = 0.85f)
-                        } else {
-                            LeafGreenDarkColors.InputBorder
-                        },
-                        shape = inputShape,
-                    )
-                    .padding(horizontal = 14.dp),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                if (nameText.isEmpty()) {
-                    Text(
-                        text = when (selectedType) {
-                            FileEntryType.ProjectFolder -> "输入项目名称"
-                            FileEntryType.Folder -> "输入文件夹名称"
-                            FileEntryType.File -> "输入文件名称及后缀"
-                        },
-                        style = TextStyle(
-                            color = LeafGreenDarkColors.TextSecondary,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 13.5.sp,
-                            platformStyle = PlatformTextStyle(includeFontPadding = false),
-                        ),
-                    )
-                }
-                BasicTextField(
-                    value = nameText,
-                    onValueChange = { nameText = it },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusRequester(focusRequester),
-                    singleLine = true,
-                    textStyle = TextStyle(
-                        color = LeafGreenDarkColors.TextPrimary,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 15.sp,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                    ),
-                    cursorBrush = SolidColor(LeafGreenDarkColors.InputCursor),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { submit() }),
-                )
-            }
-
-            if (isDuplicate) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "名称已存在",
-                    style = TextStyle(
-                        color = FileDeleteAccent,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                    ),
-                )
-            } else if (isFileMode) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "新建文件必须带有后缀",
-                    style = TextStyle(
-                        color = if (showMissingExtensionWarning) {
-                            FileDeleteAccent
-                        } else {
-                            LeafGreenDarkColors.TextSecondary
-                        },
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                    ),
-                )
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
+        if (!isProjectRootOnly) {
+            Spacer(modifier = Modifier.height(12.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                val cancelInteraction = remember { MutableInteractionSource() }
+                val folderSelected = selectedType == FileEntryType.Folder
+                val fileSelected = selectedType == FileEntryType.File
+                val folderInteraction = remember { MutableInteractionSource() }
+                val fileInteraction = remember { MutableInteractionSource() }
+
                 Box(
                     modifier = Modifier
-                        .height(38.dp)
-                        .clip(CircleShape)
-                        .clickable(cancelInteraction, null) { hideImeAndRun(onCancel) }
-                        .padding(horizontal = 16.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "取消",
-                        style = TextStyle(
-                            color = LeafGreenDarkColors.TextSecondary,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 14.sp,
-                            platformStyle = PlatformTextStyle(includeFontPadding = false),
-                        ),
-                    )
-                }
-
-                Spacer(modifier = Modifier.width(8.dp))
-
-                val confirmInteraction = remember { MutableInteractionSource() }
-                Box(
-                    modifier = Modifier
-                        .height(38.dp)
+                        .weight(1f)
+                        .height(36.dp)
                         .clip(CircleShape)
                         .background(
-                            if (isNameValid) LeafGreenDarkColors.SurfaceContainer else FileCardSurfaceIdle,
+                            if (folderSelected) LeafGreenDarkColors.SurfaceContainer else FileCardSurfaceIdle,
                         )
                         .border(
                             width = 1.dp,
-                            color = if (isNameValid) LeafGreenDarkColors.PrimaryGreen else FileCardBorderIdle,
+                            color = if (folderSelected) LeafGreenDarkColors.PrimaryGreen else FileCardBorderIdle,
                             shape = CircleShape,
                         )
-                        .clickable(confirmInteraction, null, enabled = isNameValid) { submit() }
-                        .padding(horizontal = 22.dp),
+                        .clickable(folderInteraction, null) { selectedType = FileEntryType.Folder },
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = "创建",
+                        text = "文件夹",
                         style = TextStyle(
-                            color = if (isNameValid) {
+                            color = if (folderSelected) {
                                 LeafGreenDarkColors.CommandHighlight
                             } else {
                                 LeafGreenDarkColors.TextSecondary
                             },
                             fontFamily = FontFamily.Monospace,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
+                            fontSize = 13.sp,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(36.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (fileSelected) LeafGreenDarkColors.SurfaceContainer else FileCardSurfaceIdle,
+                        )
+                        .border(
+                            width = 1.dp,
+                            color = if (fileSelected) LeafGreenDarkColors.PrimaryGreen else FileCardBorderIdle,
+                            shape = CircleShape,
+                        )
+                        .clickable(fileInteraction, null) { selectedType = FileEntryType.File },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "文件",
+                        style = TextStyle(
+                            color = if (fileSelected) {
+                                LeafGreenDarkColors.CommandHighlight
+                            } else {
+                                LeafGreenDarkColors.TextSecondary
+                            },
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 13.sp,
                             platformStyle = PlatformTextStyle(includeFontPadding = false),
                         ),
                     )
                 }
             }
         }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(UnifiedSheetTokens.InputHeight)
+                .clip(UnifiedSheetTokens.InputShape)
+                .background(LeafGreenDarkColors.InputBackground)
+                .border(
+                    width = 1.dp,
+                    color = if (showInputErrorBorder) {
+                        UnifiedSheetTokens.DangerAccent.copy(alpha = 0.85f)
+                    } else {
+                        LeafGreenDarkColors.InputBorder
+                    },
+                    shape = UnifiedSheetTokens.InputShape,
+                )
+                .padding(horizontal = 14.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            if (nameText.isEmpty()) {
+                Text(
+                    text = when (selectedType) {
+                        FileEntryType.ProjectFolder -> "输入项目名称"
+                        FileEntryType.Folder -> "输入文件夹名称"
+                        FileEntryType.File -> "输入文件名称及后缀"
+                    },
+                    style = TextStyle(
+                        color = LeafGreenDarkColors.TextSecondary,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 14.sp,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
+                )
+            }
+            BasicTextField(
+                value = nameText,
+                onValueChange = { nameText = it },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focusRequester),
+                singleLine = true,
+                textStyle = TextStyle(
+                    color = LeafGreenDarkColors.TextPrimary,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 15.sp,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
+                cursorBrush = SolidColor(LeafGreenDarkColors.InputCursor),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { submit() }),
+            )
+        }
+
+        if (isDuplicate) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "名称已存在",
+                style = TextStyle(
+                    color = UnifiedSheetTokens.DangerAccent,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.5.sp,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
+            )
+        } else if (isFileMode) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "新建文件必须带有后缀",
+                style = TextStyle(
+                    color = if (showMissingExtensionWarning) {
+                        UnifiedSheetTokens.DangerAccent
+                    } else {
+                        LeafGreenDarkColors.TextSecondary
+                    },
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.5.sp,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
+            )
+        }
+
+        Spacer(modifier = Modifier.height(18.dp))
+
+        SheetDualActionButtons(
+            confirmLabel = "创建",
+            confirmEnabled = isNameValid,
+            onCancel = requestDismiss,
+            onConfirm = { submit() },
+        )
     }
 }
