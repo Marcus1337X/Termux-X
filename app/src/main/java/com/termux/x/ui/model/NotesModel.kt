@@ -62,12 +62,22 @@ data class NoteItem(
 
 @Immutable
 data class EditorPreferences(
+    val fontSizeSp: Float = 13f,
+    val lineHeightMultiplier: Float = 1.65f,
+    val tabSize: Int = 2,
+    val softTab: Boolean = true,
     val showLineNumbers: Boolean = true,
     val wordWrap: Boolean = true,
     val autoIndent: Boolean = true,
     val autoCloseBrackets: Boolean = true,
+    val autoCloseTags: Boolean = true,
     val wordCompletion: Boolean = true,
-)
+    val codeFolding: Boolean = true,
+    val rainbowBrackets: Boolean = true,
+    val autosaveDelayMs: Long = 0L,
+) {
+    fun indentString(): String = if (softTab) " ".repeat(tabSize.coerceIn(1, 8)) else "\t"
+}
 
 @Immutable
 data class NotesStoreState(
@@ -285,11 +295,19 @@ object NotesLocalStorage {
             val prefsObj = root.optJSONObject("editorPrefs")
             val editorPrefs = if (prefsObj != null) {
                 EditorPreferences(
+                    fontSizeSp = prefsObj.optDouble("fontSizeSp", 13.0).toFloat().coerceIn(11f, 20f),
+                    lineHeightMultiplier = prefsObj.optDouble("lineHeightMultiplier", 1.65).toFloat().coerceIn(1.3f, 2.2f),
+                    tabSize = prefsObj.optInt("tabSize", 2).coerceIn(1, 8),
+                    softTab = prefsObj.optBoolean("softTab", true),
                     showLineNumbers = prefsObj.optBoolean("showLineNumbers", true),
                     wordWrap = prefsObj.optBoolean("wordWrap", true),
                     autoIndent = prefsObj.optBoolean("autoIndent", true),
                     autoCloseBrackets = prefsObj.optBoolean("autoCloseBrackets", true),
+                    autoCloseTags = prefsObj.optBoolean("autoCloseTags", true),
                     wordCompletion = prefsObj.optBoolean("wordCompletion", true),
+                    codeFolding = prefsObj.optBoolean("codeFolding", true),
+                    rainbowBrackets = prefsObj.optBoolean("rainbowBrackets", true),
+                    autosaveDelayMs = prefsObj.optLong("autosaveDelayMs", 0L).coerceAtLeast(0L),
                 )
             } else {
                 EditorPreferences()
@@ -314,11 +332,19 @@ object NotesLocalStorage {
                 put(
                     "editorPrefs",
                     JSONObject().apply {
+                        put("fontSizeSp", state.editorPrefs.fontSizeSp.toDouble())
+                        put("lineHeightMultiplier", state.editorPrefs.lineHeightMultiplier.toDouble())
+                        put("tabSize", state.editorPrefs.tabSize)
+                        put("softTab", state.editorPrefs.softTab)
                         put("showLineNumbers", state.editorPrefs.showLineNumbers)
                         put("wordWrap", state.editorPrefs.wordWrap)
                         put("autoIndent", state.editorPrefs.autoIndent)
                         put("autoCloseBrackets", state.editorPrefs.autoCloseBrackets)
+                        put("autoCloseTags", state.editorPrefs.autoCloseTags)
                         put("wordCompletion", state.editorPrefs.wordCompletion)
+                        put("codeFolding", state.editorPrefs.codeFolding)
+                        put("rainbowBrackets", state.editorPrefs.rainbowBrackets)
+                        put("autosaveDelayMs", state.editorPrefs.autosaveDelayMs)
                     },
                 )
                 put(

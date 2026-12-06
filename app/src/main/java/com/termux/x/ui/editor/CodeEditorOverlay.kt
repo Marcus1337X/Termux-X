@@ -18,19 +18,23 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -50,6 +54,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -61,12 +66,15 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -76,38 +84,51 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.termux.x.ui.components.AdaptiveBottomSheet
 import com.termux.x.ui.components.FileActionToastPill
 import com.termux.x.ui.components.SheetDualActionButtons
 import com.termux.x.ui.components.SheetSingleActionButton
 import com.termux.x.ui.components.SheetTitleHeader
 import com.termux.x.ui.components.UnifiedSheetTokens
+import com.termux.x.ui.components.recessedWell
 import com.termux.x.ui.components.tactileSurface
 import com.termux.x.ui.model.EditorPreferences
 import com.termux.x.ui.theme.LeafGreenDarkColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 /**
- * 全屏原生代码 / 便签编辑器（文件管理器与便签工具共用）：
- * - 纯原生单遍语法高亮 + 行号槽 + 自动缩进 + 括号闭合 + 本地词汇补全；
- * - O(1) 版本号脏状态检测 + 带合并窗口的撤销重做；
- * - 内置 Markdown 原生预览与 HTML / JS 控制台实时预览。
+ * 全屏原生高性能代码 / 便签编辑器（深度还原 Lightnote 原版体验）：
+ * - 基于 TextLayoutResult + GPU Canvas 的全高行号槽，自动换行精确对齐，零错位零断层；
+ * - 全屏任意空白区域点击聚焦并亮起光标、scrollPastEnd(0.5)、horizontalScrollPastEnd(50) 与 caretReveal；
+ * - 两级缓存语法高亮 + 彩虹括号 + 括号配对高亮 + 选中同词高亮 + HTML 标签同步重命名 + 缩进代码折叠；
+ * - 原版底部查找替换栏（Aa / 全词 / 正则 / 替换 / 全部替换）、切后台静默保存与编辑器实时设置。
  */
 @Composable
 fun CodeEditorOverlay(
@@ -115,6 +136,7 @@ fun CodeEditorOverlay(
     fileName: String,
     initialContent: String,
     editorPrefs: EditorPreferences,
+    onEditorPrefsChange: (EditorPreferences) -> Unit = {},
     onRequestShowImeWindowMode: () -> Unit,
     onLockImeHidden: () -> Unit,
     onSave: (String) -> Unit,
@@ -126,21 +148,30 @@ fun CodeEditorOverlay(
     var fieldValue by remember(documentId) {
         mutableStateOf(TextFieldValue(text = initialContent, selection = TextRange(0)))
     }
+    var foldedBlocks by remember(documentId) {
+        mutableStateOf<Map<Int, List<String>>>(emptyMap())
+    }
     val undoManager = remember(documentId) { EditorUndoManager(fieldValue) }
     var docVersion by remember(documentId) { mutableIntStateOf(0) }
     var savedVersion by remember(documentId) { mutableIntStateOf(0) }
     var undoAvailable by remember(documentId) { mutableStateOf(false) }
     var redoAvailable by remember(documentId) { mutableStateOf(false) }
+    var editorFocused by remember(documentId) { mutableStateOf(false) }
+    var textLayoutResult by remember(documentId) { mutableStateOf<TextLayoutResult?>(null) }
 
     val isDirty = docVersion != savedVersion
 
-    // 查找状态
+    // 查找与替换状态（1:1 复刻 Lightnote searchBar.js）
     var showSearchBar by remember(documentId) { mutableStateOf(false) }
     var searchQuery by remember(documentId) { mutableStateOf("") }
+    var replaceQuery by remember(documentId) { mutableStateOf("") }
+    var searchOptions by remember(documentId) { mutableStateOf(EditorSearchOptions()) }
+    var showSearchOptions by remember(documentId) { mutableStateOf(false) }
     var activeMatchIndex by remember(documentId) { mutableIntStateOf(0) }
 
-    // 预览与防丢确认状态
+    // 预览、设置与防丢确认状态
     var showPreview by remember(documentId) { mutableStateOf(false) }
+    var showEditorSettings by remember(documentId) { mutableStateOf(false) }
     var showUnsavedConfirm by remember(documentId) { mutableStateOf(false) }
     var localToast by remember(documentId) { mutableStateOf<String?>(null) }
     var localToastVersion by remember(documentId) { mutableIntStateOf(0) }
@@ -151,6 +182,10 @@ fun CodeEditorOverlay(
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val editorFocusRequester = remember { FocusRequester() }
+    val searchFocusRequester = remember { FocusRequester() }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val density = LocalDensity.current
+    val textMeasurer = rememberTextMeasurer()
 
     LaunchedEffect(Unit) {
         onRequestShowImeWindowMode()
@@ -168,12 +203,28 @@ fun CodeEditorOverlay(
         localToastVersion++
     }
 
-    val searchMatches by remember(showSearchBar, searchQuery, fieldValue.text) {
+    fun canonicalFullText(): String = EditorFoldEngine.expandAll(fieldValue.text, foldedBlocks)
+
+    fun expandAllFoldsKeepingCursor() {
+        if (foldedBlocks.isEmpty()) return
+        val expanded = EditorFoldEngine.expandAll(fieldValue.text, foldedBlocks)
+        val clampedCursor = fieldValue.selection.start.coerceIn(0, expanded.length)
+        foldedBlocks = emptyMap()
+        fieldValue = fieldValue.copy(text = expanded, selection = TextRange(clampedCursor))
+    }
+
+    LaunchedEffect(editorPrefs.codeFolding) {
+        if (!editorPrefs.codeFolding && foldedBlocks.isNotEmpty()) {
+            expandAllFoldsKeepingCursor()
+        }
+    }
+
+    val searchMatches by remember(showSearchBar, searchQuery, searchOptions, fieldValue.text) {
         derivedStateOf {
             if (!showSearchBar || searchQuery.isEmpty()) {
                 emptyList()
             } else {
-                CodeSyntaxHighlighter.findMatches(fieldValue.text, searchQuery)
+                CodeSyntaxHighlighter.findMatches(fieldValue.text, searchQuery, searchOptions)
             }
         }
     }
@@ -183,15 +234,39 @@ fun CodeEditorOverlay(
         activeMatchIndex.coerceIn(0, searchMatches.lastIndex)
     }
 
-    val visualTransformation = remember(language, searchMatches, safeActiveMatchIndex) {
+    val matchedBrackets by remember(fieldValue.text, fieldValue.selection) {
+        derivedStateOf {
+            if (!fieldValue.selection.collapsed) {
+                null
+            } else {
+                CodeSyntaxHighlighter.findMatchingBracketPair(fieldValue.text, fieldValue.selection.start)
+            }
+        }
+    }
+    val selectionMatches by remember(fieldValue.text, fieldValue.selection) {
+        derivedStateOf {
+            CodeSyntaxHighlighter.findSelectionMatches(fieldValue.text, fieldValue.selection)
+        }
+    }
+
+    val visualTransformation = remember(
+        language,
+        editorPrefs.rainbowBrackets,
+        searchMatches,
+        safeActiveMatchIndex,
+        matchedBrackets,
+        selectionMatches,
+    ) {
         CachedSyntaxVisualTransformation(
             language = language,
+            rainbowBrackets = editorPrefs.rainbowBrackets,
             searchMatches = searchMatches,
             activeMatchIndex = safeActiveMatchIndex,
+            matchedBrackets = matchedBrackets,
+            selectionMatches = selectionMatches,
         )
     }
 
-    // 轻量本地词汇补全（仅在输入 2+ 字符词缀时计算）
     val completionResult: Pair<String, List<String>> by remember(fieldValue, language, editorPrefs.wordCompletion) {
         derivedStateOf {
             if (!editorPrefs.wordCompletion) {
@@ -202,23 +277,58 @@ fun CodeEditorOverlay(
         }
     }
 
-    val lineCount by remember(fieldValue.text) {
+    val logicalLineStarts by remember(fieldValue.text) {
         derivedStateOf {
+            val txt = fieldValue.text
             var count = 1
-            for (ch in fieldValue.text) {
-                if (ch == '\n') count++
+            for (ch in txt) if (ch == '\n') count++
+            val starts = IntArray(count)
+            var idx = 1
+            for (i in txt.indices) {
+                if (txt[i] == '\n' && idx < count) {
+                    starts[idx++] = i + 1
+                }
             }
-            count
+            starts
         }
     }
-    val currentLineNumber by remember(fieldValue.text, fieldValue.selection.start) {
+
+    val displayedLineCount = logicalLineStarts.size
+    val realLineNumbers by remember(displayedLineCount, foldedBlocks) {
         derivedStateOf {
-            val end = fieldValue.selection.start.coerceIn(0, fieldValue.text.length)
-            var line = 1
-            for (i in 0 until end) {
-                if (fieldValue.text[i] == '\n') line++
+            EditorFoldEngine.computeRealLineNumbers(displayedLineCount, foldedBlocks)
+        }
+    }
+    val totalRealLineCount = remember(realLineNumbers, foldedBlocks) {
+        val lastLine = realLineNumbers.lastOrNull() ?: 1
+        val lastHidden = foldedBlocks[displayedLineCount - 1]?.size ?: 0
+        lastLine + lastHidden
+    }
+
+    val activeCursorPos by remember(fieldValue.text, fieldValue.selection.start, logicalLineStarts) {
+        derivedStateOf {
+            val offset = fieldValue.selection.start.coerceIn(0, fieldValue.text.length)
+            var lo = 0
+            var hi = logicalLineStarts.lastIndex
+            while (lo < hi) {
+                val mid = (lo + hi + 1) ushr 1
+                if (logicalLineStarts[mid] <= offset) lo = mid else hi = mid - 1
             }
-            line
+            val col = (offset - logicalLineStarts[lo]) + 1
+            lo to col
+        }
+    }
+    val activeDisplayedLineIdx = activeCursorPos.first
+    val activeRealLineNumber = realLineNumbers.getOrElse(activeDisplayedLineIdx) { activeDisplayedLineIdx + 1 }
+    val activeColumnNumber = activeCursorPos.second
+
+    val foldableEndLines by remember(fieldValue.text, editorPrefs.codeFolding, editorPrefs.tabSize) {
+        derivedStateOf {
+            if (!editorPrefs.codeFolding) {
+                emptyMap()
+            } else {
+                EditorFoldEngine.computeFoldableEndLines(fieldValue.text, editorPrefs.tabSize)
+            }
         }
     }
 
@@ -227,12 +337,51 @@ fun CodeEditorOverlay(
         redoAvailable = undoManager.canRedo
     }
 
+    fun performSave(silent: Boolean = false) {
+        if (!isDirty) return
+        onSave(canonicalFullText())
+        savedVersion = docVersion
+        if (!silent) showToast("已保存")
+    }
+
+    val latestPerformSave by rememberUpdatedState(newValue = { performSave(silent = true) })
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE) {
+                latestPerformSave()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(docVersion, editorPrefs.autosaveDelayMs) {
+        val delayMs = editorPrefs.autosaveDelayMs
+        if (delayMs >= 1000L && docVersion != savedVersion) {
+            delay(delayMs)
+            performSave(silent = true)
+        }
+    }
+
     fun applyTextChange(incoming: TextFieldValue) {
+        if (foldedBlocks.isNotEmpty() && incoming.text != fieldValue.text) {
+            val prevExpanded = EditorFoldEngine.expandAll(fieldValue.text, foldedBlocks)
+            foldedBlocks = emptyMap()
+            fieldValue = TextFieldValue(
+                text = prevExpanded,
+                selection = TextRange(incoming.selection.start.coerceIn(0, prevExpanded.length)),
+            )
+            return
+        }
+
         val processed = EditorSmartInput.processTextChange(
             previous = fieldValue,
             incoming = incoming,
+            language = language,
+            indentUnit = editorPrefs.indentString(),
             autoIndent = editorPrefs.autoIndent,
             autoCloseBrackets = editorPrefs.autoCloseBrackets,
+            autoCloseTags = editorPrefs.autoCloseTags,
         )
         val textChanged = processed.text != fieldValue.text
         if (textChanged) {
@@ -244,6 +393,7 @@ fun CodeEditorOverlay(
     }
 
     fun insertAtCursor(snippet: String) {
+        if (foldedBlocks.isNotEmpty()) expandAllFoldsKeepingCursor()
         val start = fieldValue.selection.min.coerceIn(0, fieldValue.text.length)
         val end = fieldValue.selection.max.coerceIn(start, fieldValue.text.length)
         val nextText = fieldValue.text.substring(0, start) + snippet + fieldValue.text.substring(end)
@@ -257,11 +407,21 @@ fun CodeEditorOverlay(
         syncUndoFlags()
     }
 
-    fun performSave(silent: Boolean = false) {
-        if (!isDirty) return
-        onSave(fieldValue.text)
-        savedVersion = docVersion
-        if (!silent) showToast("已保存")
+    fun focusEditorAtEnd() {
+        onRequestShowImeWindowMode()
+        editorFocusRequester.requestFocus()
+        fieldValue = fieldValue.copy(selection = TextRange(fieldValue.text.length))
+        keyboardController?.show()
+    }
+
+    fun scrollToOffsetExact(offset: Int) {
+        val layout = textLayoutResult ?: return
+        val safe = offset.coerceIn(0, fieldValue.text.length)
+        val rect = layout.getCursorRect(safe)
+        coroutineScope.launch {
+            val targetPx = (rect.top - with(density) { 48.dp.toPx() }).roundToInt().coerceAtLeast(0)
+            verticalScroll.animateScrollTo(targetPx.coerceAtMost(verticalScroll.maxValue))
+        }
     }
 
     fun jumpToMatch(index: Int) {
@@ -270,13 +430,85 @@ fun CodeEditorOverlay(
         activeMatchIndex = wrapped
         val range = searchMatches[wrapped]
         fieldValue = fieldValue.copy(selection = TextRange(range.first, range.last + 1))
-        // 按目标行号粗略滚动至匹配附近
-        val before = fieldValue.text.substring(0, range.first.coerceAtMost(fieldValue.text.length))
-        val targetLine = before.count { it == '\n' }
-        coroutineScope.launch {
-            val approxPx = (targetLine * 52).coerceAtLeast(0)
-            verticalScroll.animateScrollTo(approxPx.coerceAtMost(verticalScroll.maxValue))
+        scrollToOffsetExact(range.first)
+    }
+
+    fun openSearchBar() {
+        if (foldedBlocks.isNotEmpty()) expandAllFoldsKeepingCursor()
+        if (!fieldValue.selection.collapsed) {
+            val s = fieldValue.selection.min.coerceIn(0, fieldValue.text.length)
+            val e = fieldValue.selection.max.coerceIn(s, fieldValue.text.length)
+            val selected = fieldValue.text.substring(s, e)
+            if (selected.isNotEmpty() && !selected.contains('\n')) {
+                searchQuery = selected
+            }
         }
+        showSearchBar = true
+        activeMatchIndex = 0
+        coroutineScope.launch {
+            delay(40L)
+            runCatching { searchFocusRequester.requestFocus() }
+        }
+    }
+
+    fun closeSearchBar() {
+        showSearchBar = false
+        showSearchOptions = false
+        searchQuery = ""
+        runCatching { editorFocusRequester.requestFocus() }
+    }
+
+    fun replaceCurrentMatch() {
+        if (searchMatches.isEmpty() || safeActiveMatchIndex !in searchMatches.indices) return
+        if (foldedBlocks.isNotEmpty()) expandAllFoldsKeepingCursor()
+        val range = searchMatches[safeActiveMatchIndex]
+        val (updated, nextCursor) = CodeSyntaxHighlighter.replaceMatchAt(
+            text = fieldValue.text,
+            range = range,
+            replacement = replaceQuery,
+            options = searchOptions,
+            query = searchQuery,
+        )
+        val nextVal = TextFieldValue(text = updated, selection = TextRange(nextCursor))
+        undoManager.recordChange(nextVal, nowMs = System.currentTimeMillis() + 500L)
+        docVersion++
+        fieldValue = nextVal
+        syncUndoFlags()
+    }
+
+    fun replaceAllCurrentMatches() {
+        if (searchMatches.isEmpty()) return
+        if (foldedBlocks.isNotEmpty()) expandAllFoldsKeepingCursor()
+        val count = searchMatches.size
+        val updated = CodeSyntaxHighlighter.replaceAllMatches(
+            text = fieldValue.text,
+            matches = searchMatches,
+            replacement = replaceQuery,
+            options = searchOptions,
+            query = searchQuery,
+        )
+        val nextVal = TextFieldValue(
+            text = updated,
+            selection = TextRange(fieldValue.selection.start.coerceIn(0, updated.length)),
+        )
+        undoManager.recordChange(nextVal, nowMs = System.currentTimeMillis() + 500L)
+        docVersion++
+        fieldValue = nextVal
+        syncUndoFlags()
+        showToast("已替换 $count 处")
+    }
+
+    fun toggleFoldAtDisplayedLine(lineIdx: Int) {
+        val result = EditorFoldEngine.foldAt(
+            displayedText = fieldValue.text,
+            foldedBlocks = foldedBlocks,
+            headerLineIdx = lineIdx,
+            tabSize = editorPrefs.tabSize,
+        ) ?: return
+        val (nextText, nextFolds) = result
+        foldedBlocks = nextFolds
+        val safeCursor = fieldValue.selection.start.coerceIn(0, nextText.length)
+        fieldValue = fieldValue.copy(text = nextText, selection = TextRange(safeCursor))
     }
 
     fun requestClose() {
@@ -293,21 +525,41 @@ fun CodeEditorOverlay(
     BackHandler(enabled = true) {
         when {
             showUnsavedConfirm -> showUnsavedConfirm = false
+            showEditorSettings -> showEditorSettings = false
             showPreview -> showPreview = false
-            showSearchBar -> {
-                showSearchBar = false
-                searchQuery = ""
-            }
+            showSearchBar -> closeSearchBar()
             else -> requestClose()
         }
     }
 
-    val editorTextStyle = remember {
+    val fontSizeSp = editorPrefs.fontSizeSp.coerceIn(11f, 20f).sp
+    val lineHeightSp = (editorPrefs.fontSizeSp.coerceIn(11f, 20f) * editorPrefs.lineHeightMultiplier.coerceIn(1.3f, 2.2f)).sp
+
+    val editorTextStyle = remember(fontSizeSp, lineHeightSp) {
         TextStyle(
             color = LeafGreenDarkColors.TextPrimary,
             fontFamily = FontFamily.Monospace,
-            fontSize = 13.5.sp,
-            lineHeight = 22.sp,
+            fontSize = fontSizeSp,
+            lineHeight = lineHeightSp,
+            platformStyle = PlatformTextStyle(includeFontPadding = false),
+        )
+    }
+    val gutterTextStyle = remember(fontSizeSp, lineHeightSp) {
+        TextStyle(
+            color = LeafGreenDarkColors.TextMuted,
+            fontFamily = FontFamily.Monospace,
+            fontSize = (fontSizeSp.value * 0.90f).sp,
+            lineHeight = lineHeightSp,
+            platformStyle = PlatformTextStyle(includeFontPadding = false),
+        )
+    }
+    val gutterActiveTextStyle = remember(fontSizeSp, lineHeightSp) {
+        TextStyle(
+            color = LeafGreenDarkColors.TextPrimary,
+            fontFamily = FontFamily.Monospace,
+            fontSize = (fontSizeSp.value * 0.90f).sp,
+            lineHeight = lineHeightSp,
+            fontWeight = FontWeight.SemiBold,
             platformStyle = PlatformTextStyle(includeFontPadding = false),
         )
     }
@@ -323,122 +575,308 @@ fun CodeEditorOverlay(
                 .statusBarsPadding()
                 .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars)),
         ) {
-            // 顶部栏：返回按钮 + 文件名/状态 + 缩进快捷按钮
             EditorTopHeader(
                 fileName = fileName,
                 languageName = language.displayName,
-                currentLine = currentLineNumber,
-                totalLines = lineCount,
+                currentLine = activeRealLineNumber,
+                currentCol = activeColumnNumber,
+                totalLines = totalRealLineCount,
                 isDirty = isDirty,
                 onBackClick = ::requestClose,
-                onInsertTab = { insertAtCursor("  ") },
+                onInsertTab = { insertAtCursor(editorPrefs.indentString()) },
+                onSettingsClick = {
+                    focusManager.clearFocus(force = true)
+                    keyboardController?.hide()
+                    showEditorSettings = true
+                },
             )
 
-            // 查找条（可展开折叠）
-            AnimatedVisibility(
-                visible = showSearchBar,
-                enter = expandVertically(tween(160)) + fadeIn(tween(140)),
-                exit = shrinkVertically(tween(150)) + fadeOut(tween(120)),
-            ) {
-                EditorSearchBar(
-                    query = searchQuery,
-                    matchCount = searchMatches.size,
-                    activeIndex = safeActiveMatchIndex,
-                    onQueryChange = {
-                        searchQuery = it
-                        activeMatchIndex = 0
-                    },
-                    onPrevious = { jumpToMatch(activeMatchIndex - 1) },
-                    onNext = { jumpToMatch(activeMatchIndex + 1) },
-                    onClose = {
-                        showSearchBar = false
-                        searchQuery = ""
-                    },
-                )
-            }
-
-            // 中部主编辑区域（One Dark 级护眼深石板灰蓝画布 + 略深一级行号槽，严格同步滚动）
-            Row(
+            BoxWithConstraints(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .background(LeafGreenDarkColors.EditorBackground)
-                    .verticalScroll(verticalScroll)
-                    .padding(bottom = 220.dp),
+                    .background(LeafGreenDarkColors.EditorBackground),
             ) {
-                if (editorPrefs.showLineNumbers) {
-                    val gutterText = remember(lineCount) {
-                        buildString(lineCount * 4) {
-                            for (i in 1..lineCount) {
-                                append(i)
-                                if (i < lineCount) append('\n')
-                            }
-                        }
+                val viewportWidthDp = maxWidth
+                val viewportHeightDp = maxHeight
+                val viewportHeightPx = with(density) { viewportHeightDp.toPx() }
+                val scrollPastEndDp = (viewportHeightDp * 0.5f).coerceAtLeast(120.dp)
+                val topPaddingDp = 10.dp
+                val topPaddingPx = with(density) { topPaddingDp.toPx() }
+                val topMarginPx = with(density) { 16.dp.toPx() }
+                val bottomMarginPx = with(density) { 24.dp.toPx() }
+
+                val showGutter = editorPrefs.showLineNumbers || editorPrefs.codeFolding
+                val maxLineDigits = totalRealLineCount.toString().length.coerceAtLeast(2)
+                val lineNumColWidthDp = if (editorPrefs.showLineNumbers) (maxLineDigits * 8 + 14).dp else 0.dp
+                val foldColWidthDp = if (editorPrefs.codeFolding) 16.dp else 0.dp
+                val gutterWidthDp = if (showGutter) lineNumColWidthDp + foldColWidthDp else 0.dp
+                val dividerWidthDp = if (showGutter) 1.dp else 0.dp
+                val codeAreaWidthDp = (viewportWidthDp - gutterWidthDp - dividerWidthDp).coerceAtLeast(180.dp)
+
+                LaunchedEffect(fieldValue.selection.start, viewportHeightPx, editorFocused) {
+                    if (!editorFocused) return@LaunchedEffect
+                    val layout = textLayoutResult ?: return@LaunchedEffect
+                    val safePos = fieldValue.selection.start.coerceIn(0, fieldValue.text.length)
+                    val rect = layout.getCursorRect(safePos)
+                    val caretTop = rect.top + topPaddingPx
+                    val caretBottom = rect.bottom + topPaddingPx
+                    val visibleTop = verticalScroll.value + topMarginPx
+                    val visibleBottom = verticalScroll.value + viewportHeightPx - bottomMarginPx
+                    if (caretTop < visibleTop) {
+                        val dest = (caretTop - topMarginPx).roundToInt().coerceAtLeast(0)
+                        verticalScroll.animateScrollTo(dest.coerceAtMost(verticalScroll.maxValue))
+                    } else if (caretBottom > visibleBottom) {
+                        val dest = (verticalScroll.value + (caretBottom - visibleBottom)).roundToInt()
+                        verticalScroll.animateScrollTo(dest.coerceIn(0, verticalScroll.maxValue))
                     }
-                    val digits = lineCount.toString().length.coerceAtLeast(2)
-                    Text(
-                        text = gutterText,
-                        modifier = Modifier
-                            .background(LeafGreenDarkColors.EditorGutterBackground)
-                            .widthIn(min = (digits * 9 + 18).dp)
-                            .padding(start = 8.dp, end = 10.dp, top = 12.dp, bottom = 12.dp),
-                        style = TextStyle(
-                            color = LeafGreenDarkColors.TextMuted,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 13.5.sp,
-                            lineHeight = 22.sp,
-                            textAlign = TextAlign.End,
-                            platformStyle = PlatformTextStyle(includeFontPadding = false),
-                        ),
-                    )
-                    Box(
-                        modifier = Modifier
-                            .width(1.dp)
-                            .height((lineCount * 22 + 36).dp)
-                            .background(LeafGreenDarkColors.SurfaceBorder.copy(alpha = 0.65f)),
-                    )
                 }
 
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .then(
-                            if (!editorPrefs.wordWrap) {
-                                Modifier.horizontalScroll(horizontalScroll)
-                            } else {
-                                Modifier
-                            },
+                if (showGutter) {
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        Box(
+                            modifier = Modifier
+                                .width(gutterWidthDp)
+                                .fillMaxHeight()
+                                .background(LeafGreenDarkColors.EditorGutterBackground),
                         )
-                        .padding(horizontal = 12.dp, vertical = 12.dp),
-                ) {
-                    if (fieldValue.text.isEmpty()) {
-                        Text(
-                            text = "在此输入内容…",
-                            style = editorTextStyle.copy(
-                                color = LeafGreenDarkColors.TextMuted,
-                            ),
+                        Box(
+                            modifier = Modifier
+                                .width(dividerWidthDp)
+                                .fillMaxHeight()
+                                .background(LeafGreenDarkColors.SurfaceBorder.copy(alpha = 0.72f)),
                         )
                     }
-                    BasicTextField(
-                        value = fieldValue,
-                        onValueChange = ::applyTextChange,
-                        modifier = Modifier
-                            .then(
-                                if (editorPrefs.wordWrap) {
-                                    Modifier.fillMaxWidth()
+                }
+
+                val measuredContentHeightDp = with(density) {
+                    val textHeightPx = textLayoutResult?.size?.height ?: 0
+                    max(textHeightPx.toFloat(), viewportHeightPx).toDp()
+                }
+                val totalScrollableHeightDp = measuredContentHeightDp + topPaddingDp + scrollPastEndDp
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(verticalScroll),
+                ) {
+                    if (showGutter) {
+                        val lineNumWidthPx = with(density) { lineNumColWidthDp.toPx() }
+                        val foldColWidthPx = with(density) { foldColWidthDp.toPx() }
+                        val numberRightPadPx = with(density) { 4.dp.toPx() }
+
+                        Canvas(
+                            modifier = Modifier
+                                .width(gutterWidthDp)
+                                .height(totalScrollableHeightDp)
+                                .pointerInput(
+                                    editorPrefs.codeFolding,
+                                    foldedBlocks,
+                                    foldableEndLines,
+                                    logicalLineStarts,
+                                    textLayoutResult,
+                                ) {
+                                    detectTapGestures { tapOffset ->
+                                        val layout = textLayoutResult ?: return@detectTapGestures
+                                        val yInText = tapOffset.y - topPaddingPx
+                                        if (yInText < 0f) return@detectTapGestures
+                                        val tappedVisual = layout.getLineForVerticalPosition(yInText)
+                                        val tappedOffset = layout.getLineStart(tappedVisual)
+                                        var lo = 0
+                                        var hi = logicalLineStarts.lastIndex
+                                        while (lo < hi) {
+                                            val mid = (lo + hi + 1) ushr 1
+                                            if (logicalLineStarts[mid] <= tappedOffset) lo = mid else hi = mid - 1
+                                        }
+                                        val tappedLogicalLine = lo
+                                        val isFoldableOrFolded = tappedLogicalLine in foldedBlocks ||
+                                            tappedLogicalLine in foldableEndLines
+                                        if (editorPrefs.codeFolding && isFoldableOrFolded &&
+                                            tapOffset.x >= lineNumWidthPx - numberRightPadPx
+                                        ) {
+                                            toggleFoldAtDisplayedLine(tappedLogicalLine)
+                                        } else {
+                                            onRequestShowImeWindowMode()
+                                            editorFocusRequester.requestFocus()
+                                            fieldValue = fieldValue.copy(
+                                                selection = TextRange(logicalLineStarts[tappedLogicalLine]),
+                                            )
+                                            keyboardController?.show()
+                                        }
+                                    }
+                                },
+                        ) {
+                            val layout = textLayoutResult ?: return@Canvas
+                            val scrollTop = verticalScroll.value.toFloat()
+                            val visTop = scrollTop - 80f
+                            val visBottom = scrollTop + viewportHeightPx + 80f
+                            val textLen = fieldValue.text.length
+
+                            if (activeDisplayedLineIdx in logicalLineStarts.indices) {
+                                val startOff = logicalLineStarts[activeDisplayedLineIdx].coerceIn(0, textLen)
+                                val endOff = if (activeDisplayedLineIdx + 1 < logicalLineStarts.size) {
+                                    (logicalLineStarts[activeDisplayedLineIdx + 1] - 1).coerceIn(startOff, textLen)
                                 } else {
-                                    Modifier.widthIn(min = 340.dp)
+                                    textLen
+                                }
+                                val vStart = layout.getLineForOffset(startOff)
+                                val vEnd = layout.getLineForOffset(endOff)
+                                val bandTop = layout.getLineTop(vStart) + topPaddingPx
+                                val bandBottom = layout.getLineBottom(vEnd) + topPaddingPx
+                                drawRect(
+                                    color = LeafGreenDarkColors.SurfaceTopHighlight,
+                                    topLeft = Offset(0f, bandTop),
+                                    size = Size(size.width, (bandBottom - bandTop).coerceAtLeast(1f)),
+                                )
+                            }
+
+                            for (i in logicalLineStarts.indices) {
+                                val startOff = logicalLineStarts[i].coerceIn(0, textLen)
+                                val vLine = layout.getLineForOffset(startOff)
+                                val lineTop = layout.getLineTop(vLine) + topPaddingPx
+                                val lineBottom = layout.getLineBottom(vLine) + topPaddingPx
+                                if (lineBottom < visTop) continue
+                                if (lineTop > visBottom) break
+
+                                val isActiveLine = i == activeDisplayedLineIdx
+                                if (editorPrefs.showLineNumbers) {
+                                    val numStr = realLineNumbers.getOrElse(i) { i + 1 }.toString()
+                                    val measured = textMeasurer.measure(
+                                        text = numStr,
+                                        style = if (isActiveLine) gutterActiveTextStyle else gutterTextStyle,
+                                        maxLines = 1,
+                                    )
+                                    val xPos = (lineNumWidthPx - numberRightPadPx - measured.size.width).coerceAtLeast(2f)
+                                    val yPos = lineTop + ((lineBottom - lineTop) - measured.size.height) * 0.5f
+                                    drawText(
+                                        textLayoutResult = measured,
+                                        topLeft = Offset(xPos, yPos),
+                                    )
+                                }
+
+                                if (editorPrefs.codeFolding) {
+                                    val isFolded = i in foldedBlocks
+                                    val isFoldable = i in foldableEndLines
+                                    if (isFolded || isFoldable) {
+                                        val cx = lineNumWidthPx + foldColWidthPx * 0.45f
+                                        val cy = (lineTop + lineBottom) * 0.5f
+                                        val r = 3.2.dp.toPx()
+                                        val chevronPath = Path().apply {
+                                            if (isFolded) {
+                                                moveTo(cx - r * 0.5f, cy - r)
+                                                lineTo(cx + r * 0.8f, cy)
+                                                lineTo(cx - r * 0.5f, cy + r)
+                                            } else {
+                                                moveTo(cx - r, cy - r * 0.45f)
+                                                lineTo(cx, cy + r * 0.7f)
+                                                lineTo(cx + r, cy - r * 0.45f)
+                                            }
+                                        }
+                                        drawPath(
+                                            path = chevronPath,
+                                            color = if (isFolded) LeafGreenDarkColors.AccentPurple else LeafGreenDarkColors.TextMuted,
+                                            style = Stroke(
+                                                width = 1.4.dp.toPx(),
+                                                cap = StrokeCap.Round,
+                                                join = StrokeJoin.Round,
+                                            ),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.width(dividerWidthDp))
+                    }
+
+                    val emptyAreaInteraction = remember { MutableInteractionSource() }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .then(
+                                if (!editorPrefs.wordWrap) {
+                                    Modifier.horizontalScroll(horizontalScroll)
+                                } else {
+                                    Modifier
                                 },
                             )
-                            .focusRequester(editorFocusRequester),
-                        textStyle = editorTextStyle,
-                        cursorBrush = SolidColor(LeafGreenDarkColors.InputCursor),
-                        visualTransformation = visualTransformation,
-                    )
+                            .defaultMinSize(minWidth = codeAreaWidthDp, minHeight = totalScrollableHeightDp)
+                            .drawBehind {
+                                val layout = textLayoutResult ?: return@drawBehind
+                                if (activeDisplayedLineIdx !in logicalLineStarts.indices) return@drawBehind
+                                val textLen = fieldValue.text.length
+                                val startOff = logicalLineStarts[activeDisplayedLineIdx].coerceIn(0, textLen)
+                                val endOff = if (activeDisplayedLineIdx + 1 < logicalLineStarts.size) {
+                                    (logicalLineStarts[activeDisplayedLineIdx + 1] - 1).coerceIn(startOff, textLen)
+                                } else {
+                                    textLen
+                                }
+                                val vStart = layout.getLineForOffset(startOff)
+                                val vEnd = layout.getLineForOffset(endOff)
+                                val bandTop = layout.getLineTop(vStart) + topPaddingPx
+                                val bandBottom = layout.getLineBottom(vEnd) + topPaddingPx
+                                drawRect(
+                                    color = LeafGreenDarkColors.SurfaceTopHighlight.copy(alpha = 0.62f),
+                                    topLeft = Offset(0f, bandTop),
+                                    size = Size(size.width, (bandBottom - bandTop).coerceAtLeast(1f)),
+                                )
+                            }
+                            .clickable(
+                                interactionSource = emptyAreaInteraction,
+                                indication = null,
+                                onClick = { focusEditorAtEnd() },
+                            )
+                            .padding(
+                                start = 8.dp,
+                                end = if (editorPrefs.wordWrap) 8.dp else 54.dp,
+                                top = topPaddingDp,
+                                bottom = scrollPastEndDp,
+                            ),
+                    ) {
+                        if (fieldValue.text.isEmpty()) {
+                            Text(
+                                text = "在此输入内容…",
+                                style = editorTextStyle.copy(
+                                    color = LeafGreenDarkColors.TextMuted,
+                                ),
+                            )
+                        }
+                        BasicTextField(
+                            value = fieldValue,
+                            onValueChange = ::applyTextChange,
+                            modifier = Modifier
+                                .then(
+                                    if (editorPrefs.wordWrap) {
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .defaultMinSize(minHeight = viewportHeightDp)
+                                    } else {
+                                        Modifier.defaultMinSize(
+                                            minWidth = (codeAreaWidthDp - 62.dp).coerceAtLeast(160.dp),
+                                            minHeight = viewportHeightDp,
+                                        )
+                                    },
+                                )
+                                .focusRequester(editorFocusRequester)
+                                .onFocusChanged { state ->
+                                    editorFocused = state.isFocused
+                                    if (state.isFocused) {
+                                        onRequestShowImeWindowMode()
+                                    }
+                                },
+                            textStyle = editorTextStyle,
+                            cursorBrush = SolidColor(LeafGreenDarkColors.InputCursor),
+                            visualTransformation = visualTransformation,
+                            keyboardOptions = KeyboardOptions(
+                                autoCorrectEnabled = false,
+                                keyboardType = KeyboardType.Text,
+                            ),
+                            onTextLayout = { layout -> textLayoutResult = layout },
+                        )
+                    }
                 }
             }
 
-            // 轻量本地词汇补全胶囊条（有建议时自动显现，不抢焦点）
             val (prefix, suggestions) = completionResult
             AnimatedVisibility(
                 visible = suggestions.isNotEmpty(),
@@ -448,20 +886,20 @@ fun CodeEditorOverlay(
                 LazyRow(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(LeafGreenDarkColors.TerminalBackground)
-                        .border(width = 1.dp, color = LeafGreenDarkColors.SurfaceContainer)
-                        .padding(vertical = 6.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp),
+                        .background(LeafGreenDarkColors.EditorBarBackground)
+                        .border(width = 0.8.dp, color = LeafGreenDarkColors.SurfaceBorder)
+                        .padding(vertical = 5.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     items(suggestions, key = { it }) { word ->
                         val chipInteraction = remember { MutableInteractionSource() }
                         Box(
                             modifier = Modifier
-                                .height(28.dp)
+                                .height(26.dp)
                                 .clip(CircleShape)
-                                .background(LeafGreenDarkColors.SurfaceContainer)
-                                .border(1.dp, LeafGreenDarkColors.PrimaryGreen.copy(alpha = 0.5f), CircleShape)
+                                .background(LeafGreenDarkColors.SurfaceTopHighlight)
+                                .border(1.dp, LeafGreenDarkColors.AccentBlue.copy(alpha = 0.55f), CircleShape)
                                 .clickable(chipInteraction, null) {
                                     val rest = word.drop(prefix.length)
                                     if (rest.isNotEmpty()) insertAtCursor(rest)
@@ -472,7 +910,7 @@ fun CodeEditorOverlay(
                             Text(
                                 text = word,
                                 style = TextStyle(
-                                    color = LeafGreenDarkColors.CommandHighlight,
+                                    color = LeafGreenDarkColors.AccentBlue,
                                     fontFamily = FontFamily.Monospace,
                                     fontSize = 12.sp,
                                     platformStyle = PlatformTextStyle(includeFontPadding = false),
@@ -483,7 +921,37 @@ fun CodeEditorOverlay(
                 }
             }
 
-            // 底部工具栏（查找 · 预览 · 撤销 · 重做 · 保存）
+            AnimatedVisibility(
+                visible = showSearchBar,
+                enter = expandVertically(tween(150)) + fadeIn(tween(130)),
+                exit = shrinkVertically(tween(140)) + fadeOut(tween(110)),
+            ) {
+                EditorSearchAndReplaceBar(
+                    searchQuery = searchQuery,
+                    replaceQuery = replaceQuery,
+                    matchCount = searchMatches.size,
+                    activeIndex = safeActiveMatchIndex,
+                    options = searchOptions,
+                    showOptions = showSearchOptions,
+                    searchFocusRequester = searchFocusRequester,
+                    onSearchQueryChange = {
+                        searchQuery = it
+                        activeMatchIndex = 0
+                    },
+                    onReplaceQueryChange = { replaceQuery = it },
+                    onPrevious = { jumpToMatch(activeMatchIndex - 1) },
+                    onNext = { jumpToMatch(activeMatchIndex + 1) },
+                    onReplaceOne = ::replaceCurrentMatch,
+                    onReplaceAll = ::replaceAllCurrentMatches,
+                    onToggleOptions = { showSearchOptions = !showSearchOptions },
+                    onOptionsChange = {
+                        searchOptions = it
+                        activeMatchIndex = 0
+                    },
+                    onClose = ::closeSearchBar,
+                )
+            }
+
             EditorBottomActionBar(
                 searchActive = showSearchBar,
                 previewSupported = previewKind != EditorPreviewKind.None,
@@ -491,8 +959,7 @@ fun CodeEditorOverlay(
                 canRedo = redoAvailable,
                 isDirty = isDirty,
                 onSearchClick = {
-                    showSearchBar = !showSearchBar
-                    if (!showSearchBar) searchQuery = ""
+                    if (showSearchBar) closeSearchBar() else openSearchBar()
                 },
                 onPreviewClick = {
                     if (previewKind == EditorPreviewKind.None) {
@@ -505,6 +972,7 @@ fun CodeEditorOverlay(
                     }
                 },
                 onUndoClick = {
+                    if (foldedBlocks.isNotEmpty()) expandAllFoldsKeepingCursor()
                     undoManager.undo()?.let { restored ->
                         fieldValue = restored
                         docVersion++
@@ -512,6 +980,7 @@ fun CodeEditorOverlay(
                     }
                 },
                 onRedoClick = {
+                    if (foldedBlocks.isNotEmpty()) expandAllFoldsKeepingCursor()
                     undoManager.redo()?.let { restored ->
                         fieldValue = restored
                         docVersion++
@@ -522,7 +991,6 @@ fun CodeEditorOverlay(
             )
         }
 
-        // 编辑器内轻提示
         AnimatedVisibility(
             visible = localToast != null,
             enter = fadeIn(tween(140)),
@@ -530,22 +998,28 @@ fun CodeEditorOverlay(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
-                .padding(bottom = 66.dp),
+                .padding(bottom = 58.dp),
         ) {
             FileActionToastPill(message = localToast.orEmpty())
         }
 
-        // 全屏多格式预览页（Markdown 原生渲染 / HTML & JS WebView + Console）
         if (showPreview) {
             EditorPreviewOverlay(
                 fileName = fileName,
                 previewKind = previewKind,
-                content = fieldValue.text,
+                content = canonicalFullText(),
                 onClose = { showPreview = false },
             )
         }
 
-        // 未保存离开确认自适应底部弹窗
+        if (showEditorSettings) {
+            EditorLiveSettingsSheet(
+                prefs = editorPrefs,
+                onUpdate = onEditorPrefsChange,
+                onDismiss = { showEditorSettings = false },
+            )
+        }
+
         if (showUnsavedConfirm) {
             AdaptiveBottomSheet(onDismiss = { showUnsavedConfirm = false }) { requestDismiss ->
                 SheetTitleHeader(title = "未保存的更改")
@@ -554,9 +1028,9 @@ fun CodeEditorOverlay(
                     text = "当前内容尚未保存，离开将丢失未保存的修改。",
                     style = TextStyle(
                         color = LeafGreenDarkColors.TextSecondary,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 13.sp,
-                        lineHeight = 19.sp,
+                        fontFamily = LeafGreenDarkColors.UiFontFamily,
+                        fontSize = 13.5.sp,
+                        lineHeight = 20.sp,
                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                     ),
                 )
@@ -592,36 +1066,39 @@ private fun EditorTopHeader(
     fileName: String,
     languageName: String,
     currentLine: Int,
+    currentCol: Int,
     totalLines: Int,
     isDirty: Boolean,
     onBackClick: () -> Unit,
     onInsertTab: () -> Unit,
+    onSettingsClick: () -> Unit,
 ) {
     val backInteraction = remember { MutableInteractionSource() }
     val tabInteraction = remember { MutableInteractionSource() }
+    val settingsInteraction = remember { MutableInteractionSource() }
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(54.dp)
-                .padding(horizontal = 12.dp),
+                .height(48.dp)
+                .padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
                 modifier = Modifier
-                    .size(36.dp)
+                    .size(34.dp)
                     .tactileSurface(shape = CircleShape, elevation = 3.dp)
                     .clickable(backInteraction, null, onClick = onBackClick),
                 contentAlignment = Alignment.Center,
             ) {
                 BackArrowIcon(
                     color = LeafGreenDarkColors.TextPrimary,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(17.dp),
                 )
             }
 
-            Spacer(modifier = Modifier.width(12.dp))
+            Spacer(modifier = Modifier.width(10.dp))
 
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -630,7 +1107,7 @@ private fun EditorTopHeader(
                         style = TextStyle(
                             color = LeafGreenDarkColors.TextPrimary,
                             fontFamily = LeafGreenDarkColors.UiFontFamily,
-                            fontSize = 15.5.sp,
+                            fontSize = 15.sp,
                             fontWeight = FontWeight.SemiBold,
                             platformStyle = PlatformTextStyle(includeFontPadding = false),
                         ),
@@ -648,38 +1125,53 @@ private fun EditorTopHeader(
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(3.dp))
+                Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "$languageName · 第 $currentLine/$totalLines 行",
+                    text = "$languageName · 行 $currentLine/$totalLines 列 $currentCol",
                     style = TextStyle(
                         color = LeafGreenDarkColors.TextMuted,
                         fontFamily = LeafGreenDarkColors.UiFontFamily,
-                        fontSize = 11.5.sp,
+                        fontSize = 11.sp,
                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                     ),
                     maxLines = 1,
                 )
             }
 
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(6.dp))
 
             Box(
                 modifier = Modifier
-                    .height(32.dp)
-                    .tactileSurface(shape = CircleShape, elevation = 3.dp)
+                    .height(30.dp)
+                    .tactileSurface(shape = CircleShape, elevation = 2.dp)
                     .clickable(tabInteraction, null, onClick = onInsertTab)
-                    .padding(horizontal = 12.dp),
+                    .padding(horizontal = 10.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = "TAB",
                     style = TextStyle(
-                        color = LeafGreenDarkColors.TextPrimary,
+                        color = LeafGreenDarkColors.TextSecondary,
                         fontFamily = FontFamily.Monospace,
-                        fontSize = 11.5.sp,
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                     ),
+                )
+            }
+
+            Spacer(modifier = Modifier.width(6.dp))
+
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .tactileSurface(shape = CircleShape, elevation = 2.dp)
+                    .clickable(settingsInteraction, null, onClick = onSettingsClick),
+                contentAlignment = Alignment.Center,
+            ) {
+                EditorGearIcon(
+                    color = LeafGreenDarkColors.TextSecondary,
+                    modifier = Modifier.size(16.dp),
                 )
             }
         }
@@ -687,113 +1179,313 @@ private fun EditorTopHeader(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(1.dp)
-                .background(LeafGreenDarkColors.SurfaceContainer),
+                .background(LeafGreenDarkColors.SurfaceBorder.copy(alpha = 0.72f)),
         )
     }
 }
 
 @Composable
-private fun EditorSearchBar(
-    query: String,
+private fun EditorSearchAndReplaceBar(
+    searchQuery: String,
+    replaceQuery: String,
     matchCount: Int,
     activeIndex: Int,
-    onQueryChange: (String) -> Unit,
+    options: EditorSearchOptions,
+    showOptions: Boolean,
+    searchFocusRequester: FocusRequester,
+    onSearchQueryChange: (String) -> Unit,
+    onReplaceQueryChange: (String) -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
+    onReplaceOne: () -> Unit,
+    onReplaceAll: () -> Unit,
+    onToggleOptions: () -> Unit,
+    onOptionsChange: (EditorSearchOptions) -> Unit,
     onClose: () -> Unit,
 ) {
     val prevInteraction = remember { MutableInteractionSource() }
     val nextInteraction = remember { MutableInteractionSource() }
+    val optsInteraction = remember { MutableInteractionSource() }
     val closeInteraction = remember { MutableInteractionSource() }
+    val repOneInteraction = remember { MutableInteractionSource() }
+    val repAllInteraction = remember { MutableInteractionSource() }
+    val noMatch = searchQuery.isNotEmpty() && matchCount == 0
 
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.42f))
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+            .background(LeafGreenDarkColors.EditorBarBackground),
     ) {
-        Row(
+        Box(
             modifier = Modifier
-                .weight(1f)
-                .height(36.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(LeafGreenDarkColors.InputBackground)
-                .border(1.dp, LeafGreenDarkColors.InputBorder, RoundedCornerShape(10.dp))
-                .padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(LeafGreenDarkColors.SurfaceBorder.copy(alpha = 0.72f)),
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Box(
-                modifier = Modifier.weight(1f),
-                contentAlignment = Alignment.CenterStart,
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                if (query.isEmpty()) {
-                    Text(
-                        text = "查找当前文档内容",
-                        style = TextStyle(
-                            color = LeafGreenDarkColors.TextSecondary,
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(34.dp)
+                        .recessedWell(RoundedCornerShape(9.dp))
+                        .padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (searchQuery.isEmpty()) {
+                        Text(
+                            text = "查找",
+                            style = TextStyle(
+                                color = LeafGreenDarkColors.TextMuted,
+                                fontFamily = LeafGreenDarkColors.UiFontFamily,
+                                fontSize = 12.5.sp,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            ),
+                        )
+                    }
+                    BasicTextField(
+                        value = searchQuery,
+                        onValueChange = onSearchQueryChange,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(searchFocusRequester),
+                        singleLine = true,
+                        textStyle = TextStyle(
+                            color = LeafGreenDarkColors.TextPrimary,
                             fontFamily = FontFamily.Monospace,
-                            fontSize = 12.5.sp,
+                            fontSize = 13.sp,
                             platformStyle = PlatformTextStyle(includeFontPadding = false),
                         ),
+                        cursorBrush = SolidColor(LeafGreenDarkColors.InputCursor),
+                        keyboardOptions = KeyboardOptions(
+                            autoCorrectEnabled = false,
+                            imeAction = ImeAction.Search,
+                        ),
+                        keyboardActions = KeyboardActions(onSearch = { onNext() }),
                     )
                 }
-                BasicTextField(
-                    value = query,
-                    onValueChange = onQueryChange,
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    textStyle = TextStyle(
-                        color = LeafGreenDarkColors.TextPrimary,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 13.sp,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                    ),
-                    cursorBrush = SolidColor(LeafGreenDarkColors.InputCursor),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { onNext() }),
-                )
+
+                SearchNavIconButton(enabled = matchCount > 0, interaction = prevInteraction, onClick = onPrevious) { color ->
+                    ChevronUpDownIcon(isUp = true, color = color, modifier = Modifier.size(13.dp))
+                }
+                SearchNavIconButton(enabled = matchCount > 0, interaction = nextInteraction, onClick = onNext) { color ->
+                    ChevronUpDownIcon(isUp = false, color = color, modifier = Modifier.size(13.dp))
+                }
+                SearchNavIconButton(
+                    enabled = true,
+                    highlighted = showOptions || options.caseSensitive || options.wholeWord || options.regex,
+                    interaction = optsInteraction,
+                    onClick = onToggleOptions,
+                ) { color ->
+                    EditorGearIcon(color = color, modifier = Modifier.size(14.dp))
+                }
+                SearchNavIconButton(enabled = true, interaction = closeInteraction, onClick = onClose) { color ->
+                    CloseCrossIcon(color = color, modifier = Modifier.size(12.dp))
+                }
             }
-            if (query.isNotEmpty()) {
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(34.dp)
+                        .recessedWell(RoundedCornerShape(9.dp))
+                        .padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (replaceQuery.isEmpty()) {
+                        Text(
+                            text = "替换为",
+                            style = TextStyle(
+                                color = LeafGreenDarkColors.TextMuted,
+                                fontFamily = LeafGreenDarkColors.UiFontFamily,
+                                fontSize = 12.5.sp,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            ),
+                        )
+                    }
+                    BasicTextField(
+                        value = replaceQuery,
+                        onValueChange = onReplaceQueryChange,
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        textStyle = TextStyle(
+                            color = LeafGreenDarkColors.TextPrimary,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 13.sp,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
+                        cursorBrush = SolidColor(LeafGreenDarkColors.InputCursor),
+                        keyboardOptions = KeyboardOptions(
+                            autoCorrectEnabled = false,
+                            imeAction = ImeAction.Done,
+                        ),
+                        keyboardActions = KeyboardActions(onDone = { onReplaceOne() }),
+                    )
+                }
+
+                SearchTextActionChip(
+                    label = "替换",
+                    enabled = matchCount > 0,
+                    interaction = repOneInteraction,
+                    onClick = onReplaceOne,
+                )
+                SearchTextActionChip(
+                    label = "全替",
+                    enabled = matchCount > 0,
+                    interaction = repAllInteraction,
+                    onClick = onReplaceAll,
+                )
                 Text(
                     text = if (matchCount == 0) "0/0" else "${activeIndex + 1}/$matchCount",
+                    modifier = Modifier.widthIn(min = 38.dp),
+                    textAlign = TextAlign.End,
                     style = TextStyle(
-                        color = LeafGreenDarkColors.TextSecondary,
+                        color = if (noMatch) LeafGreenDarkColors.DangerAccent else LeafGreenDarkColors.TextMuted,
                         fontFamily = FontFamily.Monospace,
                         fontSize = 11.sp,
+                        fontWeight = if (noMatch) FontWeight.SemiBold else FontWeight.Normal,
                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                     ),
                 )
             }
-        }
 
-        SearchNavIconButton(enabled = matchCount > 0, interaction = prevInteraction, onClick = onPrevious) { color ->
-            ChevronUpDownIcon(isUp = true, color = color, modifier = Modifier.size(14.dp))
+            AnimatedVisibility(
+                visible = showOptions,
+                enter = expandVertically(tween(120)) + fadeIn(tween(100)),
+                exit = shrinkVertically(tween(100)) + fadeOut(tween(90)),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SearchOptionChip(
+                        label = "区分大小写",
+                        selected = options.caseSensitive,
+                        onClick = { onOptionsChange(options.copy(caseSensitive = !options.caseSensitive)) },
+                    )
+                    SearchOptionChip(
+                        label = "全词匹配",
+                        selected = options.wholeWord,
+                        onClick = { onOptionsChange(options.copy(wholeWord = !options.wholeWord)) },
+                    )
+                    SearchOptionChip(
+                        label = "正则",
+                        selected = options.regex,
+                        onClick = { onOptionsChange(options.copy(regex = !options.regex)) },
+                    )
+                }
+            }
         }
-        SearchNavIconButton(enabled = matchCount > 0, interaction = nextInteraction, onClick = onNext) { color ->
-            ChevronUpDownIcon(isUp = false, color = color, modifier = Modifier.size(14.dp))
-        }
-        SearchNavIconButton(enabled = true, interaction = closeInteraction, onClick = onClose) { color ->
-            CloseCrossIcon(color = color, modifier = Modifier.size(13.dp))
-        }
+    }
+}
+
+@Composable
+private fun SearchTextActionChip(
+    label: String,
+    enabled: Boolean,
+    interaction: MutableInteractionSource,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .height(30.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (enabled) LeafGreenDarkColors.SurfaceTopHighlight else LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.5f))
+            .border(
+                width = 0.9.dp,
+                color = if (enabled) LeafGreenDarkColors.AccentBlue.copy(alpha = 0.65f) else LeafGreenDarkColors.SurfaceBorder.copy(alpha = 0.5f),
+                shape = RoundedCornerShape(8.dp),
+            )
+            .clickable(interaction, null, enabled = enabled, onClick = onClick)
+            .padding(horizontal = 9.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = TextStyle(
+                color = if (enabled) LeafGreenDarkColors.AccentBlue else LeafGreenDarkColors.TextMuted,
+                fontFamily = LeafGreenDarkColors.UiFontFamily,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Medium,
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+            ),
+        )
+    }
+}
+
+@Composable
+private fun SearchOptionChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    Box(
+        modifier = Modifier
+            .height(26.dp)
+            .clip(CircleShape)
+            .background(if (selected) LeafGreenDarkColors.SurfaceTopHighlight else Color.Transparent)
+            .border(
+                width = 1.dp,
+                color = if (selected) LeafGreenDarkColors.AccentBlue else LeafGreenDarkColors.SurfaceBorder,
+                shape = CircleShape,
+            )
+            .clickable(interaction, null, onClick = onClick)
+            .padding(horizontal = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = TextStyle(
+                color = if (selected) LeafGreenDarkColors.AccentBlue else LeafGreenDarkColors.TextSecondary,
+                fontFamily = LeafGreenDarkColors.UiFontFamily,
+                fontSize = 11.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+            ),
+        )
     }
 }
 
 @Composable
 private fun SearchNavIconButton(
     enabled: Boolean,
+    highlighted: Boolean = false,
     interaction: MutableInteractionSource,
     onClick: () -> Unit,
     icon: @Composable (Color) -> Unit,
 ) {
-    val color = if (enabled) LeafGreenDarkColors.CommandHighlight else UnifiedSheetTokens.DisabledText
+    val color = when {
+        !enabled -> LeafGreenDarkColors.TextMuted
+        highlighted -> LeafGreenDarkColors.AccentBlue
+        else -> LeafGreenDarkColors.TextPrimary
+    }
     Box(
         modifier = Modifier
-            .size(32.dp)
+            .size(30.dp)
             .clip(CircleShape)
-            .background(LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.7f))
-            .border(1.dp, UnifiedSheetTokens.SubtleBorder, CircleShape)
+            .background(LeafGreenDarkColors.SurfaceTopHighlight.copy(alpha = if (enabled) 0.9f else 0.45f))
+            .border(
+                width = 0.9.dp,
+                color = if (highlighted) LeafGreenDarkColors.AccentBlue.copy(alpha = 0.7f) else LeafGreenDarkColors.SurfaceBorder,
+                shape = CircleShape,
+            )
             .clickable(interaction, null, enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -819,61 +1511,55 @@ private fun EditorBottomActionBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(1.dp)
-                .background(LeafGreenDarkColors.SurfaceContainer),
+                .background(LeafGreenDarkColors.SurfaceBorder.copy(alpha = 0.72f)),
         )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(52.dp)
+                .height(44.dp)
                 .background(LeafGreenDarkColors.EditorBarBackground)
-                .padding(horizontal = 8.dp),
+                .padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceEvenly,
         ) {
             EditorToolButton(
-                label = "查找",
                 enabled = true,
                 highlighted = searchActive,
                 highlightColor = LeafGreenDarkColors.AccentBlue,
                 onClick = onSearchClick,
-            ) { color -> SearchLensIcon(color, Modifier.size(18.dp)) }
+            ) { color -> SearchLensIcon(color, Modifier.size(19.dp)) }
 
             EditorToolButton(
-                label = "预览",
                 enabled = true,
                 highlighted = previewSupported,
-                highlightColor = LeafGreenDarkColors.AccentCyan,
+                highlightColor = LeafGreenDarkColors.AccentPurple,
                 muted = !previewSupported,
                 onClick = onPreviewClick,
-            ) { color -> PreviewPlayIcon(color, Modifier.size(18.dp)) }
+            ) { color -> PreviewPlayIcon(color, Modifier.size(19.dp)) }
 
             EditorToolButton(
-                label = "撤销",
                 enabled = canUndo,
                 onClick = onUndoClick,
-            ) { color -> UndoRedoIcon(isUndo = true, color = color, modifier = Modifier.size(18.dp)) }
+            ) { color -> UndoRedoIcon(isUndo = true, color = color, modifier = Modifier.size(19.dp)) }
 
             EditorToolButton(
-                label = "重做",
                 enabled = canRedo,
                 onClick = onRedoClick,
-            ) { color -> UndoRedoIcon(isUndo = false, color = color, modifier = Modifier.size(18.dp)) }
+            ) { color -> UndoRedoIcon(isUndo = false, color = color, modifier = Modifier.size(19.dp)) }
 
             EditorToolButton(
-                label = "保存",
                 enabled = isDirty,
                 highlighted = isDirty,
-                highlightColor = LeafGreenDarkColors.AccentPurple,
+                highlightColor = LeafGreenDarkColors.AccentBlue,
                 showBadgeDot = isDirty,
                 onClick = onSaveClick,
-            ) { color -> SaveDiskIcon(color, Modifier.size(18.dp)) }
+            ) { color -> SaveDiskIcon(color, Modifier.size(19.dp)) }
         }
     }
 }
 
 @Composable
 private fun EditorToolButton(
-    label: String,
     enabled: Boolean,
     highlighted: Boolean = false,
     highlightColor: Color = LeafGreenDarkColors.AccentBlue,
@@ -884,19 +1570,18 @@ private fun EditorToolButton(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val contentColor = when {
-        !enabled || muted -> UnifiedSheetTokens.DisabledText
+        !enabled || muted -> LeafGreenDarkColors.TextMuted.copy(alpha = 0.65f)
         highlighted -> highlightColor
         else -> LeafGreenDarkColors.TextPrimary
     }
 
-    Column(
+    Box(
         modifier = Modifier
-            .width(62.dp)
+            .width(58.dp)
             .fillMaxHeight()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(10.dp))
             .clickable(interaction, null, enabled = enabled, onClick = onClick),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+        contentAlignment = Alignment.Center,
     ) {
         Box {
             icon(contentColor)
@@ -904,23 +1589,298 @@ private fun EditorToolButton(
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .size(6.dp)
+                        .size(7.dp)
                         .clip(CircleShape)
                         .background(LeafGreenDarkColors.AccentAmber),
                 )
             }
         }
-        Spacer(modifier = Modifier.height(3.dp))
+    }
+}
+
+@Composable
+private fun EditorLiveSettingsSheet(
+    prefs: EditorPreferences,
+    onUpdate: (EditorPreferences) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AdaptiveBottomSheet(onDismiss = onDismiss) { requestDismiss ->
+        SheetTitleHeader(title = "编辑器设置", trailingText = "实时生效")
+        Spacer(modifier = Modifier.height(10.dp))
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 420.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            EditorOptionStepperRow(
+                label = "字号",
+                valueText = "${prefs.fontSizeSp.roundToInt()} sp",
+                canDecrease = prefs.fontSizeSp > 11f,
+                canIncrease = prefs.fontSizeSp < 20f,
+                onDecrease = { onUpdate(prefs.copy(fontSizeSp = (prefs.fontSizeSp - 1f).coerceAtLeast(11f))) },
+                onIncrease = { onUpdate(prefs.copy(fontSizeSp = (prefs.fontSizeSp + 1f).coerceAtMost(20f))) },
+            )
+            EditorOptionStepperRow(
+                label = "行高倍率",
+                valueText = String.format(java.util.Locale.US, "%.2f×", prefs.lineHeightMultiplier),
+                canDecrease = prefs.lineHeightMultiplier > 1.31f,
+                canIncrease = prefs.lineHeightMultiplier < 2.19f,
+                onDecrease = {
+                    val next = ((prefs.lineHeightMultiplier - 0.1f) * 100f).roundToInt() / 100f
+                    onUpdate(prefs.copy(lineHeightMultiplier = next.coerceAtLeast(1.3f)))
+                },
+                onIncrease = {
+                    val next = ((prefs.lineHeightMultiplier + 0.1f) * 100f).roundToInt() / 100f
+                    onUpdate(prefs.copy(lineHeightMultiplier = next.coerceAtMost(2.2f)))
+                },
+            )
+            EditorSegmentedChoiceRow(
+                label = "Tab 宽度",
+                options = listOf(2 to "2", 4 to "4", 8 to "8"),
+                selected = prefs.tabSize,
+                onSelect = { onUpdate(prefs.copy(tabSize = it)) },
+            )
+            EditorSegmentedChoiceRow(
+                label = "自动保存",
+                options = listOf(0L to "关闭", 1500L to "1.5s", 3000L to "3s"),
+                selected = prefs.autosaveDelayMs,
+                onSelect = { onUpdate(prefs.copy(autosaveDelayMs = it)) },
+            )
+
+            HorizontalDivider(color = LeafGreenDarkColors.HairlineSeparator)
+
+            EditorBooleanToggleRow("自动换行", prefs.wordWrap) { onUpdate(prefs.copy(wordWrap = it)) }
+            EditorBooleanToggleRow("显示行号", prefs.showLineNumbers) { onUpdate(prefs.copy(showLineNumbers = it)) }
+            EditorBooleanToggleRow("代码折叠", prefs.codeFolding) { onUpdate(prefs.copy(codeFolding = it)) }
+            EditorBooleanToggleRow("软 Tab（空格缩进）", prefs.softTab) { onUpdate(prefs.copy(softTab = it)) }
+            EditorBooleanToggleRow("自动缩进", prefs.autoIndent) { onUpdate(prefs.copy(autoIndent = it)) }
+            EditorBooleanToggleRow("自动闭合括号/引号", prefs.autoCloseBrackets) { onUpdate(prefs.copy(autoCloseBrackets = it)) }
+            EditorBooleanToggleRow("HTML 标签闭合与同步重命名", prefs.autoCloseTags) { onUpdate(prefs.copy(autoCloseTags = it)) }
+            EditorBooleanToggleRow("彩虹括号", prefs.rainbowBrackets) { onUpdate(prefs.copy(rainbowBrackets = it)) }
+            EditorBooleanToggleRow("本地词汇补全", prefs.wordCompletion) { onUpdate(prefs.copy(wordCompletion = it)) }
+        }
+        Spacer(modifier = Modifier.height(14.dp))
+        SheetSingleActionButton(
+            label = "完成",
+            isPrimary = true,
+            onClick = { requestDismiss() },
+        )
+    }
+}
+
+@Composable
+private fun EditorOptionStepperRow(
+    label: String,
+    valueText: String,
+    canDecrease: Boolean,
+    canIncrease: Boolean,
+    onDecrease: () -> Unit,
+    onIncrease: () -> Unit,
+) {
+    val decInteraction = remember { MutableInteractionSource() }
+    val incInteraction = remember { MutableInteractionSource() }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(40.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Text(
             text = label,
+            modifier = Modifier.weight(1f),
             style = TextStyle(
-                color = contentColor,
+                color = LeafGreenDarkColors.TextPrimary,
                 fontFamily = LeafGreenDarkColors.UiFontFamily,
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.Medium,
+                fontSize = 13.5.sp,
                 platformStyle = PlatformTextStyle(includeFontPadding = false),
             ),
         )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(LeafGreenDarkColors.SurfaceTopHighlight)
+                    .border(1.dp, LeafGreenDarkColors.SurfaceBorder, CircleShape)
+                    .clickable(decInteraction, null, enabled = canDecrease, onClick = onDecrease),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "−",
+                    style = TextStyle(
+                        color = if (canDecrease) LeafGreenDarkColors.TextPrimary else LeafGreenDarkColors.TextMuted,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                )
+            }
+            Text(
+                text = valueText,
+                modifier = Modifier.widthIn(min = 48.dp),
+                textAlign = TextAlign.Center,
+                style = TextStyle(
+                    color = LeafGreenDarkColors.AccentBlue,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
+            )
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(LeafGreenDarkColors.SurfaceTopHighlight)
+                    .border(1.dp, LeafGreenDarkColors.SurfaceBorder, CircleShape)
+                    .clickable(incInteraction, null, enabled = canIncrease, onClick = onIncrease),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "+",
+                    style = TextStyle(
+                        color = if (canIncrease) LeafGreenDarkColors.TextPrimary else LeafGreenDarkColors.TextMuted,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun <T> EditorSegmentedChoiceRow(
+    label: String,
+    options: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(40.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            modifier = Modifier.weight(1f),
+            style = TextStyle(
+                color = LeafGreenDarkColors.TextPrimary,
+                fontFamily = LeafGreenDarkColors.UiFontFamily,
+                fontSize = 13.5.sp,
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+            ),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            options.forEach { (value, text) ->
+                val isSelected = value == selected
+                val interaction = remember { MutableInteractionSource() }
+                Box(
+                    modifier = Modifier
+                        .height(28.dp)
+                        .clip(CircleShape)
+                        .background(if (isSelected) LeafGreenDarkColors.SurfaceTopHighlight else LeafGreenDarkColors.InputBackground)
+                        .border(
+                            1.dp,
+                            if (isSelected) LeafGreenDarkColors.AccentBlue else LeafGreenDarkColors.SurfaceBorder,
+                            CircleShape,
+                        )
+                        .clickable(interaction, null) { onSelect(value) }
+                        .padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = text,
+                        style = TextStyle(
+                            color = if (isSelected) LeafGreenDarkColors.AccentBlue else LeafGreenDarkColors.TextSecondary,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.5.sp,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditorBooleanToggleRow(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(38.dp)
+            .clickable(interaction, null) { onCheckedChange(!checked) },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            modifier = Modifier.weight(1f),
+            style = TextStyle(
+                color = LeafGreenDarkColors.TextPrimary,
+                fontFamily = LeafGreenDarkColors.UiFontFamily,
+                fontSize = 13.5.sp,
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+            ),
+        )
+        Box(
+            modifier = Modifier
+                .width(42.dp)
+                .height(24.dp)
+                .clip(CircleShape)
+                .background(if (checked) LeafGreenDarkColors.AccentBlue.copy(alpha = 0.28f) else LeafGreenDarkColors.InputBackground)
+                .border(
+                    1.dp,
+                    if (checked) LeafGreenDarkColors.AccentBlue else LeafGreenDarkColors.SurfaceBorder,
+                    CircleShape,
+                )
+                .padding(3.dp),
+            contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(16.dp)
+                    .clip(CircleShape)
+                    .background(if (checked) LeafGreenDarkColors.AccentBlue else LeafGreenDarkColors.TextMuted),
+            )
+        }
+    }
+}
+
+@Composable
+private fun EditorGearIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val stroke = 1.6.dp.toPx()
+        val cx = size.width * 0.5f
+        val cy = size.height * 0.5f
+        val innerR = size.minDimension * 0.19f
+        val outerR = size.minDimension * 0.34f
+        val toothOuter = size.minDimension * 0.45f
+        drawCircle(color = color, radius = innerR, center = Offset(cx, cy), style = Stroke(stroke))
+        drawCircle(color = color, radius = outerR, center = Offset(cx, cy), style = Stroke(stroke))
+        for (i in 0 until 6) {
+            val angle = Math.toRadians(i * 60.0)
+            val cos = kotlin.math.cos(angle).toFloat()
+            val sin = kotlin.math.sin(angle).toFloat()
+            drawLine(
+                color = color,
+                start = Offset(cx + outerR * cos, cy + outerR * sin),
+                end = Offset(cx + toothOuter * cos, cy + toothOuter * sin),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round,
+            )
+        }
     }
 }
 

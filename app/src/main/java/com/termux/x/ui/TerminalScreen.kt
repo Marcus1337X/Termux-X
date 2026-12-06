@@ -1473,6 +1473,9 @@ fun TerminalScreen() {
                         fileName = editorTarget.node.name,
                         initialContent = editorTarget.node.content,
                         editorPrefs = notesState.editorPrefs,
+                        onEditorPrefsChange = { updatedPrefs ->
+                            notesState = notesState.copy(editorPrefs = updatedPrefs)
+                        },
                         onRequestShowImeWindowMode = setImeAllowShow,
                         onLockImeHidden = setImeLockedHidden,
                         onSave = { updatedContent ->
@@ -1492,6 +1495,9 @@ fun TerminalScreen() {
                         fileName = editorTarget.note.name,
                         initialContent = editorTarget.note.content,
                         editorPrefs = notesState.editorPrefs,
+                        onEditorPrefsChange = { updatedPrefs ->
+                            notesState = notesState.copy(editorPrefs = updatedPrefs)
+                        },
                         onRequestShowImeWindowMode = setImeAllowShow,
                         onLockImeHidden = setImeLockedHidden,
                         onSave = { updatedContent ->

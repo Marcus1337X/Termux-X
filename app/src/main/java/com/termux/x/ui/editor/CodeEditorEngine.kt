@@ -48,7 +48,22 @@ object EditorSyntaxPalette {
     val SearchMatchBg = Color(0x4D7AA2F7)  // 主题副色 30%：普通查找命中背景
     val SearchActiveBg = Color(0xCC7AA2F7) // 主题副色 80%：当前查找命中背景
     val SearchActiveText = Color(0xFF1A1B26)
+    val BracketMatchBg = Color(0x477AA2F7) // 配对括号高亮底色
+    val SelectionMatchBg = Color(0x337AA2F7) // 选中同词高亮底色
+    val FoldEllipsisColor = Color(0xFFBB9AF7) // 折叠提示符颜色
+    val RainbowBrackets = listOf(
+        Color(0xFFE0AF68), // 暖金
+        Color(0xFFBB9AF7), // 柔紫
+        Color(0xFF7AA2F7), // 主题蓝
+        Color(0xFF9ECE6A), // 翠绿
+    )
 }
+
+data class EditorSearchOptions(
+    val caseSensitive: Boolean = false,
+    val wholeWord: Boolean = false,
+    val regex: Boolean = false,
+)
 
 object CodeLanguageDetector {
     fun detect(fileName: String): CodeLanguage {
@@ -137,26 +152,204 @@ fun keywordsForLanguage(language: CodeLanguage): Set<String> = when (language) {
  */
 object CodeSyntaxHighlighter {
     private const val MAX_HIGHLIGHT_CHARS = 120_000
+    private const val COUNT_LIMIT = 999
+    private const val BRACKET_SCAN_LIMIT = 24_000
 
-    fun findMatches(text: String, query: String): List<IntRange> {
+    private fun isWordChar(c: Char): Boolean = c.isLetterOrDigit() || c == '_'
+
+    /**
+     * 复刻 Lightnote searchBar.js：支持区分大小写 / 全词匹配 / 正则表达式，
+     * 命中上限 COUNT_LIMIT = 999 避免超大文件阻塞。
+     */
+    fun findMatches(
+        text: String,
+        query: String,
+        options: EditorSearchOptions = EditorSearchOptions(),
+    ): List<IntRange> {
         if (query.isEmpty() || text.isEmpty()) return emptyList()
         val results = mutableListOf<IntRange>()
+        if (options.regex) {
+            val regex = runCatching {
+                val pattern = if (options.wholeWord) "\\b(?:$query)\\b" else query
+                val opts = if (options.caseSensitive) emptySet() else setOf(RegexOption.IGNORE_CASE)
+                Regex(pattern, opts)
+            }.getOrNull() ?: return emptyList()
+            var match = regex.find(text, 0)
+            while (match != null) {
+                val range = match.range
+                if (!range.isEmpty()) {
+                    results += range
+                    if (results.size >= COUNT_LIMIT) break
+                }
+                val nextIndex = if (range.isEmpty()) match.range.first + 1 else range.last + 1
+                if (nextIndex > text.length) break
+                match = regex.find(text, nextIndex)
+            }
+            return results
+        }
+
         var startIndex = 0
+        val ignoreCase = !options.caseSensitive
         while (startIndex <= text.length - query.length) {
-            val found = text.indexOf(query, startIndex = startIndex, ignoreCase = true)
+            val found = text.indexOf(query, startIndex = startIndex, ignoreCase = ignoreCase)
             if (found < 0) break
-            results += found until (found + query.length)
-            startIndex = found + query.length.coerceAtLeast(1)
-            if (results.size >= 2000) break
+            val endExclusive = found + query.length
+            val wholeOk = if (!options.wholeWord) {
+                true
+            } else {
+                val leftOk = found == 0 || !isWordChar(text[found - 1])
+                val rightOk = endExclusive >= text.length || !isWordChar(text[endExclusive])
+                leftOk && rightOk
+            }
+            if (wholeOk) {
+                results += found until endExclusive
+                if (results.size >= COUNT_LIMIT) break
+            }
+            startIndex = found + if (wholeOk) query.length.coerceAtLeast(1) else 1
         }
         return results
     }
 
-    fun highlight(
+    fun replaceMatchAt(
+        text: String,
+        range: IntRange,
+        replacement: String,
+        options: EditorSearchOptions,
+        query: String,
+    ): Pair<String, Int> {
+        if (range.first < 0 || range.last >= text.length || range.first > range.last) {
+            return text to range.first.coerceIn(0, text.length)
+        }
+        val actualReplacement = if (options.regex) {
+            runCatching {
+                val opts = if (options.caseSensitive) emptySet() else setOf(RegexOption.IGNORE_CASE)
+                val regex = Regex(query, opts)
+                val snippet = text.substring(range.first, range.last + 1)
+                regex.replaceFirst(snippet, replacement)
+            }.getOrElse { replacement }
+        } else {
+            replacement
+        }
+        val updated = text.substring(0, range.first) + actualReplacement + text.substring(range.last + 1)
+        return updated to (range.first + actualReplacement.length)
+    }
+
+    fun replaceAllMatches(
+        text: String,
+        matches: List<IntRange>,
+        replacement: String,
+        options: EditorSearchOptions,
+        query: String,
+    ): String {
+        if (matches.isEmpty()) return text
+        if (options.regex) {
+            return runCatching {
+                val pattern = if (options.wholeWord) "\\b(?:$query)\\b" else query
+                val opts = if (options.caseSensitive) emptySet() else setOf(RegexOption.IGNORE_CASE)
+                Regex(pattern, opts).replace(text, replacement)
+            }.getOrElse { text }
+        }
+        val sb = StringBuilder(text.length)
+        var cursor = 0
+        for (range in matches) {
+            if (range.first < cursor || range.last >= text.length) continue
+            sb.append(text, cursor, range.first)
+            sb.append(replacement)
+            cursor = range.last + 1
+        }
+        sb.append(text, cursor, text.length)
+        return sb.toString()
+    }
+
+    /**
+     * 查找光标左右邻近括号的匹配对（复刻 CodeMirror bracketMatching）。
+     */
+    fun findMatchingBracketPair(text: String, cursorOffset: Int): Pair<Int, Int>? {
+        if (text.isEmpty()) return null
+        val candidates = intArrayOf(cursorOffset, cursorOffset - 1)
+        for (pos in candidates) {
+            if (pos !in text.indices) continue
+            val ch = text[pos]
+            val pair = when (ch) {
+                '(' -> scanBracketForward(text, pos, '(', ')')
+                '[' -> scanBracketForward(text, pos, '[', ']')
+                '{' -> scanBracketForward(text, pos, '{', '}')
+                ')' -> scanBracketBackward(text, pos, '(', ')')
+                ']' -> scanBracketBackward(text, pos, '[', ']')
+                '}' -> scanBracketBackward(text, pos, '{', '}')
+                else -> null
+            }
+            if (pair != null) return pair
+        }
+        return null
+    }
+
+    private fun scanBracketForward(text: String, start: Int, open: Char, close: Char): Pair<Int, Int>? {
+        val limit = (start + BRACKET_SCAN_LIMIT).coerceAtMost(text.length)
+        var depth = 0
+        for (i in start until limit) {
+            when (text[i]) {
+                open -> depth++
+                close -> {
+                    depth--
+                    if (depth == 0) return start to i
+                }
+            }
+        }
+        return null
+    }
+
+    private fun scanBracketBackward(text: String, start: Int, open: Char, close: Char): Pair<Int, Int>? {
+        val limit = (start - BRACKET_SCAN_LIMIT).coerceAtLeast(0)
+        var depth = 0
+        for (i in start downTo limit) {
+            when (text[i]) {
+                close -> depth++
+                open -> {
+                    depth--
+                    if (depth == 0) return i to start
+                }
+            }
+        }
+        return null
+    }
+
+    /**
+     * 选中单个标识符/短词时高亮文档内其它全部同词出现（复刻 highlightSelectionMatches）。
+     */
+    fun findSelectionMatches(text: String, selection: TextRange): List<IntRange> {
+        if (selection.collapsed) return emptyList()
+        val start = selection.min.coerceIn(0, text.length)
+        val end = selection.max.coerceIn(start, text.length)
+        val len = end - start
+        if (len !in 2..64) return emptyList()
+        val token = text.substring(start, end)
+        if (token.any { it == '\n' || it == '\r' } || token.isBlank()) return emptyList()
+        val trimmed = token.trim()
+        if (trimmed.length < 2) return emptyList()
+
+        val results = mutableListOf<IntRange>()
+        var idx = 0
+        val limit = text.length.coerceAtMost(MAX_HIGHLIGHT_CHARS)
+        while (idx <= limit - trimmed.length) {
+            val found = text.indexOf(trimmed, startIndex = idx, ignoreCase = false)
+            if (found < 0 || found >= limit) break
+            if (found != start || found + trimmed.length != end) {
+                results += found until (found + trimmed.length)
+                if (results.size >= 200) break
+            }
+            idx = found + trimmed.length
+        }
+        return results
+    }
+
+    /**
+     * 第一层：纯文本基础语法高亮 + 彩虹括号（仅随文本/语言/彩虹括号开关变化重算）。
+     */
+    fun highlightBase(
         text: String,
         language: CodeLanguage,
-        searchMatches: List<IntRange> = emptyList(),
-        activeMatchIndex: Int = -1,
+        rainbowBrackets: Boolean = true,
     ): AnnotatedString {
         if (text.isEmpty()) return AnnotatedString("")
         return buildAnnotatedString {
@@ -169,33 +362,168 @@ object CodeSyntaxHighlighter {
                     else -> highlightCode(text, language)
                 }
             }
-            if (searchMatches.isNotEmpty()) {
-                for (i in searchMatches.indices) {
-                    val range = searchMatches[i]
-                    val start = range.first.coerceIn(0, text.length)
-                    val end = (range.last + 1).coerceIn(start, text.length)
-                    if (end > start) {
-                        if (i == activeMatchIndex) {
-                            addStyle(
-                                SpanStyle(
-                                    background = EditorSyntaxPalette.SearchActiveBg,
-                                    color = EditorSyntaxPalette.SearchActiveText,
-                                    fontWeight = FontWeight.SemiBold,
-                                ),
-                                start,
-                                end,
-                            )
-                        } else {
-                            addStyle(
-                                SpanStyle(background = EditorSyntaxPalette.SearchMatchBg),
-                                start,
-                                end,
-                            )
-                        }
+            if (rainbowBrackets && text.length <= MAX_HIGHLIGHT_CHARS) {
+                applyRainbowBrackets(text, language)
+            }
+            // 高亮折叠标记 ⋯
+            var markerIdx = text.indexOf(EditorFoldEngine.FOLD_MARKER)
+            while (markerIdx >= 0) {
+                addStyle(
+                    SpanStyle(
+                        color = EditorSyntaxPalette.FoldEllipsisColor,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    markerIdx,
+                    markerIdx + EditorFoldEngine.FOLD_MARKER.length,
+                )
+                markerIdx = text.indexOf(EditorFoldEngine.FOLD_MARKER, markerIdx + EditorFoldEngine.FOLD_MARKER.length)
+            }
+        }
+    }
+
+    /**
+     * 第二层：在缓存的基础语法高亮上以 O(k) 叠加搜索命中、括号配对和同词高亮，移动光标绝不重跑词法扫描。
+     */
+    fun overlayDecorations(
+        base: AnnotatedString,
+        searchMatches: List<IntRange> = emptyList(),
+        activeMatchIndex: Int = -1,
+        matchedBrackets: Pair<Int, Int>? = null,
+        selectionMatches: List<IntRange> = emptyList(),
+    ): AnnotatedString {
+        if (searchMatches.isEmpty() && matchedBrackets == null && selectionMatches.isEmpty()) {
+            return base
+        }
+        val len = base.length
+        return buildAnnotatedString {
+            append(base)
+            for (range in selectionMatches) {
+                val s = range.first.coerceIn(0, len)
+                val e = (range.last + 1).coerceIn(s, len)
+                if (e > s) {
+                    addStyle(SpanStyle(background = EditorSyntaxPalette.SelectionMatchBg), s, e)
+                }
+            }
+            if (matchedBrackets != null) {
+                val (a, b) = matchedBrackets
+                if (a in 0 until len) {
+                    addStyle(
+                        SpanStyle(
+                            background = EditorSyntaxPalette.BracketMatchBg,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                        a,
+                        a + 1,
+                    )
+                }
+                if (b in 0 until len) {
+                    addStyle(
+                        SpanStyle(
+                            background = EditorSyntaxPalette.BracketMatchBg,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                        b,
+                        b + 1,
+                    )
+                }
+            }
+            for (i in searchMatches.indices) {
+                val range = searchMatches[i]
+                val start = range.first.coerceIn(0, len)
+                val end = (range.last + 1).coerceIn(start, len)
+                if (end > start) {
+                    if (i == activeMatchIndex) {
+                        addStyle(
+                            SpanStyle(
+                                background = EditorSyntaxPalette.SearchActiveBg,
+                                color = EditorSyntaxPalette.SearchActiveText,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            start,
+                            end,
+                        )
+                    } else {
+                        addStyle(
+                            SpanStyle(background = EditorSyntaxPalette.SearchMatchBg),
+                            start,
+                            end,
+                        )
                     }
                 }
             }
         }
+    }
+
+    /**
+     * 复刻 Lightnote src/cm/rainbowBrackets.ts：跳过字符串与注释，按括号嵌套深度循环着四色。
+     */
+    private fun AnnotatedString.Builder.applyRainbowBrackets(text: String, language: CodeLanguage) {
+        val colors = EditorSyntaxPalette.RainbowBrackets
+        if (colors.isEmpty()) return
+        val hasHashComment = language == CodeLanguage.Python || language == CodeLanguage.Shell
+        val hasSlashComment = language != CodeLanguage.Python && language != CodeLanguage.Shell &&
+            language != CodeLanguage.Markdown && language != CodeLanguage.Html
+        val stack = ArrayList<Pair<Char, Int>>(16)
+        val len = text.length
+        var i = 0
+        while (i < len) {
+            val c = text[i]
+            if (hasHashComment && c == '#') {
+                while (i < len && text[i] != '\n') i++
+                continue
+            }
+            if (hasSlashComment && c == '/' && i + 1 < len && text[i + 1] == '/') {
+                while (i < len && text[i] != '\n') i++
+                continue
+            }
+            if (hasSlashComment && c == '/' && i + 1 < len && text[i + 1] == '*') {
+                i += 2
+                while (i + 1 < len && !(text[i] == '*' && text[i + 1] == '/')) i++
+                i = (i + 2).coerceAtMost(len)
+                continue
+            }
+            if (c == '"' || c == '\'' || c == '`') {
+                i++
+                while (i < len && text[i] != c) {
+                    if (text[i] == '\\' && i + 1 < len) i += 2 else i++
+                }
+                if (i < len) i++
+                continue
+            }
+            when (c) {
+                '(', '[', '{' -> {
+                    val colorIndex = stack.size % colors.size
+                    addStyle(SpanStyle(color = colors[colorIndex]), i, i + 1)
+                    stack.add(c to colorIndex)
+                }
+                ')', ']', '}' -> {
+                    val matchOpen = when (c) {
+                        ')' -> '('
+                        ']' -> '['
+                        else -> '{'
+                    }
+                    for (k in stack.lastIndex downTo 0) {
+                        if (stack[k].first == matchOpen) {
+                            val colorIndex = stack[k].second
+                            addStyle(SpanStyle(color = colors[colorIndex]), i, i + 1)
+                            while (stack.size > k) stack.removeAt(stack.lastIndex)
+                            break
+                        }
+                    }
+                }
+            }
+            i++
+        }
+    }
+
+    fun highlight(
+        text: String,
+        language: CodeLanguage,
+        searchMatches: List<IntRange> = emptyList(),
+        activeMatchIndex: Int = -1,
+    ): AnnotatedString {
+        val base = highlightBase(text, language, rainbowBrackets = true)
+        return overlayDecorations(base, searchMatches = searchMatches, activeMatchIndex = activeMatchIndex)
     }
 
     private fun AnnotatedString.Builder.highlightCode(text: String, language: CodeLanguage) {
@@ -493,38 +821,58 @@ object CodeSyntaxHighlighter {
 }
 
 /**
- * 带结果缓存的语法高亮 VisualTransformation：
- * 仅在文本、语言或查找高亮变化时重算，光标移动零重算开销。
+ * 两级缓存的语法高亮 VisualTransformation：
+ * - 第一级：基础语法 + 彩虹括号，仅在文本内容、语言或彩虹括号开关改变时重算；
+ * - 第二级：搜索命中 / 括号配对 / 同词高亮，以 O(k) 叠加，光标移动零词法扫描开销。
  */
 class CachedSyntaxVisualTransformation(
     private val language: CodeLanguage,
+    private val rainbowBrackets: Boolean,
     private val searchMatches: List<IntRange>,
     private val activeMatchIndex: Int,
+    private val matchedBrackets: Pair<Int, Int>?,
+    private val selectionMatches: List<IntRange>,
 ) : VisualTransformation {
-    private var lastText: String? = null
-    private var lastResult: TransformedText? = null
+    private var lastBaseText: String? = null
+    private var lastBaseAnnotated: AnnotatedString? = null
+    private var lastFinalText: String? = null
+    private var lastFinalResult: TransformedText? = null
 
     override fun filter(text: AnnotatedString): TransformedText {
         val raw = text.text
-        val cached = lastResult
-        if (cached != null && lastText == raw) {
-            return cached
+        val cachedFinal = lastFinalResult
+        if (cachedFinal != null && lastFinalText == raw) {
+            return cachedFinal
         }
-        val highlighted = CodeSyntaxHighlighter.highlight(
-            text = raw,
-            language = language,
+        val base = if (lastBaseText == raw && lastBaseAnnotated != null) {
+            lastBaseAnnotated!!
+        } else {
+            CodeSyntaxHighlighter.highlightBase(
+                text = raw,
+                language = language,
+                rainbowBrackets = rainbowBrackets,
+            ).also {
+                lastBaseText = raw
+                lastBaseAnnotated = it
+            }
+        }
+        val decorated = CodeSyntaxHighlighter.overlayDecorations(
+            base = base,
             searchMatches = searchMatches,
             activeMatchIndex = activeMatchIndex,
+            matchedBrackets = matchedBrackets,
+            selectionMatches = selectionMatches,
         )
-        val transformed = TransformedText(highlighted, OffsetMapping.Identity)
-        lastText = raw
-        lastResult = transformed
+        val transformed = TransformedText(decorated, OffsetMapping.Identity)
+        lastFinalText = raw
+        lastFinalResult = transformed
         return transformed
     }
 }
 
 /**
- * 智能编辑辅助：自动缩进 + 成对括号/引号自动闭合 + 当前文档本地词汇补全。
+ * 智能编辑辅助：自动缩进（遵循 tabSize/softTab）+ 成对括号/引号自动闭合 +
+ * HTML/XML 标签自动闭合 & 成对标签同步重命名（复刻 Lightnote tagAutoRename.ts）+ 本地词汇补全。
  */
 object EditorSmartInput {
     private val AUTO_CLOSE_PAIRS = mapOf(
@@ -536,15 +884,28 @@ object EditorSmartInput {
         '`' to '`',
     )
 
+    private val HTML_VOID_TAGS = setOf(
+        "area", "base", "br", "col", "embed", "hr", "img", "input",
+        "link", "meta", "param", "source", "track", "wbr",
+    )
+
     fun processTextChange(
         previous: TextFieldValue,
         incoming: TextFieldValue,
+        language: CodeLanguage = CodeLanguage.Plain,
+        indentUnit: String = "  ",
         autoIndent: Boolean,
         autoCloseBrackets: Boolean,
+        autoCloseTags: Boolean = true,
     ): TextFieldValue {
         if (previous.text == incoming.text) return incoming
-        // 仅在单字符正常插入且光标折叠时介入，粘贴/删除/组合输入不干扰
         if (!incoming.selection.collapsed) return incoming
+
+        // 0. HTML/XML 成对标签同步重命名（支持插入与退格修改标签名）
+        if (autoCloseTags && language == CodeLanguage.Html) {
+            tryPairedTagAutoRename(previous, incoming)?.let { return it }
+        }
+
         val delta = incoming.text.length - previous.text.length
         if (delta != 1) return incoming
 
@@ -563,7 +924,7 @@ object EditorSmartInput {
                 trimmedPrev.endsWith("(") ||
                 trimmedPrev.endsWith("[")
             ) {
-                "  "
+                indentUnit
             } else {
                 ""
             }
@@ -576,12 +937,32 @@ object EditorSmartInput {
             return incoming
         }
 
-        // 2. 成对符号自动闭合
+        // 2. HTML/XML 闭合标签自动补全（输入 `>` 后自动生成 `</tag>`）
+        if (autoCloseTags && language == CodeLanguage.Html && insertedChar == '>') {
+            val tagStart = incoming.text.lastIndexOf('<', cursor - 2)
+            val prevClose = incoming.text.lastIndexOf('>', cursor - 2)
+            if (tagStart >= 0 && tagStart > prevClose) {
+                val inside = incoming.text.substring(tagStart + 1, cursor - 1)
+                if (inside.isNotEmpty() && !inside.startsWith("/") && !inside.startsWith("!") &&
+                    !inside.startsWith("?") && !inside.trimEnd().endsWith("/")
+                ) {
+                    val tagName = inside.takeWhile { it.isLetterOrDigit() || it == '-' || it == ':' }
+                    if (tagName.isNotEmpty() && tagName.lowercase(Locale.ROOT) !in HTML_VOID_TAGS) {
+                        val closingTag = "</$tagName>"
+                        if (!incoming.text.startsWith(closingTag, cursor)) {
+                            val updated = incoming.text.substring(0, cursor) + closingTag + incoming.text.substring(cursor)
+                            return incoming.copy(text = updated, selection = TextRange(cursor))
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. 成对符号自动闭合
         if (autoCloseBrackets) {
             val closing = AUTO_CLOSE_PAIRS[insertedChar]
             if (closing != null) {
                 val nextChar = incoming.text.getOrNull(cursor)
-                // 右引号/闭符号已紧邻时跳过重复插入
                 if (insertedChar == closing && nextChar == closing) {
                     val skipped = incoming.text.removeRange(cursor - 1, cursor)
                     return incoming.copy(text = skipped, selection = TextRange(cursor))
@@ -594,6 +975,119 @@ object EditorSmartInput {
         }
 
         return incoming
+    }
+
+    /**
+     * 复刻 Lightnote src/cm/tagAutoRename.ts：修改开标签或闭标签名时同步更新配对标签名。
+     */
+    private fun tryPairedTagAutoRename(
+        previous: TextFieldValue,
+        incoming: TextFieldValue,
+    ): TextFieldValue? {
+        val oldText = previous.text
+        val newText = incoming.text
+        val delta = newText.length - oldText.length
+        if (delta == 0 || kotlin.math.abs(delta) > 1) return null
+        val cursor = incoming.selection.start
+        if (cursor < 0 || cursor > newText.length) return null
+
+        // 定位修改发生处的 `<`
+        val editPosOld = if (delta > 0) (cursor - 1).coerceIn(0, oldText.length) else cursor.coerceIn(0, oldText.length)
+        val ltOld = oldText.lastIndexOf('<', (editPosOld - 1).coerceAtLeast(0))
+        val gtOldBefore = oldText.lastIndexOf('>', (editPosOld - 1).coerceAtLeast(0))
+        if (ltOld < 0 || ltOld < gtOldBefore) return null
+        val gtOld = oldText.indexOf('>', ltOld + 1)
+        if (gtOld < 0 || editPosOld > gtOld) return null
+
+        val isCloseTag = ltOld + 1 < oldText.length && oldText[ltOld + 1] == '/'
+        val nameStartOld = if (isCloseTag) ltOld + 2 else ltOld + 1
+        var nameEndOld = nameStartOld
+        while (nameEndOld < gtOld && isTagNameChar(oldText[nameEndOld])) nameEndOld++
+        if (editPosOld !in nameStartOld..nameEndOld) return null
+        val oldTagName = oldText.substring(nameStartOld, nameEndOld)
+        if (oldTagName.isEmpty() || oldTagName.lowercase(Locale.ROOT) in HTML_VOID_TAGS) return null
+        if (!isCloseTag && oldText.substring(ltOld, gtOld).trimEnd().endsWith("/")) return null
+
+        val nameStartNew = nameStartOld
+        val nameEndNew = (nameEndOld + delta).coerceIn(nameStartNew, newText.length)
+        val newTagName = newText.substring(nameStartNew, nameEndNew)
+        if (newTagName.isEmpty() || !newTagName.all(::isTagNameChar)) return null
+        if (newTagName == oldTagName) return null
+
+        val pairedRange = if (!isCloseTag) {
+            findMatchingCloseTagName(newText, gtOld + delta + 1, oldTagName)
+        } else {
+            findMatchingOpenTagName(newText, ltOld, oldTagName)
+        } ?: return null
+
+        val updated = newText.substring(0, pairedRange.first) + newTagName + newText.substring(pairedRange.last + 1)
+        val nextCursor = if (pairedRange.first < cursor) {
+            (cursor + (newTagName.length - oldTagName.length)).coerceIn(0, updated.length)
+        } else {
+            cursor
+        }
+        return incoming.copy(text = updated, selection = TextRange(nextCursor))
+    }
+
+    private fun isTagNameChar(c: Char): Boolean = c.isLetterOrDigit() || c == '-' || c == ':' || c == '_'
+
+    private fun findMatchingCloseTagName(text: String, searchFrom: Int, tagName: String): IntRange? {
+        var depth = 1
+        var i = searchFrom.coerceAtLeast(0)
+        val limit = (searchFrom + 16_000).coerceAtMost(text.length)
+        while (i < limit) {
+            val lt = text.indexOf('<', i)
+            if (lt < 0 || lt >= limit) return null
+            val gt = text.indexOf('>', lt + 1)
+            if (gt < 0 || gt >= limit) return null
+            val closing = lt + 1 < gt && text[lt + 1] == '/'
+            val ns = if (closing) lt + 2 else lt + 1
+            var ne = ns
+            while (ne < gt && isTagNameChar(text[ne])) ne++
+            val name = text.substring(ns, ne)
+            val selfClosing = !closing && text.substring(lt, gt).trimEnd().endsWith("/")
+            if (name == tagName && !selfClosing) {
+                if (closing) {
+                    depth--
+                    if (depth == 0) return ns until ne
+                } else {
+                    depth++
+                }
+            }
+            i = gt + 1
+        }
+        return null
+    }
+
+    private fun findMatchingOpenTagName(text: String, searchEnd: Int, tagName: String): IntRange? {
+        var depth = 1
+        var i = searchEnd.coerceAtMost(text.length)
+        val limit = (searchEnd - 16_000).coerceAtLeast(0)
+        while (i > limit) {
+            val lt = text.lastIndexOf('<', i - 1)
+            if (lt < limit) return null
+            val gt = text.indexOf('>', lt + 1)
+            if (gt < 0 || gt >= searchEnd) {
+                i = lt
+                continue
+            }
+            val closing = lt + 1 < gt && text[lt + 1] == '/'
+            val ns = if (closing) lt + 2 else lt + 1
+            var ne = ns
+            while (ne < gt && isTagNameChar(text[ne])) ne++
+            val name = text.substring(ns, ne)
+            val selfClosing = !closing && text.substring(lt, gt).trimEnd().endsWith("/")
+            if (name == tagName && !selfClosing) {
+                if (closing) {
+                    depth++
+                } else {
+                    depth--
+                    if (depth == 0) return ns until ne
+                }
+            }
+            i = lt
+        }
+        return null
     }
 
     /**
@@ -693,6 +1187,162 @@ class EditorUndoManager(initialValue: TextFieldValue) {
         currentSnapshot = redoStack.removeLast()
         lastPushTimeMs = 0L
         return currentSnapshot
+    }
+}
+
+/**
+ * 复刻 Lightnote src/cm/indentationFolding.ts 的缩进代码折叠引擎：
+ * - O(n) 扫描可折叠缩进块（兼容大括号块），支持真实行号跳跃映射；
+ * - 任何保存/预览/查找/编辑受影响行均自动无损还原规范全文，杜绝文本丢失。
+ */
+object EditorFoldEngine {
+    const val FOLD_MARKER = "  ⋯"
+
+    private fun countIndentColumns(line: String, tabSize: Int): Int {
+        var cols = 0
+        for (c in line) {
+            when (c) {
+                ' ' -> cols += 1
+                '\t' -> cols += tabSize - (cols % tabSize)
+                else -> return cols
+            }
+        }
+        return cols
+    }
+
+    /**
+     * 计算当前显示文本中每一行可折叠到的结束行索引（0-based）。
+     */
+    fun computeFoldableEndLines(text: String, tabSize: Int = 2): Map<Int, Int> {
+        if (text.isEmpty() || text.length > 120_000) return emptyMap()
+        val lines = text.split('\n')
+        val n = lines.size
+        if (n < 2) return emptyMap()
+        val indents = IntArray(n) { i ->
+            val l = lines[i]
+            if (l.isBlank()) -1 else countIndentColumns(l, tabSize.coerceIn(1, 8))
+        }
+        val result = HashMap<Int, Int>()
+        for (i in 0 until n - 1) {
+            val baseIndent = indents[i]
+            if (baseIndent < 0) continue
+            if (lines[i].endsWith(FOLD_MARKER)) continue
+            var foldEnd = -1
+            for (j in i + 1 until n) {
+                val nextIndent = indents[j]
+                if (nextIndent < 0) continue
+                if (nextIndent <= baseIndent) break
+                foldEnd = j
+            }
+            if (foldEnd > i) {
+                result[i] = foldEnd
+            }
+        }
+        return result
+    }
+
+    /**
+     * 折叠指定行及其缩进子块；若块内包含嵌套折叠会先展开保存，确保无损。
+     */
+    fun foldAt(
+        displayedText: String,
+        foldedBlocks: Map<Int, List<String>>,
+        headerLineIdx: Int,
+        tabSize: Int = 2,
+    ): Pair<String, Map<Int, List<String>>>? {
+        if (headerLineIdx in foldedBlocks) {
+            return unfoldAt(displayedText, foldedBlocks, headerLineIdx)
+        }
+        val foldEnd = computeFoldableEndLines(displayedText, tabSize)[headerLineIdx] ?: return null
+        val lines = displayedText.split('\n')
+        if (headerLineIdx !in lines.indices || foldEnd !in (headerLineIdx + 1) until lines.size) return null
+
+        val expandedHidden = ArrayList<String>((foldEnd - headerLineIdx) * 2)
+        for (k in (headerLineIdx + 1)..foldEnd) {
+            val nested = foldedBlocks[k]
+            if (nested != null) {
+                expandedHidden.add(lines[k].removeSuffix(FOLD_MARKER))
+                expandedHidden.addAll(nested)
+            } else {
+                expandedHidden.add(lines[k])
+            }
+        }
+
+        val removedCount = foldEnd - headerLineIdx
+        val nextLines = ArrayList<String>(lines.size - removedCount)
+        for (k in 0 until headerLineIdx) nextLines.add(lines[k])
+        nextLines.add(lines[headerLineIdx] + FOLD_MARKER)
+        for (k in (foldEnd + 1) until lines.size) nextLines.add(lines[k])
+
+        val nextFolds = LinkedHashMap<Int, List<String>>()
+        for ((key, value) in foldedBlocks) {
+            when {
+                key < headerLineIdx -> nextFolds[key] = value
+                key > foldEnd -> nextFolds[key - removedCount] = value
+            }
+        }
+        nextFolds[headerLineIdx] = expandedHidden
+        return nextLines.joinToString("\n") to nextFolds
+    }
+
+    /**
+     * 展开指定折叠行。
+     */
+    fun unfoldAt(
+        displayedText: String,
+        foldedBlocks: Map<Int, List<String>>,
+        headerLineIdx: Int,
+    ): Pair<String, Map<Int, List<String>>>? {
+        val hidden = foldedBlocks[headerLineIdx] ?: return null
+        val lines = displayedText.split('\n')
+        if (headerLineIdx !in lines.indices) return null
+
+        val nextLines = ArrayList<String>(lines.size + hidden.size)
+        for (k in 0 until headerLineIdx) nextLines.add(lines[k])
+        nextLines.add(lines[headerLineIdx].removeSuffix(FOLD_MARKER))
+        nextLines.addAll(hidden)
+        for (k in (headerLineIdx + 1) until lines.size) nextLines.add(lines[k])
+
+        val nextFolds = LinkedHashMap<Int, List<String>>()
+        for ((key, value) in foldedBlocks) {
+            when {
+                key < headerLineIdx -> nextFolds[key] = value
+                key > headerLineIdx -> nextFolds[key + hidden.size] = value
+            }
+        }
+        return nextLines.joinToString("\n") to nextFolds
+    }
+
+    /**
+     * 展开全部折叠块并还原规范完整文本（用于保存、预览、搜索与受触碰行编辑）。
+     */
+    fun expandAll(displayedText: String, foldedBlocks: Map<Int, List<String>>): String {
+        if (foldedBlocks.isEmpty()) return displayedText
+        val lines = displayedText.split('\n')
+        val out = ArrayList<String>(lines.size + foldedBlocks.values.sumOf { it.size })
+        for (i in lines.indices) {
+            val hidden = foldedBlocks[i]
+            if (hidden != null) {
+                out.add(lines[i].removeSuffix(FOLD_MARKER))
+                out.addAll(hidden)
+            } else {
+                out.add(lines[i])
+            }
+        }
+        return out.joinToString("\n")
+    }
+
+    /**
+     * 计算每条显示行对应的 1-based 真实文档行号（折叠块后的行号自动跳过隐藏行数）。
+     */
+    fun computeRealLineNumbers(displayedLineCount: Int, foldedBlocks: Map<Int, List<String>>): IntArray {
+        val result = IntArray(displayedLineCount.coerceAtLeast(1))
+        var realLine = 1
+        for (i in 0 until result.size) {
+            result[i] = realLine
+            realLine += 1 + (foldedBlocks[i]?.size ?: 0)
+        }
+        return result
     }
 }
 
