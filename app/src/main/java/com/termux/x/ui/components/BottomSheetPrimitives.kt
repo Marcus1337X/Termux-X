@@ -50,6 +50,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
@@ -119,9 +120,20 @@ fun AdaptiveBottomSheet(
     content: @Composable ColumnScope.(requestDismiss: () -> Unit) -> Unit,
 ) {
     val density = LocalDensity.current
+    val screenHeightDp = LocalConfiguration.current.screenHeightDp
     val coroutineScope = rememberCoroutineScope()
     val dismissThresholdPx = with(density) { 72.dp.toPx() }
-    val initialHiddenOffsetPx = with(density) { 260.dp.toPx() }
+    val restingBottomLiftDp = remember(screenHeightDp) {
+        (screenHeightDp * 0.13f).coerceIn(88f, 118f).dp
+    }
+    val imeBottomPx = WindowInsets.ime.getBottom(density)
+    val navBottomPx = WindowInsets.navigationBars.getBottom(density)
+    val effectiveBottomPaddingPx = maxOf(
+        imeBottomPx + with(density) { 14.dp.roundToPx() },
+        navBottomPx + with(density) { restingBottomLiftDp.roundToPx() },
+    )
+    val effectiveBottomPaddingDp = with(density) { effectiveBottomPaddingPx.toDp() }
+    val initialHiddenOffsetPx = with(density) { 360.dp.toPx() }
     var sheetHeightPx by remember { mutableIntStateOf(initialHiddenOffsetPx.toInt()) }
     val offsetY = remember { Animatable(initialHiddenOffsetPx) }
     var isClosing by remember { mutableStateOf(false) }
@@ -135,7 +147,7 @@ fun AdaptiveBottomSheet(
         isClosing = true
         onBeforeDismiss?.invoke()
         coroutineScope.launch {
-            val extraDismissOffsetPx = with(density) { 28.dp.toPx() }
+            val extraDismissOffsetPx = effectiveBottomPaddingPx + with(density) { 28.dp.toPx() }
             offsetY.animateTo(
                 targetValue = sheetHeightPx.toFloat().coerceAtLeast(1f) + extraDismissOffsetPx,
                 animationSpec = tween(durationMillis = 160),
@@ -206,7 +218,7 @@ fun AdaptiveBottomSheet(
         }
     }
 
-    val scrimAlpha = (1f - (offsetY.value / sheetHeightPx.toFloat().coerceAtLeast(1f)))
+    val scrimAlpha = (1f - (offsetY.value / (sheetHeightPx.toFloat() + effectiveBottomPaddingPx).coerceAtLeast(1f)))
         .coerceIn(0f, 1f) * 0.60f
     val scrimInteraction = remember { MutableInteractionSource() }
     val sheetInteraction = remember { MutableInteractionSource() }
@@ -221,8 +233,7 @@ fun AdaptiveBottomSheet(
                 enabled = dismissEnabled,
                 onClick = { requestDismiss() },
             )
-            .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
-            .padding(start = 10.dp, end = 10.dp, bottom = 16.dp),
+            .padding(start = 10.dp, end = 10.dp, bottom = effectiveBottomPaddingDp),
         contentAlignment = Alignment.BottomCenter,
     ) {
         Column(

@@ -310,38 +310,40 @@ fun FileToolScreen(
             modifier = Modifier.padding(horizontal = 14.dp),
         )
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
-        // 搜索栏：根目录自动全局搜索、子目录自动目录内递归搜索；按匹配度排序，右侧提供排除目录/文件小开关
+        // 搜索栏：与路径栏、下方列表及编辑页搜索框共享 14dp 左内边距 + 34dp Squircle 图标轴线
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp)
-                .height(44.dp)
-                .recessedWell(shape = RoundedCornerShape(14.dp))
-                .padding(horizontal = 12.dp),
+                .height(50.dp)
+                .recessedWell(shape = RoundedCornerShape(15.dp))
+                .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            NotesSearchIcon(
-                color = LeafGreenDarkColors.AccentBlue,
-                modifier = Modifier.size(16.dp),
-            )
-            Spacer(modifier = Modifier.width(10.dp))
+            SquircleIconBadge(
+                tintColor = LeafGreenDarkColors.AccentBlue,
+                size = 34.dp,
+                cornerRadius = 10.dp,
+            ) {
+                NotesSearchIcon(
+                    color = LeafGreenDarkColors.AccentBlue,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
             Box(
                 modifier = Modifier.weight(1f),
                 contentAlignment = Alignment.CenterStart,
             ) {
                 if (searchQuery.isEmpty()) {
                     Text(
-                        text = if (effectiveSearchScope == FileSearchScope.Global) {
-                            "全局搜索文件或目录"
-                        } else {
-                            "搜索当前目录及子目录"
-                        },
+                        text = "搜索文件或目录",
                         style = TextStyle(
                             color = LeafGreenDarkColors.TextMuted,
                             fontFamily = LeafGreenDarkColors.UiFontFamily,
-                            fontSize = 13.sp,
+                            fontSize = 13.5.sp,
                             platformStyle = PlatformTextStyle(includeFontPadding = false),
                         ),
                         maxLines = 1,
@@ -361,7 +363,7 @@ fun FileToolScreen(
                     textStyle = TextStyle(
                         color = LeafGreenDarkColors.TextPrimary,
                         fontFamily = LeafGreenDarkColors.UiFontFamily,
-                        fontSize = 13.5.sp,
+                        fontSize = 14.sp,
                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                     ),
                     cursorBrush = SolidColor(LeafGreenDarkColors.InputCursor),
@@ -380,7 +382,7 @@ fun FileToolScreen(
                     style = TextStyle(
                         color = LeafGreenDarkColors.AccentBlue,
                         fontFamily = LeafGreenDarkColors.UiFontFamily,
-                        fontSize = 12.sp,
+                        fontSize = 12.5.sp,
                         fontWeight = FontWeight.Medium,
                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                     ),
@@ -395,7 +397,7 @@ fun FileToolScreen(
             }
             Box(
                 modifier = Modifier
-                    .height(26.dp)
+                    .height(28.dp)
                     .clip(CircleShape)
                     .background(
                         if (searchExcludeMode == FileSearchExcludeMode.None) {
@@ -417,7 +419,7 @@ fun FileToolScreen(
                         searchExcludeMode = searchExcludeMode.next()
                         onSelectedIdsChange(emptySet())
                     }
-                    .padding(horizontal = 9.dp),
+                    .padding(horizontal = 10.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -434,7 +436,7 @@ fun FileToolScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
         // 中部文件浏览区（点击列表/网格空白处立即退出选择模式）
         val blankAreaInteraction = remember { MutableInteractionSource() }

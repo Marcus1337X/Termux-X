@@ -74,13 +74,16 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -656,15 +659,31 @@ fun FileDeleteConfirmDialog(
     val isSingle = selectedNodes.size == 1
     val hasDirectory = selectedNodes.any { it.isDirectory }
     val title = when {
-        !isSingle -> "删除所选项目"
+        !isSingle -> "删除所选项"
         selectedNodes.first().type == FileEntryType.ProjectFolder -> "删除项目"
         selectedNodes.first().isDirectory -> "删除目录"
         else -> "删除文件"
     }
-    val mainPrompt = if (isSingle) {
-        "确定删除 ${selectedNodes.first().name}？"
-    } else {
-        "确定删除选中的 ${selectedNodes.size} 项？"
+    val boldEmphasis = SpanStyle(
+        color = LeafGreenDarkColors.TextPrimary,
+        fontWeight = FontWeight.Bold,
+    )
+    val mainPrompt = remember(selectedNodes) {
+        buildAnnotatedString {
+            if (isSingle) {
+                append("确定删除「")
+                withStyle(boldEmphasis) {
+                    append(selectedNodes.first().name)
+                }
+                append("」？")
+            } else {
+                append("确定删除选中的 ")
+                withStyle(boldEmphasis) {
+                    append("${selectedNodes.size}")
+                }
+                append(" 项？")
+            }
+        }
     }
     val warningDesc = if (hasDirectory) {
         "目录及其内容也将被删除，无法恢复。"
@@ -680,9 +699,10 @@ fun FileDeleteConfirmDialog(
         Text(
             text = mainPrompt,
             style = TextStyle(
-                color = LeafGreenDarkColors.TextPrimary,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 14.5.sp,
+                color = LeafGreenDarkColors.TextSecondary,
+                fontFamily = LeafGreenDarkColors.UiFontFamily,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
                 platformStyle = PlatformTextStyle(includeFontPadding = false),
             ),
         )
@@ -693,26 +713,11 @@ fun FileDeleteConfirmDialog(
             text = warningDesc,
             style = TextStyle(
                 color = LeafGreenDarkColors.TextSecondary,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LeafGreenDarkColors.UiFontFamily,
                 fontSize = 12.5.sp,
                 platformStyle = PlatformTextStyle(includeFontPadding = false),
             ),
         )
-
-        if (!isSingle && selectedNodes.size <= 5) {
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = selectedNodes.joinToString("、") { it.name },
-                style = TextStyle(
-                    color = LeafGreenDarkColors.TextSecondary,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.5.sp,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false),
-                ),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
 
         if (blockedReason != null) {
             Spacer(modifier = Modifier.height(10.dp))

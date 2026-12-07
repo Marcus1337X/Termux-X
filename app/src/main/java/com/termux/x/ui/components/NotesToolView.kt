@@ -1427,7 +1427,23 @@ fun NotesGroupManagerSheet(
 
         val targetDeleteGroup = deletingGroup
         if (targetDeleteGroup != null) {
-            val noteCountInGroup = storeState.countForGroup(targetDeleteGroup.id)
+            val boldEmphasis = SpanStyle(
+                color = LeafGreenDarkColors.TextPrimary,
+                fontWeight = FontWeight.Bold,
+            )
+            val deletePrompt = remember(targetDeleteGroup.name) {
+                buildAnnotatedString {
+                    append("确定删除分组「")
+                    withStyle(boldEmphasis) {
+                        append(targetDeleteGroup.name)
+                    }
+                    append("」？分组文件不会丢失，将会归入「")
+                    withStyle(boldEmphasis) {
+                        append(NoteGroup.AllGroup.name)
+                    }
+                    append("」分组")
+                }
+            }
             AdaptiveBottomSheet(
                 onDismiss = { deletingGroup = null },
                 handleBack = false,
@@ -1435,52 +1451,26 @@ fun NotesGroupManagerSheet(
                 SheetTitleHeader(title = "删除分组")
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(
-                    text = if (noteCountInGroup > 0) {
-                        "分组「${targetDeleteGroup.name}」包含 $noteCountInGroup 项文件，请选择处理方式。"
-                    } else {
-                        "确定删除分组「${targetDeleteGroup.name}」？"
-                    },
+                    text = deletePrompt,
                     style = TextStyle(
                         color = LeafGreenDarkColors.TextSecondary,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 13.sp,
-                        lineHeight = 19.sp,
+                        fontFamily = LeafGreenDarkColors.UiFontFamily,
+                        fontSize = 13.5.sp,
+                        lineHeight = 20.sp,
                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                     ),
                 )
-                Spacer(modifier = Modifier.height(16.dp))
-                if (noteCountInGroup > 0) {
-                    SheetSingleActionButton(
-                        label = "仅删分组，保留文件",
-                        onClick = {
-                            onDeleteGroup(targetDeleteGroup.id, false)
-                            deletingGroup = null
-                            showToast("已删除分组，文件已保留")
-                        },
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    SheetDualActionButtons(
-                        confirmLabel = "连同文件一并删除",
-                        isDanger = true,
-                        onCancel = requestDismiss,
-                        onConfirm = {
-                            onDeleteGroup(targetDeleteGroup.id, true)
-                            deletingGroup = null
-                            showToast("已删除分组及文件")
-                        },
-                    )
-                } else {
-                    SheetDualActionButtons(
-                        confirmLabel = "删除",
-                        isDanger = true,
-                        onCancel = requestDismiss,
-                        onConfirm = {
-                            onDeleteGroup(targetDeleteGroup.id, false)
-                            deletingGroup = null
-                            showToast("已删除分组")
-                        },
-                    )
-                }
+                Spacer(modifier = Modifier.height(18.dp))
+                SheetDualActionButtons(
+                    confirmLabel = "删除",
+                    isDanger = true,
+                    onCancel = requestDismiss,
+                    onConfirm = {
+                        onDeleteGroup(targetDeleteGroup.id, false)
+                        deletingGroup = null
+                        showToast("已删除分组")
+                    },
+                )
             }
         }
     }
@@ -2163,15 +2153,37 @@ fun DeleteNotesConfirmSheet(
     onConfirmDelete: () -> Unit,
 ) {
     val isSingle = notes.size == 1
+    val boldEmphasis = SpanStyle(
+        color = LeafGreenDarkColors.TextPrimary,
+        fontWeight = FontWeight.Bold,
+    )
+    val mainPrompt = remember(notes) {
+        buildAnnotatedString {
+            if (isSingle) {
+                append("确定删除「")
+                withStyle(boldEmphasis) {
+                    append(notes.first().name)
+                }
+                append("」？")
+            } else {
+                append("确定删除选中的 ")
+                withStyle(boldEmphasis) {
+                    append("${notes.size}")
+                }
+                append(" 项？")
+            }
+        }
+    }
     AdaptiveBottomSheet(onDismiss = onDismiss) { requestDismiss ->
-        SheetTitleHeader(title = if (isSingle) "删除文件" else "删除所选文件")
+        SheetTitleHeader(title = if (isSingle) "删除文件" else "删除所选项")
         Spacer(modifier = Modifier.height(14.dp))
         Text(
-            text = if (isSingle) "确定删除 ${notes.first().name}？" else "确定删除选中的 ${notes.size} 项文件？",
+            text = mainPrompt,
             style = TextStyle(
-                color = LeafGreenDarkColors.TextPrimary,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 14.5.sp,
+                color = LeafGreenDarkColors.TextSecondary,
+                fontFamily = LeafGreenDarkColors.UiFontFamily,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
                 platformStyle = PlatformTextStyle(includeFontPadding = false),
             ),
         )
@@ -2180,7 +2192,7 @@ fun DeleteNotesConfirmSheet(
             text = "删除后无法恢复。",
             style = TextStyle(
                 color = LeafGreenDarkColors.TextSecondary,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = LeafGreenDarkColors.UiFontFamily,
                 fontSize = 12.5.sp,
                 platformStyle = PlatformTextStyle(includeFontPadding = false),
             ),
