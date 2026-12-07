@@ -185,9 +185,8 @@ fun CodeEditorOverlay(
     var showSearchOptions by remember(documentId) { mutableStateOf(false) }
     var activeMatchIndex by remember(documentId) { mutableIntStateOf(0) }
 
-    // 预览、设置与防丢确认状态
+    // 预览与防丢确认状态（编辑器设置已统一迁至工具「编辑」右下角设置入口）
     var showPreview by remember(documentId) { mutableStateOf(false) }
-    var showEditorSettings by remember(documentId) { mutableStateOf(false) }
     var showUnsavedConfirm by remember(documentId) { mutableStateOf(false) }
     var localToast by remember(documentId) { mutableStateOf<String?>(null) }
     var localToastVersion by remember(documentId) { mutableIntStateOf(0) }
@@ -533,7 +532,6 @@ fun CodeEditorOverlay(
     BackHandler(enabled = true) {
         when {
             showUnsavedConfirm -> showUnsavedConfirm = false
-            showEditorSettings -> showEditorSettings = false
             showPreview -> showPreview = false
             showSearchBar -> closeSearchBar()
             else -> requestClose()
@@ -684,11 +682,6 @@ fun CodeEditorOverlay(
                 totalLines = totalRealLineCount,
                 isDirty = isDirty,
                 onBackClick = ::requestClose,
-                onSettingsClick = {
-                    focusManager.clearFocus(force = true)
-                    keyboardController?.hide()
-                    showEditorSettings = true
-                },
             )
 
             Box(
@@ -1130,14 +1123,6 @@ fun CodeEditorOverlay(
             )
         }
 
-        if (showEditorSettings) {
-            EditorLiveSettingsSheet(
-                prefs = editorPrefs,
-                onUpdate = onEditorPrefsChange,
-                onDismiss = { showEditorSettings = false },
-            )
-        }
-
         if (showUnsavedConfirm) {
             AdaptiveBottomSheet(onDismiss = { showUnsavedConfirm = false }) { requestDismiss ->
                 SheetTitleHeader(title = "未保存的更改")
@@ -1188,10 +1173,8 @@ private fun EditorTopHeader(
     totalLines: Int,
     isDirty: Boolean,
     onBackClick: () -> Unit,
-    onSettingsClick: () -> Unit,
 ) {
     val backInteraction = remember { MutableInteractionSource() }
-    val settingsInteraction = remember { MutableInteractionSource() }
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -1251,21 +1234,6 @@ private fun EditorTopHeader(
                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                     ),
                     maxLines = 1,
-                )
-            }
-
-            Spacer(modifier = Modifier.width(8.dp))
-
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .tactileSurface(shape = CircleShape, elevation = 2.dp)
-                    .clickable(settingsInteraction, null, onClick = onSettingsClick),
-                contentAlignment = Alignment.Center,
-            ) {
-                EditorGearIcon(
-                    color = LeafGreenDarkColors.TextSecondary,
-                    modifier = Modifier.size(16.dp),
                 )
             }
         }
@@ -1698,68 +1666,86 @@ fun EditorLiveSettingsSheet(
     onUpdate: (EditorPreferences) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    var draftPrefs by remember(prefs) { mutableStateOf(prefs) }
+    val settingsScrollState = rememberScrollState()
+
     AdaptiveBottomSheet(onDismiss = onDismiss) { requestDismiss ->
-        SheetTitleHeader(title = "编辑器设置", trailingText = "实时生效")
+        SheetTitleHeader(title = "编辑器设置")
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = "此设置同时对通过目录或项目编辑的文件生效",
+            style = TextStyle(
+                color = LeafGreenDarkColors.TextMuted,
+                fontFamily = LeafGreenDarkColors.UiFontFamily,
+                fontSize = 11.5.sp,
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+            ),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
         Spacer(modifier = Modifier.height(10.dp))
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(max = 420.dp)
-                .verticalScroll(rememberScrollState()),
+                .verticalScroll(settingsScrollState),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             EditorOptionStepperRow(
                 label = "字号",
-                valueText = "${prefs.fontSizeSp.roundToInt()} px",
-                canDecrease = prefs.fontSizeSp > 10f,
-                canIncrease = prefs.fontSizeSp < 20f,
-                onDecrease = { onUpdate(prefs.copy(fontSizeSp = (prefs.fontSizeSp - 1f).coerceAtLeast(10f))) },
-                onIncrease = { onUpdate(prefs.copy(fontSizeSp = (prefs.fontSizeSp + 1f).coerceAtMost(20f))) },
+                valueText = "${draftPrefs.fontSizeSp.roundToInt()} px",
+                canDecrease = draftPrefs.fontSizeSp > 10f,
+                canIncrease = draftPrefs.fontSizeSp < 20f,
+                onDecrease = { draftPrefs = draftPrefs.copy(fontSizeSp = (draftPrefs.fontSizeSp - 1f).coerceAtLeast(10f)) },
+                onIncrease = { draftPrefs = draftPrefs.copy(fontSizeSp = (draftPrefs.fontSizeSp + 1f).coerceAtMost(20f)) },
             )
             EditorOptionStepperRow(
                 label = "行高倍率",
-                valueText = String.format(java.util.Locale.US, "%.2f×", prefs.lineHeightMultiplier),
-                canDecrease = prefs.lineHeightMultiplier > 1.16f,
-                canIncrease = prefs.lineHeightMultiplier < 2.19f,
+                valueText = String.format(java.util.Locale.US, "%.2f×", draftPrefs.lineHeightMultiplier),
+                canDecrease = draftPrefs.lineHeightMultiplier > 1.16f,
+                canIncrease = draftPrefs.lineHeightMultiplier < 2.19f,
                 onDecrease = {
-                    val next = ((prefs.lineHeightMultiplier - 0.05f) * 100f).roundToInt() / 100f
-                    onUpdate(prefs.copy(lineHeightMultiplier = next.coerceAtLeast(1.15f)))
+                    val next = ((draftPrefs.lineHeightMultiplier - 0.05f) * 100f).roundToInt() / 100f
+                    draftPrefs = draftPrefs.copy(lineHeightMultiplier = next.coerceAtLeast(1.15f))
                 },
                 onIncrease = {
-                    val next = ((prefs.lineHeightMultiplier + 0.05f) * 100f).roundToInt() / 100f
-                    onUpdate(prefs.copy(lineHeightMultiplier = next.coerceAtMost(2.2f)))
+                    val next = ((draftPrefs.lineHeightMultiplier + 0.05f) * 100f).roundToInt() / 100f
+                    draftPrefs = draftPrefs.copy(lineHeightMultiplier = next.coerceAtMost(2.2f))
                 },
             )
             EditorSegmentedChoiceRow(
                 label = "Tab 宽度",
                 options = listOf(2 to "2", 4 to "4", 8 to "8"),
-                selected = prefs.tabSize,
-                onSelect = { onUpdate(prefs.copy(tabSize = it)) },
+                selected = draftPrefs.tabSize,
+                onSelect = { draftPrefs = draftPrefs.copy(tabSize = it) },
             )
             EditorSegmentedChoiceRow(
                 label = "自动保存",
                 options = listOf(0L to "关闭", 1500L to "1.5s", 3000L to "3s"),
-                selected = prefs.autosaveDelayMs,
-                onSelect = { onUpdate(prefs.copy(autosaveDelayMs = it)) },
+                selected = draftPrefs.autosaveDelayMs,
+                onSelect = { draftPrefs = draftPrefs.copy(autosaveDelayMs = it) },
             )
 
             HorizontalDivider(color = LeafGreenDarkColors.HairlineSeparator)
 
-            EditorBooleanToggleRow("自动换行", prefs.wordWrap) { onUpdate(prefs.copy(wordWrap = it)) }
-            EditorBooleanToggleRow("显示行号", prefs.showLineNumbers) { onUpdate(prefs.copy(showLineNumbers = it)) }
-            EditorBooleanToggleRow("代码折叠", prefs.codeFolding) { onUpdate(prefs.copy(codeFolding = it)) }
-            EditorBooleanToggleRow("软 Tab（空格缩进）", prefs.softTab) { onUpdate(prefs.copy(softTab = it)) }
-            EditorBooleanToggleRow("自动缩进", prefs.autoIndent) { onUpdate(prefs.copy(autoIndent = it)) }
-            EditorBooleanToggleRow("自动闭合括号/引号", prefs.autoCloseBrackets) { onUpdate(prefs.copy(autoCloseBrackets = it)) }
-            EditorBooleanToggleRow("HTML 标签闭合与同步重命名", prefs.autoCloseTags) { onUpdate(prefs.copy(autoCloseTags = it)) }
-            EditorBooleanToggleRow("彩虹括号", prefs.rainbowBrackets) { onUpdate(prefs.copy(rainbowBrackets = it)) }
-            EditorBooleanToggleRow("本地词汇补全", prefs.wordCompletion) { onUpdate(prefs.copy(wordCompletion = it)) }
+            EditorBooleanToggleRow("自动换行", draftPrefs.wordWrap) { draftPrefs = draftPrefs.copy(wordWrap = it) }
+            EditorBooleanToggleRow("显示行号", draftPrefs.showLineNumbers) { draftPrefs = draftPrefs.copy(showLineNumbers = it) }
+            EditorBooleanToggleRow("代码折叠", draftPrefs.codeFolding) { draftPrefs = draftPrefs.copy(codeFolding = it) }
+            EditorBooleanToggleRow("软 Tab（空格缩进）", draftPrefs.softTab) { draftPrefs = draftPrefs.copy(softTab = it) }
+            EditorBooleanToggleRow("自动缩进", draftPrefs.autoIndent) { draftPrefs = draftPrefs.copy(autoIndent = it) }
+            EditorBooleanToggleRow("自动闭合括号/引号", draftPrefs.autoCloseBrackets) { draftPrefs = draftPrefs.copy(autoCloseBrackets = it) }
+            EditorBooleanToggleRow("HTML 标签闭合与同步重命名", draftPrefs.autoCloseTags) { draftPrefs = draftPrefs.copy(autoCloseTags = it) }
+            EditorBooleanToggleRow("彩虹括号", draftPrefs.rainbowBrackets) { draftPrefs = draftPrefs.copy(rainbowBrackets = it) }
+            EditorBooleanToggleRow("本地词汇补全", draftPrefs.wordCompletion) { draftPrefs = draftPrefs.copy(wordCompletion = it) }
         }
         Spacer(modifier = Modifier.height(14.dp))
         SheetSingleActionButton(
-            label = "完成",
+            label = "保存",
             isPrimary = true,
-            onClick = { requestDismiss() },
+            onClick = {
+                onUpdate(draftPrefs)
+                requestDismiss()
+            },
         )
     }
 }

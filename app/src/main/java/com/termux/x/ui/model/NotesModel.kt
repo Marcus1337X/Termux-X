@@ -8,11 +8,49 @@ import java.io.File
 import java.util.Locale
 
 /**
- * 「工具」页内部子工具切换：文件管理器 / 便签。
+ * 「工具」页内部子工具切换：文件管理器 / 编辑。
  */
 enum class ToolsSubTool(val title: String) {
     Files("文件"),
-    Notes("便签"),
+    Notes("编辑"),
+}
+
+/**
+ * 「编辑」页文件后缀筛选模型（默认全部，支持基础常见后缀与任意自定义后缀）。
+ */
+@Immutable
+data class EditExtensionFilter(
+    val normalizedExt: String = "",
+) {
+    val isAll: Boolean
+        get() = normalizedExt.isEmpty()
+
+    val displayLabel: String
+        get() = if (isAll) "全部" else ".$normalizedExt"
+
+    fun matches(note: NoteItem): Boolean {
+        if (isAll) return true
+        val ext = note.extension
+        return when (normalizedExt) {
+            "md", "markdown" -> ext == "md" || ext == "markdown"
+            "yml", "yaml" -> ext == "yml" || ext == "yaml"
+            "htm", "html" -> ext == "htm" || ext == "html"
+            else -> ext == normalizedExt
+        }
+    }
+
+    companion object {
+        val All = EditExtensionFilter("")
+
+        val PRESET_EXTENSIONS: List<String> = listOf(
+            "md", "txt", "json", "sh", "py", "kt", "js", "html", "xml", "yml",
+        )
+
+        fun fromRaw(raw: String): EditExtensionFilter {
+            val cleaned = raw.trim().trimStart('.').lowercase(Locale.ROOT)
+            return if (cleaned.isEmpty()) All else EditExtensionFilter(cleaned)
+        }
+    }
 }
 
 enum class NoteSortBy(val label: String) {
@@ -97,17 +135,25 @@ data class NotesStoreState(
     fun countForGroup(groupId: String): Int =
         if (groupId == NoteGroup.ALL_ID) notes.size else notes.count { it.groupId == groupId }
 
-    fun filteredAndSortedNotes(query: String): List<NoteItem> {
+    fun filteredAndSortedNotes(
+        query: String,
+        extensionFilter: EditExtensionFilter = EditExtensionFilter.All,
+    ): List<NoteItem> {
         val byGroup = if (selectedGroupId == NoteGroup.ALL_ID) {
             notes
         } else {
             notes.filter { it.groupId == selectedGroupId }
         }
-        val trimmedQuery = query.trim()
-        val matched = if (trimmedQuery.isEmpty()) {
+        val byExtension = if (extensionFilter.isAll) {
             byGroup
         } else {
-            byGroup.filter { note ->
+            byGroup.filter { extensionFilter.matches(it) }
+        }
+        val trimmedQuery = query.trim()
+        val matched = if (trimmedQuery.isEmpty()) {
+            byExtension
+        } else {
+            byExtension.filter { note ->
                 note.name.contains(trimmedQuery, ignoreCase = true) ||
                     note.content.contains(trimmedQuery, ignoreCase = true)
             }
@@ -123,14 +169,10 @@ data class NotesStoreState(
             )
             EntrySortOrder.NameAsc -> compareBy { it.name.lowercase(Locale.ROOT) }
             EntrySortOrder.NameDesc -> compareByDescending { it.name.lowercase(Locale.ROOT) }
-            EntrySortOrder.SizeDesc -> compareBy<NoteItem>(
-                { -it.sizeBytes },
-                { it.name.lowercase(Locale.ROOT) },
-            )
-            EntrySortOrder.SizeAsc -> compareBy<NoteItem>(
-                { it.sizeBytes },
-                { it.name.lowercase(Locale.ROOT) },
-            )
+            EntrySortOrder.SizeDesc -> compareByDescending<NoteItem> { it.sizeBytes }
+                .thenBy { it.name.lowercase(Locale.ROOT) }
+            EntrySortOrder.SizeAsc -> compareBy<NoteItem> { it.sizeBytes }
+                .thenBy { it.name.lowercase(Locale.ROOT) }
         }
         return matched.sortedWith(comparator)
     }
@@ -146,7 +188,7 @@ data class NotesStoreState(
             content = """
 # Test
 
-这是一个用于验证便签、编辑器与时间显示规则的测试文件。
+这是一个用于验证编辑、编辑器与时间显示规则的测试文件。
             """.trimIndent(),
         )
 

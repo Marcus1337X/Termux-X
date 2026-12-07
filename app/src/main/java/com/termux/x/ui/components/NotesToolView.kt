@@ -52,6 +52,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -72,6 +73,8 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
@@ -81,11 +84,16 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
+import com.termux.x.ui.model.EditExtensionFilter
 import com.termux.x.ui.model.EntrySortOrder
 import com.termux.x.ui.model.FileToolMockData
+import com.termux.x.ui.model.FileViewMode
 import com.termux.x.ui.model.NoteGroup
 import com.termux.x.ui.model.NoteItem
 import com.termux.x.ui.model.NotesStoreState
@@ -98,7 +106,7 @@ private val NoteCardBorderIdle = LeafGreenDarkColors.SurfaceBorder.copy(alpha = 
 private val NoteSearchBg = LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.62f)
 
 /**
- * 「工具」页共用底部 iOS 立体分段切换器：凹陷轨道 + 微凸立体滑块，内置双层立体「文件」「便签」图标。
+ * 「工具」页共用底部 iOS 立体分段切换器：凹陷轨道 + 微凸立体滑块，内置双层立体「文件」「编辑」图标。
  */
 @Composable
 fun ToolsShortcutDock(
@@ -134,7 +142,7 @@ fun ToolsShortcutDock(
                 selected = activeSubTool == ToolsSubTool.Notes,
                 onClick = { onSelectSubTool(ToolsSubTool.Notes) },
             ) { selected ->
-                FileDocumentIcon(
+                EditToolIcon(
                     color = if (selected) LeafGreenDarkColors.AccentCyan else LeafGreenDarkColors.TextSecondary,
                     modifier = Modifier.size(18.dp),
                 )
@@ -189,17 +197,20 @@ private fun ToolDockSegmentItem(
 }
 
 /**
- * 叶绿深色极简风「便签」工具主界面：
- * 融入 Lightnote 的分组、搜索、排序、长按多选、导出与原生编辑器能力。
+ * Tokyo Night 深色极简风「编辑」工具主界面：
+ * 融入分组、搜索、列表/网格切换、排序、后缀筛选、长按多选、导出与原生编辑器能力。
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun NotesToolScreen(
     storeState: NotesStoreState,
+    extensionFilter: EditExtensionFilter,
     selectedNoteIds: Set<String>,
     onSelectedNoteIdsChange: (Set<String>) -> Unit,
     onSelectSubTool: (ToolsSubTool) -> Unit,
     onChangeSortOrder: (EntrySortOrder) -> Unit,
+    onChangeExtensionFilter: (EditExtensionFilter) -> Unit,
+    onRequestShowImeWindowMode: () -> Unit,
     onOpenNote: (NoteItem) -> Unit,
     onRequestCreateNote: () -> Unit,
     onRequestOpenGroups: () -> Unit,
@@ -211,6 +222,7 @@ fun NotesToolScreen(
     modifier: Modifier = Modifier,
 ) {
     var searchQuery by remember { mutableStateOf("") }
+    var viewMode by remember { mutableStateOf(FileViewMode.List) }
     val haptic = LocalHapticFeedback.current
 
     val displayedNotes = remember(
@@ -218,8 +230,9 @@ fun NotesToolScreen(
         storeState.selectedGroupId,
         storeState.sortOrder,
         searchQuery,
+        extensionFilter,
     ) {
-        storeState.filteredAndSortedNotes(searchQuery)
+        storeState.filteredAndSortedNotes(searchQuery, extensionFilter)
     }
 
     val groupNameMap = remember(storeState.groups) {
@@ -249,68 +262,112 @@ fun NotesToolScreen(
             .background(LeafGreenDarkColors.TerminalBackground)
             .padding(top = statusBarTopPadding + 8.dp),
     ) {
-        // 顶部 iOS 大标题行：便签 + 分组胶囊 + 条数
+        // 顶部 iOS 大标题行：编辑 + 分组胶囊 + 显示模式/排序/后缀筛选
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
                 .height(36.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text(
-                text = "便签",
-                style = TextStyle(
-                    color = LeafGreenDarkColors.TextPrimary,
-                    fontFamily = LeafGreenDarkColors.UiFontFamily,
-                    fontSize = 25.sp,
-                    fontWeight = FontWeight.Bold,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false),
-                ),
-            )
-            Spacer(modifier = Modifier.width(10.dp))
-            val groupTapInteraction = remember { MutableInteractionSource() }
-            Box(
+            Row(
                 modifier = Modifier
-                    .clip(CircleShape)
-                    .background(LeafGreenDarkColors.AccentAmber.copy(alpha = 0.16f))
-                    .clickable(groupTapInteraction, null) {
-                        if (!isSelectionMode) onRequestOpenGroups()
-                    }
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                    .weight(1f)
+                    .padding(end = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
-                    text = storeState.currentGroupName(),
+                    text = "编辑",
                     style = TextStyle(
-                        color = LeafGreenDarkColors.AccentAmber,
+                        color = LeafGreenDarkColors.TextPrimary,
                         fontFamily = LeafGreenDarkColors.UiFontFamily,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 25.sp,
+                        fontWeight = FontWeight.Bold,
                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                     ),
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                )
+                val groupTapInteraction = remember { MutableInteractionSource() }
+                Box(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .clip(CircleShape)
+                        .background(LeafGreenDarkColors.AccentAmber.copy(alpha = 0.16f))
+                        .clickable(groupTapInteraction, null) {
+                            if (!isSelectionMode) onRequestOpenGroups()
+                        }
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        text = storeState.currentGroupName(),
+                        style = TextStyle(
+                            color = LeafGreenDarkColors.AccentAmber,
+                            fontFamily = LeafGreenDarkColors.UiFontFamily,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val toggleShape = remember { RoundedCornerShape(11.dp) }
+                val toggleInteraction = remember { MutableInteractionSource() }
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .tactileSurface(shape = toggleShape, elevation = 3.dp)
+                        .clickable(
+                            interactionSource = toggleInteraction,
+                            indication = null,
+                            onClick = {
+                                viewMode = if (viewMode == FileViewMode.List) {
+                                    FileViewMode.Grid
+                                } else {
+                                    FileViewMode.List
+                                }
+                            },
+                        )
+                        .semantics {
+                            contentDescription = if (viewMode == FileViewMode.List) "切换为网格视图" else "切换为列表视图"
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (viewMode == FileViewMode.List) {
+                        GridToggleIcon(
+                            color = LeafGreenDarkColors.TextPrimary.copy(alpha = 0.88f),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    } else {
+                        ListToggleIcon(
+                            color = LeafGreenDarkColors.TextPrimary.copy(alpha = 0.88f),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+                EntrySortDropdownButton(
+                    selectedOrder = storeState.sortOrder,
+                    onSelectOrder = onChangeSortOrder,
+                )
+                EditExtensionFilterDropdownButton(
+                    selectedFilter = extensionFilter,
+                    onSelectFilter = onChangeExtensionFilter,
+                    onRequestShowImeWindowMode = onRequestShowImeWindowMode,
                 )
             }
-            Spacer(modifier = Modifier.weight(1f))
-            Text(
-                text = "${displayedNotes.size} 篇",
-                style = TextStyle(
-                    color = LeafGreenDarkColors.TextSecondary,
-                    fontFamily = LeafGreenDarkColors.UiFontFamily,
-                    fontSize = 13.sp,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false),
-                ),
-            )
-            Spacer(modifier = Modifier.width(10.dp))
-            EntrySortDropdownButton(
-                selectedOrder = storeState.sortOrder,
-                onSelectOrder = onChangeSortOrder,
-            )
         }
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // 便签搜索栏：与下方列表共享 14dp 左内边距 + 34dp Squircle 图标轴线，并升级为通透柔面容器
+        // 文档搜索栏：与下方列表共享 14dp 左内边距 + 34dp Squircle 图标轴线
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -337,7 +394,7 @@ fun NotesToolScreen(
             ) {
                 if (searchQuery.isEmpty()) {
                     Text(
-                        text = "搜索便签名称或正文",
+                        text = "搜索文档名称或正文",
                         style = TextStyle(
                             color = LeafGreenDarkColors.TextMuted,
                             fontFamily = LeafGreenDarkColors.UiFontFamily,
@@ -349,7 +406,9 @@ fun NotesToolScreen(
                 BasicTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { if (it.isFocused) onRequestShowImeWindowMode() },
                     singleLine = true,
                     textStyle = TextStyle(
                         color = LeafGreenDarkColors.TextPrimary,
@@ -378,7 +437,7 @@ fun NotesToolScreen(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // 中部便签列表（iOS Inset Grouped 立体大卡片 + 左缩进柔分割线）
+        // 中部文档区（支持 iOS Inset Grouped 列表与 2 列 Bento 网格）
         val blankInteraction = remember { MutableInteractionSource() }
         Box(
             modifier = Modifier
@@ -393,17 +452,60 @@ fun NotesToolScreen(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        text = if (searchQuery.isNotEmpty()) "未找到匹配的便签" else "暂无便签，点右下角 + 开始记录",
-                        style = TextStyle(
-                            color = LeafGreenDarkColors.TextSecondary,
-                            fontFamily = LeafGreenDarkColors.UiFontFamily,
-                            fontSize = 13.5.sp,
-                            platformStyle = PlatformTextStyle(includeFontPadding = false),
-                        ),
-                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        val emptyText = when {
+                            searchQuery.isNotEmpty() && !extensionFilter.isAll ->
+                                "未找到匹配的「${extensionFilter.displayLabel}」文档"
+                            searchQuery.isNotEmpty() ->
+                                "未找到匹配的文档"
+                            !extensionFilter.isAll ->
+                                "当前筛选下暂无「${extensionFilter.displayLabel}」文档"
+                            else ->
+                                "暂无文档，点右下角 + 开始新建"
+                        }
+                        Text(
+                            text = emptyText,
+                            style = TextStyle(
+                                color = LeafGreenDarkColors.TextSecondary,
+                                fontFamily = LeafGreenDarkColors.UiFontFamily,
+                                fontSize = 13.5.sp,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            ),
+                        )
+                        if (!extensionFilter.isAll) {
+                            val resetInteraction = remember { MutableInteractionSource() }
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(LeafGreenDarkColors.AccentBlue.copy(alpha = 0.14f))
+                                    .border(
+                                        0.85.dp,
+                                        LeafGreenDarkColors.AccentBlue.copy(alpha = 0.55f),
+                                        CircleShape,
+                                    )
+                                    .clickable(resetInteraction, null) {
+                                        onChangeExtensionFilter(EditExtensionFilter.All)
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                            ) {
+                                Text(
+                                    text = "显示全部",
+                                    style = TextStyle(
+                                        color = LeafGreenDarkColors.AccentBlue,
+                                        fontFamily = LeafGreenDarkColors.UiFontFamily,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                    ),
+                                )
+                            }
+                        }
+                    }
                 }
-            } else {
+            } else if (viewMode == FileViewMode.List) {
                 val groupShape = remember { RoundedCornerShape(18.dp) }
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
@@ -578,6 +680,150 @@ fun NotesToolScreen(
                                         }
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+            } else {
+                // 2 列 Bento 左对齐磁贴（与目录网格模式保持 1:1 视觉与结构一致）
+                val rows = remember(displayedNotes) { displayedNotes.chunked(2) }
+                val cellShape = remember { RoundedCornerShape(16.dp) }
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    items(
+                        items = rows,
+                        key = { row -> row.joinToString("_") { it.id } },
+                    ) { rowNotes ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            for (note in rowNotes) {
+                                key(note.id) {
+                                    val isSelected = note.id in selectedNoteIds
+                                    val itemInteraction = remember { MutableInteractionSource() }
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(104.dp)
+                                            .tactileSurface(
+                                                shape = cellShape,
+                                                topColor = if (isSelected) LeafGreenDarkColors.SelectedCardTop else LeafGreenDarkColors.CardTopHighlight,
+                                                bottomColor = if (isSelected) LeafGreenDarkColors.SelectedCardBottom else LeafGreenDarkColors.CardBottom,
+                                                rimTopColor = if (isSelected) {
+                                                    LeafGreenDarkColors.AccentBlue.copy(alpha = 0.65f)
+                                                } else {
+                                                    LeafGreenDarkColors.SpecularTopRim
+                                                },
+                                            )
+                                            .combinedClickable(
+                                                interactionSource = itemInteraction,
+                                                indication = null,
+                                                onClick = {
+                                                    if (isSelectionMode) {
+                                                        toggleSelect(note.id)
+                                                    } else {
+                                                        onOpenNote(note)
+                                                    }
+                                                },
+                                                onLongClick = {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    if (!isSelectionMode) {
+                                                        onSelectedNoteIdsChange(setOf(note.id))
+                                                    } else {
+                                                        toggleSelect(note.id)
+                                                    }
+                                                },
+                                            )
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            SquircleIconBadge(
+                                                tintColor = LeafGreenDarkColors.AccentCyan,
+                                                size = 34.dp,
+                                                cornerRadius = 10.dp,
+                                            ) {
+                                                FileDocumentIcon(
+                                                    color = LeafGreenDarkColors.AccentCyan,
+                                                    modifier = Modifier.size(20.dp),
+                                                )
+                                            }
+                                            if (isSelectionMode) {
+                                                NoteSelectionCircle(selected = isSelected)
+                                            } else {
+                                                ChevronRightSmallIcon(
+                                                    color = LeafGreenDarkColors.TextMuted,
+                                                    modifier = Modifier.size(13.dp),
+                                                )
+                                            }
+                                        }
+
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Text(
+                                                text = note.name,
+                                                style = TextStyle(
+                                                    color = LeafGreenDarkColors.TextPrimary,
+                                                    fontFamily = LeafGreenDarkColors.UiFontFamily,
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                                ),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                            ) {
+                                                Text(
+                                                    text = note.modifiedTimeText,
+                                                    style = TextStyle(
+                                                        color = LeafGreenDarkColors.TextMuted,
+                                                        fontFamily = FontFamily.Monospace,
+                                                        fontSize = 11.sp,
+                                                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                                    ),
+                                                    maxLines = 1,
+                                                )
+                                                Text(
+                                                    text = "|",
+                                                    style = TextStyle(
+                                                        color = LeafGreenDarkColors.SurfaceBorder,
+                                                        fontFamily = FontFamily.Monospace,
+                                                        fontSize = 10.5.sp,
+                                                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                                    ),
+                                                    maxLines = 1,
+                                                )
+                                                Text(
+                                                    text = note.sizeText,
+                                                    style = TextStyle(
+                                                        color = LeafGreenDarkColors.TextMuted,
+                                                        fontFamily = FontFamily.Monospace,
+                                                        fontSize = 11.sp,
+                                                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                                    ),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if (rowNotes.size == 1) {
+                                Spacer(modifier = Modifier.weight(1f))
                             }
                         }
                     }
@@ -1096,7 +1342,7 @@ fun NotesGroupManagerSheet(
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(
                     text = if (noteCountInGroup > 0) {
-                        "分组「${targetDeleteGroup.name}」包含 $noteCountInGroup 篇便签，请选择处理方式。"
+                        "分组「${targetDeleteGroup.name}」包含 $noteCountInGroup 项文档，请选择处理方式。"
                     } else {
                         "确定删除分组「${targetDeleteGroup.name}」？"
                     },
@@ -1111,7 +1357,7 @@ fun NotesGroupManagerSheet(
                 Spacer(modifier = Modifier.height(16.dp))
                 if (noteCountInGroup > 0) {
                     SheetSingleActionButton(
-                        label = "仅删分组，保留便签",
+                        label = "仅删分组，保留文档",
                         onClick = {
                             onDeleteGroup(targetDeleteGroup.id, false)
                             deletingGroup = null
@@ -1119,7 +1365,7 @@ fun NotesGroupManagerSheet(
                     )
                     Spacer(modifier = Modifier.height(10.dp))
                     SheetDualActionButtons(
-                        confirmLabel = "连同便签一并删除",
+                        confirmLabel = "连同文档一并删除",
                         isDanger = true,
                         onCancel = requestDismiss,
                         onConfirm = {
@@ -1277,7 +1523,7 @@ private fun NoteGroupNameSheet(
 
 
 
-// ==================== 新建 / 重命名 / 移动分组 / 删除便签弹窗 ====================
+// ==================== 新建 / 重命名 / 移动分组 / 删除文档弹窗 ====================
 
 @Composable
 fun CreateNoteSheet(
@@ -1302,7 +1548,7 @@ fun CreateNoteSheet(
             val baseErr = FileToolMockData.validateSingleEntryName(finalName)
             when {
                 baseErr != null -> baseErr
-                finalName in existingNames -> "该便签名称已存在"
+                finalName in existingNames -> "该文档名称已存在"
                 else -> null
             }
         }
@@ -1331,7 +1577,7 @@ fun CreateNoteSheet(
         onDismiss = onDismiss,
         onBeforeDismiss = ::hideIme,
     ) { requestDismiss ->
-        SheetTitleHeader(title = "新建便签")
+        SheetTitleHeader(title = "新建文档")
         Spacer(modifier = Modifier.height(14.dp))
         Box(
             modifier = Modifier
@@ -1349,7 +1595,7 @@ fun CreateNoteSheet(
         ) {
             if (nameText.isEmpty()) {
                 Text(
-                    text = "输入便签名称（默认 .md，支持自定义后缀）",
+                    text = "输入文档名称（默认 .md，支持自定义后缀）",
                     style = TextStyle(
                         color = LeafGreenDarkColors.TextSecondary,
                         fontFamily = FontFamily.Monospace,
@@ -1542,7 +1788,7 @@ fun MoveNotesGroupSheet(
     onDismiss: () -> Unit,
 ) {
     AdaptiveBottomSheet(onDismiss = onDismiss) { requestDismiss ->
-        SheetTitleHeader(title = "移动到分组", trailingText = "已选 $selectedCount 篇")
+        SheetTitleHeader(title = "移动到分组", trailingText = "已选 $selectedCount 项")
         Spacer(modifier = Modifier.height(12.dp))
 
         val options = remember(groups) {
@@ -1592,10 +1838,10 @@ fun DeleteNotesConfirmSheet(
 ) {
     val isSingle = notes.size == 1
     AdaptiveBottomSheet(onDismiss = onDismiss) { requestDismiss ->
-        SheetTitleHeader(title = if (isSingle) "删除便签" else "删除所选便签")
+        SheetTitleHeader(title = if (isSingle) "删除文档" else "删除所选文档")
         Spacer(modifier = Modifier.height(14.dp))
         Text(
-            text = if (isSingle) "确定删除 ${notes.first().name}？" else "确定删除选中的 ${notes.size} 篇便签？",
+            text = if (isSingle) "确定删除 ${notes.first().name}？" else "确定删除选中的 ${notes.size} 项文档？",
             style = TextStyle(
                 color = LeafGreenDarkColors.TextPrimary,
                 fontFamily = FontFamily.Monospace,
@@ -1623,7 +1869,374 @@ fun DeleteNotesConfirmSheet(
     }
 }
 
-// ==================== 便签工具矢量图标 ====================
+/**
+ * 「编辑」页右上角后缀筛选下拉入口：
+ * 顶部「全部」 + 基础常见后缀快捷项 + 底部自定义后缀输入框。
+ */
+@Composable
+private fun EditExtensionFilterDropdownButton(
+    selectedFilter: EditExtensionFilter,
+    onSelectFilter: (EditExtensionFilter) -> Unit,
+    onRequestShowImeWindowMode: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    var customInput by remember { mutableStateOf("") }
+    val density = LocalDensity.current
+    val buttonShape = remember { RoundedCornerShape(11.dp) }
+    val menuShape = remember { RoundedCornerShape(14.dp) }
+    val itemShape = remember { RoundedCornerShape(9.dp) }
+    val chipShape = remember { RoundedCornerShape(8.dp) }
+    val inputShape = remember { RoundedCornerShape(9.dp) }
+    val buttonInteraction = remember { MutableInteractionSource() }
+    val popupOffsetYPx = remember(density) { with(density) { 42.dp.roundToPx() } }
+
+    val isFiltered = !selectedFilter.isAll
+    val iconTint = if (expanded || isFiltered) {
+        LeafGreenDarkColors.AccentBlue
+    } else {
+        LeafGreenDarkColors.TextPrimary.copy(alpha = 0.88f)
+    }
+
+    LaunchedEffect(expanded, selectedFilter) {
+        if (expanded) {
+            customInput = if (!selectedFilter.isAll && selectedFilter.normalizedExt !in EditExtensionFilter.PRESET_EXTENSIONS) {
+                selectedFilter.normalizedExt
+            } else {
+                ""
+            }
+        }
+    }
+
+    fun applyCustomFilter() {
+        val parsed = EditExtensionFilter.fromRaw(customInput)
+        if (!parsed.isAll) {
+            onSelectFilter(parsed)
+            expanded = false
+        }
+    }
+
+    Box(modifier = modifier) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .tactileSurface(
+                    shape = buttonShape,
+                    rimTopColor = if (expanded || isFiltered) {
+                        LeafGreenDarkColors.AccentBlue.copy(alpha = 0.72f)
+                    } else {
+                        LeafGreenDarkColors.SpecularTopRim
+                    },
+                    elevation = 3.dp,
+                )
+                .clickable(
+                    interactionSource = buttonInteraction,
+                    indication = null,
+                    onClick = { expanded = !expanded },
+                )
+                .semantics { contentDescription = "后缀筛选：${selectedFilter.displayLabel}" },
+            contentAlignment = Alignment.Center,
+        ) {
+            FileFilterIcon(
+                color = iconTint,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+
+        if (expanded) {
+            Popup(
+                alignment = Alignment.TopEnd,
+                offset = IntOffset(0, popupOffsetYPx),
+                onDismissRequest = { expanded = false },
+                properties = PopupProperties(focusable = true),
+            ) {
+                val presetRows = remember { EditExtensionFilter.PRESET_EXTENSIONS.chunked(2) }
+                val allRowInteraction = remember { MutableInteractionSource() }
+                val customParsed = EditExtensionFilter.fromRaw(customInput)
+                val canApplyCustom = !customParsed.isAll
+
+                Column(
+                    modifier = Modifier
+                        .width(224.dp)
+                        .tactileSurface(
+                            shape = menuShape,
+                            topColor = LeafGreenDarkColors.SurfaceTopHighlight,
+                            bottomColor = LeafGreenDarkColors.SurfaceContainer,
+                            rimTopColor = LeafGreenDarkColors.SurfaceBorder,
+                            elevation = 8.dp,
+                        )
+                        .padding(vertical = 8.dp),
+                ) {
+                    // 顶部：全部后缀
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 6.dp)
+                            .height(36.dp)
+                            .clip(itemShape)
+                            .background(
+                                if (selectedFilter.isAll) {
+                                    LeafGreenDarkColors.AccentBlue.copy(alpha = 0.14f)
+                                } else {
+                                    Color.Transparent
+                                },
+                            )
+                            .clickable(allRowInteraction, null) {
+                                onSelectFilter(EditExtensionFilter.All)
+                                expanded = false
+                            }
+                            .padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "全部后缀",
+                            style = TextStyle(
+                                color = if (selectedFilter.isAll) {
+                                    LeafGreenDarkColors.AccentBlue
+                                } else {
+                                    LeafGreenDarkColors.TextPrimary
+                                },
+                                fontFamily = LeafGreenDarkColors.UiFontFamily,
+                                fontSize = 13.5.sp,
+                                fontWeight = if (selectedFilter.isAll) FontWeight.SemiBold else FontWeight.Normal,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            ),
+                            maxLines = 1,
+                        )
+                        if (selectedFilter.isAll) {
+                            Canvas(modifier = Modifier.size(14.dp)) {
+                                val checkPath = Path().apply {
+                                    moveTo(size.width * 0.16f, size.height * 0.52f)
+                                    lineTo(size.width * 0.42f, size.height * 0.78f)
+                                    lineTo(size.width * 0.84f, size.height * 0.26f)
+                                }
+                                drawPath(
+                                    path = checkPath,
+                                    color = LeafGreenDarkColors.AccentBlue,
+                                    style = Stroke(
+                                        width = 1.9.dp.toPx(),
+                                        cap = StrokeCap.Round,
+                                        join = StrokeJoin.Round,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+
+                    // 分隔线
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .height(0.6.dp)
+                            .background(LeafGreenDarkColors.HairlineSeparator),
+                    )
+
+                    // 常见后缀快捷网格（2 列）
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        for (rowExts in presetRows) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                for (ext in rowExts) {
+                                    val isSelected = selectedFilter.normalizedExt == ext
+                                    val chipInteraction = remember { MutableInteractionSource() }
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(31.dp)
+                                            .clip(chipShape)
+                                            .background(
+                                                if (isSelected) {
+                                                    LeafGreenDarkColors.AccentBlue.copy(alpha = 0.16f)
+                                                } else {
+                                                    LeafGreenDarkColors.InputBackground.copy(alpha = 0.65f)
+                                                },
+                                            )
+                                            .border(
+                                                width = 0.85.dp,
+                                                color = if (isSelected) {
+                                                    LeafGreenDarkColors.AccentBlue.copy(alpha = 0.72f)
+                                                } else {
+                                                    LeafGreenDarkColors.SurfaceBorder.copy(alpha = 0.6f)
+                                                },
+                                                shape = chipShape,
+                                            )
+                                            .clickable(chipInteraction, null) {
+                                                onSelectFilter(EditExtensionFilter(ext))
+                                                expanded = false
+                                            },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = ".$ext",
+                                            style = TextStyle(
+                                                color = if (isSelected) {
+                                                    LeafGreenDarkColors.AccentBlue
+                                                } else {
+                                                    LeafGreenDarkColors.TextPrimary
+                                                },
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 12.5.sp,
+                                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                            ),
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                                if (rowExts.size == 1) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+
+                    // 分隔线
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 7.dp)
+                            .height(0.6.dp)
+                            .background(LeafGreenDarkColors.HairlineSeparator),
+                    )
+
+                    // 底部：自定义后缀输入框 + 应用按钮
+                    Text(
+                        text = "自定义后缀",
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
+                        style = TextStyle(
+                            color = LeafGreenDarkColors.TextMuted,
+                            fontFamily = LeafGreenDarkColors.UiFontFamily,
+                            fontSize = 11.sp,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(34.dp)
+                                .clip(inputShape)
+                                .background(LeafGreenDarkColors.InputBackground)
+                                .border(0.85.dp, LeafGreenDarkColors.InputBorder, inputShape)
+                                .padding(horizontal = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = ".",
+                                style = TextStyle(
+                                    color = LeafGreenDarkColors.TextMuted,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                ),
+                            )
+                            Box(
+                                modifier = Modifier.weight(1f),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                if (customInput.isEmpty()) {
+                                    Text(
+                                        text = "如 log",
+                                        style = TextStyle(
+                                            color = LeafGreenDarkColors.TextMuted,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 12.sp,
+                                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                        ),
+                                        maxLines = 1,
+                                    )
+                                }
+                                BasicTextField(
+                                    value = customInput,
+                                    onValueChange = { next ->
+                                        if (next.length <= 16) {
+                                            customInput = next.filter { ch -> !ch.isWhitespace() && ch != '/' && ch != '\\' }
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .onFocusChanged { if (it.isFocused) onRequestShowImeWindowMode() },
+                                    singleLine = true,
+                                    textStyle = TextStyle(
+                                        color = LeafGreenDarkColors.TextPrimary,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 12.5.sp,
+                                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                    ),
+                                    cursorBrush = SolidColor(LeafGreenDarkColors.InputCursor),
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                    keyboardActions = KeyboardActions(onDone = { applyCustomFilter() }),
+                                )
+                            }
+                        }
+
+                        val applyInteraction = remember { MutableInteractionSource() }
+                        Box(
+                            modifier = Modifier
+                                .height(34.dp)
+                                .clip(inputShape)
+                                .background(
+                                    if (canApplyCustom) {
+                                        LeafGreenDarkColors.AccentBlue.copy(alpha = 0.18f)
+                                    } else {
+                                        UnifiedSheetTokens.DisabledBg
+                                    },
+                                )
+                                .border(
+                                    width = 0.85.dp,
+                                    color = if (canApplyCustom) {
+                                        LeafGreenDarkColors.AccentBlue.copy(alpha = 0.72f)
+                                    } else {
+                                        LeafGreenDarkColors.SurfaceBorder.copy(alpha = 0.45f)
+                                    },
+                                    shape = inputShape,
+                                )
+                                .clickable(applyInteraction, null, enabled = canApplyCustom) {
+                                    applyCustomFilter()
+                                }
+                                .padding(horizontal = 10.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "应用",
+                                style = TextStyle(
+                                    color = if (canApplyCustom) {
+                                        LeafGreenDarkColors.AccentBlue
+                                    } else {
+                                        UnifiedSheetTokens.DisabledText
+                                    },
+                                    fontFamily = LeafGreenDarkColors.UiFontFamily,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ==================== 编辑工具矢量图标 ====================
 
 @Composable
 fun NotesSortIcon(color: Color, modifier: Modifier = Modifier) {

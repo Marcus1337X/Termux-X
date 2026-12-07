@@ -615,3 +615,62 @@ fun EditorGearIcon(color: Color, modifier: Modifier = Modifier) {
         }
     }
 }
+
+/**
+ * 「编辑」工具专属双色立体图标（24×24 几何规范：柔面编辑画板 + 文本行 + 右下斜笔尖）。
+ */
+@Composable
+fun EditToolIcon(
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val u = size.minDimension / 24f
+        val stroke = 1.85f * u
+        val strokeStyle = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+
+        // 左侧编辑文档纸面（留出右上/右下空间给笔尖）
+        val boardFill = Path().apply {
+            moveTo(5.5f * u, 3.5f * u)
+            lineTo(13.5f * u, 3.5f * u)
+            lineTo(18.5f * u, 13.5f * u)
+            lineTo(18.5f * u, 18.5f * u)
+            quadraticTo(18.5f * u, 20.5f * u, 16.5f * u, 20.5f * u)
+            lineTo(5.5f * u, 20.5f * u)
+            quadraticTo(3.5f * u, 20.5f * u, 3.5f * u, 18.5f * u)
+            lineTo(3.5f * u, 5.5f * u)
+            quadraticTo(3.5f * u, 3.5f * u, 5.5f * u, 3.5f * u)
+            close()
+        }
+        drawPath(boardFill, color = color.copy(alpha = 0.14f))
+
+        // 文档外框开口弧线（右侧为斜笔让位）
+        val frame = Path().apply {
+            moveTo(13.5f * u, 3.5f * u)
+            lineTo(5.5f * u, 3.5f * u)
+            quadraticTo(3.5f * u, 3.5f * u, 3.5f * u, 5.5f * u)
+            lineTo(3.5f * u, 18.5f * u)
+            quadraticTo(3.5f * u, 20.5f * u, 5.5f * u, 20.5f * u)
+            lineTo(16.5f * u, 20.5f * u)
+            quadraticTo(18.5f * u, 20.5f * u, 18.5f * u, 18.5f * u)
+            lineTo(18.5f * u, 14.5f * u)
+        }
+        drawPath(frame, color = color, style = strokeStyle)
+
+        // 文档内精简代码行
+        drawLine(color, Offset(7f * u, 9.5f * u), Offset(10.5f * u, 9.5f * u), strokeWidth = stroke * 0.9f, cap = StrokeCap.Round)
+        drawLine(color, Offset(7f * u, 14.5f * u), Offset(10.5f * u, 14.5f * u), strokeWidth = stroke * 0.9f, cap = StrokeCap.Round)
+
+        // 右上至中部斜向精致钢笔/编辑笔
+        val pen = Path().apply {
+            moveTo(18.2f * u, 3.4f * u)
+            lineTo(20.6f * u, 5.8f * u)
+            lineTo(13.0f * u, 13.4f * u)
+            lineTo(9.8f * u, 14.2f * u)
+            lineTo(10.6f * u, 11.0f * u)
+            close()
+        }
+        drawPath(pen, color = color.copy(alpha = 0.24f))
+        drawPath(pen, color = color, style = strokeStyle)
+    }
+}

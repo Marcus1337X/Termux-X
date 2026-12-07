@@ -204,9 +204,12 @@ data class FileNode(
     val displayTime: String
         get() = formatSmartEntryTimestamp(resolveTimestampMs())
 
+    val itemCount: Int
+        get() = children.size
+
     val displaySize: String
         get() = if (isDirectory) {
-            "${children.size} 项"
+            "$itemCount 项"
         } else {
             sizeText.ifEmpty { formatFileSize(sizeBytes) }
         }
@@ -665,16 +668,12 @@ object FileToolMockData {
             )
             EntrySortOrder.NameDesc -> compareBy<FileNode> { if (it.isDirectory) 0 else 1 }
                 .thenByDescending { it.name.lowercase(Locale.ROOT) }
-            EntrySortOrder.SizeDesc -> compareBy<FileNode>(
-                { if (it.isDirectory) 0 else 1 },
-                { -(if (it.isDirectory) it.children.size.toLong() else it.sizeBytes) },
-                { it.name.lowercase(Locale.ROOT) },
-            )
-            EntrySortOrder.SizeAsc -> compareBy<FileNode>(
-                { if (it.isDirectory) 0 else 1 },
-                { if (it.isDirectory) it.children.size.toLong() else it.sizeBytes },
-                { it.name.lowercase(Locale.ROOT) },
-            )
+            EntrySortOrder.SizeDesc -> compareBy<FileNode> { if (it.isDirectory) 0 else 1 }
+                .thenByDescending { if (it.isDirectory) it.itemCount.toLong() else it.sizeBytes }
+                .thenBy { it.name.lowercase(Locale.ROOT) }
+            EntrySortOrder.SizeAsc -> compareBy<FileNode> { if (it.isDirectory) 0 else 1 }
+                .thenBy { if (it.isDirectory) it.itemCount.toLong() else it.sizeBytes }
+                .thenBy { it.name.lowercase(Locale.ROOT) }
         }
         return nodes.sortedWith(comparator)
     }

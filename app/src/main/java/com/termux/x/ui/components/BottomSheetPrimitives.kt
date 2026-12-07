@@ -42,15 +42,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.termux.x.ui.theme.LeafGreenDarkColors
@@ -170,6 +175,37 @@ fun AdaptiveBottomSheet(
         }
     }
 
+    val nestedScroll = remember(dismissThresholdPx, dismissEnabled) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (dismissEnabled && available.y < 0f && offsetY.value > 0f) {
+                    val next = (offsetY.value + available.y).coerceAtLeast(0f)
+                    val consumed = next - offsetY.value
+                    coroutineScope.launch { offsetY.snapTo(next) }
+                    return Offset(0f, consumed)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (dismissEnabled && available.y > 0f && source == NestedScrollSource.UserInput) {
+                    val next = (offsetY.value + available.y).coerceAtLeast(0f)
+                    coroutineScope.launch { offsetY.snapTo(next) }
+                    return Offset(0f, available.y)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (dismissEnabled && offsetY.value > 0f) {
+                    settleDrag(available.y)
+                    return available
+                }
+                return Velocity.Zero
+            }
+        }
+    }
+
     val scrimAlpha = (1f - (offsetY.value / sheetHeightPx.toFloat().coerceAtLeast(1f)))
         .coerceIn(0f, 1f) * 0.60f
     val scrimInteraction = remember { MutableInteractionSource() }
@@ -200,6 +236,7 @@ fun AdaptiveBottomSheet(
                     bottomColor = UnifiedSheetTokens.Background,
                     elevation = 14.dp,
                 )
+                .nestedScroll(nestedScroll)
                 .draggable(
                     state = dragState,
                     orientation = Orientation.Vertical,

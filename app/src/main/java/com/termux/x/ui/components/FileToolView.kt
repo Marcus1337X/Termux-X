@@ -534,7 +534,7 @@ fun FileTypeFilterDropdownButton(
         ) {
             FileFilterIcon(
                 color = iconTint,
-                modifier = Modifier.size(17.dp),
+                modifier = Modifier.size(18.dp),
             )
         }
 
@@ -619,7 +619,7 @@ fun FileTypeFilterDropdownButton(
                                     FileTypeFilterOptionIcon(
                                         filter = option,
                                         color = optionIconTint,
-                                        modifier = Modifier.size(15.dp),
+                                        modifier = Modifier.size(18.dp),
                                     )
                                     Text(
                                         text = option.label,
@@ -664,44 +664,40 @@ fun FileTypeFilterDropdownButton(
     }
 }
 
+/**
+ * 筛选模式入口漏斗图标（严格复刻 feedback/Termux-X-SVG-Icons/filter/filter_entry.svg，融入 Tokyo Night 柔面轻填充）。
+ */
 @Composable
-private fun FileFilterIcon(
+fun FileFilterIcon(
     color: Color,
     modifier: Modifier = Modifier,
 ) {
     Canvas(modifier = modifier) {
-        val stroke = 1.65.dp.toPx()
-        val w = size.width
-        val h = size.height
+        val u = size.minDimension / 24f
+        val stroke = 1.85f * u
+        val strokeStyle = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
         val funnelPath = Path().apply {
-            moveTo(w * 0.12f, h * 0.18f)
-            lineTo(w * 0.88f, h * 0.18f)
-            lineTo(w * 0.59f, h * 0.52f)
-            lineTo(w * 0.59f, h * 0.84f)
-            lineTo(w * 0.41f, h * 0.74f)
-            lineTo(w * 0.41f, h * 0.52f)
+            moveTo(3f * u, 4f * u)
+            lineTo(21f * u, 4f * u)
+            lineTo(14f * u, 12f * u)
+            lineTo(14f * u, 20f * u)
+            lineTo(10f * u, 17f * u)
+            lineTo(10f * u, 12f * u)
             close()
         }
-        drawPath(
-            path = funnelPath,
-            color = color,
-            style = Stroke(
-                width = stroke,
-                cap = StrokeCap.Round,
-                join = StrokeJoin.Round,
-            ),
-        )
+        drawPath(path = funnelPath, color = color.copy(alpha = 0.14f))
+        drawPath(path = funnelPath, color = color, style = strokeStyle)
     }
 }
 
 /**
- * 排序方式 6 个选项的专属矢量图标：
- * - 最新优先：时钟 + 向上箭头
- * - 最早优先：历史回溯弧形时钟
- * - 名称升序：A + ↓
+ * 排序方式 6 个选项的专属矢量图标（按 feedback/Termux-X-SVG-Icons/sort/ 24×24 几何规范重绘，统一箭头语义）：
+ * - 最新优先：时钟 + ↓
+ * - 最早优先：时钟 + ↑
+ * - 名称升序：A + ↑
  * - 名称降序：Z + ↓
- * - 从大到小：长→中→短阶梯条
- * - 从小到大：短→中→长阶梯条
+ * - 从小到大：三柱升阶 + ↑
+ * - 从大到小：三柱升阶 + ↓
  */
 @Composable
 private fun SortOrderOptionIcon(
@@ -710,135 +706,104 @@ private fun SortOrderOptionIcon(
     modifier: Modifier = Modifier,
 ) {
     Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val stroke = 1.45.dp.toPx()
+        val u = size.minDimension / 24f
+        val stroke = 1.85f * u
         val strokeStyle = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val tintFill = color.copy(alpha = 0.13f)
+
+        fun drawArrowUp() {
+            drawLine(color, Offset(19f * u, 20f * u), Offset(19f * u, 4f * u), strokeWidth = stroke, cap = StrokeCap.Round)
+            val head = Path().apply {
+                moveTo(15.5f * u, 7.5f * u)
+                lineTo(19f * u, 4f * u)
+                lineTo(22.5f * u, 7.5f * u)
+            }
+            drawPath(head, color = color, style = strokeStyle)
+        }
+
+        fun drawArrowDown() {
+            drawLine(color, Offset(19f * u, 4f * u), Offset(19f * u, 20f * u), strokeWidth = stroke, cap = StrokeCap.Round)
+            val head = Path().apply {
+                moveTo(15.5f * u, 16.5f * u)
+                lineTo(19f * u, 20f * u)
+                lineTo(22.5f * u, 16.5f * u)
+            }
+            drawPath(head, color = color, style = strokeStyle)
+        }
+
+        fun drawClockLeft() {
+            val center = Offset(7.5f * u, 12f * u)
+            val radius = 5.5f * u
+            drawCircle(color = tintFill, radius = radius, center = center)
+            drawCircle(color = color, radius = radius, center = center, style = strokeStyle)
+            val hands = Path().apply {
+                moveTo(7.5f * u, 8.5f * u)
+                lineTo(7.5f * u, 12f * u)
+                lineTo(10f * u, 13.5f * u)
+            }
+            drawPath(hands, color = color, style = strokeStyle)
+        }
+
+        fun drawSizeBarsLeft() {
+            drawLine(color, Offset(3f * u, 19f * u), Offset(3f * u, 15f * u), strokeWidth = stroke, cap = StrokeCap.Round)
+            drawLine(color, Offset(7.5f * u, 19f * u), Offset(7.5f * u, 10f * u), strokeWidth = stroke, cap = StrokeCap.Round)
+            drawLine(color, Offset(12f * u, 19f * u), Offset(12f * u, 5f * u), strokeWidth = stroke, cap = StrokeCap.Round)
+        }
 
         when (order) {
             EntrySortOrder.NewestFirst -> {
-                // 左侧精简表盘 + 指针
-                val cx = w * 0.40f
-                val cy = h * 0.54f
-                val r = w * 0.30f
-                drawCircle(color = color, radius = r, center = Offset(cx, cy), style = strokeStyle)
-                drawLine(color, Offset(cx, cy), Offset(cx, cy - r * 0.55f), strokeWidth = stroke, cap = StrokeCap.Round)
-                drawLine(color, Offset(cx, cy), Offset(cx + r * 0.45f, cy + r * 0.18f), strokeWidth = stroke, cap = StrokeCap.Round)
-                // 右侧向上箭头（最新置顶）
-                val ax = w * 0.84f
-                drawLine(color, Offset(ax, h * 0.78f), Offset(ax, h * 0.22f), strokeWidth = stroke, cap = StrokeCap.Round)
-                val arrow = Path().apply {
-                    moveTo(ax - w * 0.12f, h * 0.36f)
-                    lineTo(ax, h * 0.20f)
-                    lineTo(ax + w * 0.12f, h * 0.36f)
-                }
-                drawPath(arrow, color = color, style = strokeStyle)
+                drawClockLeft()
+                drawArrowDown()
             }
 
             EntrySortOrder.OldestFirst -> {
-                // 历史回溯圆弧 + 逆时针箭头 + 时钟指针
-                val arcSize = Size(w * 0.68f, h * 0.68f)
-                val topLeft = Offset(w * 0.20f, h * 0.16f)
-                drawArc(
-                    color = color,
-                    startAngle = -145f,
-                    sweepAngle = 290f,
-                    useCenter = false,
-                    topLeft = topLeft,
-                    size = arcSize,
-                    style = strokeStyle,
-                )
-                val rewindHead = Path().apply {
-                    moveTo(w * 0.14f, h * 0.20f)
-                    lineTo(w * 0.22f, h * 0.38f)
-                    lineTo(w * 0.38f, h * 0.29f)
-                }
-                drawPath(rewindHead, color = color, style = strokeStyle)
-                val cx = w * 0.54f
-                val cy = h * 0.50f
-                drawLine(color, Offset(cx, cy), Offset(cx, h * 0.32f), strokeWidth = stroke, cap = StrokeCap.Round)
-                drawLine(color, Offset(cx, cy), Offset(w * 0.67f, h * 0.58f), strokeWidth = stroke, cap = StrokeCap.Round)
+                drawClockLeft()
+                drawArrowUp()
             }
 
             EntrySortOrder.NameAsc -> {
-                // 左侧字母 A + 右侧向下箭头（A → Z）
                 val letterA = Path().apply {
-                    moveTo(w * 0.14f, h * 0.78f)
-                    lineTo(w * 0.34f, h * 0.22f)
-                    lineTo(w * 0.54f, h * 0.78f)
+                    moveTo(2f * u, 19f * u)
+                    lineTo(7.5f * u, 5f * u)
+                    lineTo(13f * u, 19f * u)
                 }
                 drawPath(letterA, color = color, style = strokeStyle)
-                drawLine(color, Offset(w * 0.21f, h * 0.60f), Offset(w * 0.47f, h * 0.60f), strokeWidth = stroke, cap = StrokeCap.Round)
-                val ax = w * 0.80f
-                drawLine(color, Offset(ax, h * 0.22f), Offset(ax, h * 0.78f), strokeWidth = stroke, cap = StrokeCap.Round)
-                val arrow = Path().apply {
-                    moveTo(ax - w * 0.12f, h * 0.64f)
-                    lineTo(ax, h * 0.80f)
-                    lineTo(ax + w * 0.12f, h * 0.64f)
-                }
-                drawPath(arrow, color = color, style = strokeStyle)
+                drawLine(color, Offset(4f * u, 14f * u), Offset(11f * u, 14f * u), strokeWidth = stroke, cap = StrokeCap.Round)
+                drawArrowUp()
             }
 
             EntrySortOrder.NameDesc -> {
-                // 左侧字母 Z + 右侧向下箭头（Z → A）
                 val letterZ = Path().apply {
-                    moveTo(w * 0.16f, h * 0.24f)
-                    lineTo(w * 0.52f, h * 0.24f)
-                    lineTo(w * 0.16f, h * 0.76f)
-                    lineTo(w * 0.52f, h * 0.76f)
+                    moveTo(2f * u, 5f * u)
+                    lineTo(13f * u, 5f * u)
+                    lineTo(2f * u, 19f * u)
+                    lineTo(13f * u, 19f * u)
                 }
                 drawPath(letterZ, color = color, style = strokeStyle)
-                val ax = w * 0.80f
-                drawLine(color, Offset(ax, h * 0.22f), Offset(ax, h * 0.78f), strokeWidth = stroke, cap = StrokeCap.Round)
-                val arrow = Path().apply {
-                    moveTo(ax - w * 0.12f, h * 0.64f)
-                    lineTo(ax, h * 0.80f)
-                    lineTo(ax + w * 0.12f, h * 0.64f)
-                }
-                drawPath(arrow, color = color, style = strokeStyle)
+                drawArrowDown()
             }
 
             EntrySortOrder.SizeDesc -> {
-                // 从大到小：上长下短三道横条 + 右侧 ↓
-                drawLine(color, Offset(w * 0.12f, h * 0.26f), Offset(w * 0.62f, h * 0.26f), strokeWidth = stroke, cap = StrokeCap.Round)
-                drawLine(color, Offset(w * 0.12f, h * 0.50f), Offset(w * 0.46f, h * 0.50f), strokeWidth = stroke, cap = StrokeCap.Round)
-                drawLine(color, Offset(w * 0.12f, h * 0.74f), Offset(w * 0.30f, h * 0.74f), strokeWidth = stroke, cap = StrokeCap.Round)
-                val ax = w * 0.82f
-                drawLine(color, Offset(ax, h * 0.22f), Offset(ax, h * 0.78f), strokeWidth = stroke, cap = StrokeCap.Round)
-                val arrow = Path().apply {
-                    moveTo(ax - w * 0.11f, h * 0.64f)
-                    lineTo(ax, h * 0.80f)
-                    lineTo(ax + w * 0.11f, h * 0.64f)
-                }
-                drawPath(arrow, color = color, style = strokeStyle)
+                drawSizeBarsLeft()
+                drawArrowDown()
             }
 
             EntrySortOrder.SizeAsc -> {
-                // 从小到大：上短下长三道横条 + 右侧 ↑
-                drawLine(color, Offset(w * 0.12f, h * 0.26f), Offset(w * 0.30f, h * 0.26f), strokeWidth = stroke, cap = StrokeCap.Round)
-                drawLine(color, Offset(w * 0.12f, h * 0.50f), Offset(w * 0.46f, h * 0.50f), strokeWidth = stroke, cap = StrokeCap.Round)
-                drawLine(color, Offset(w * 0.12f, h * 0.74f), Offset(w * 0.62f, h * 0.74f), strokeWidth = stroke, cap = StrokeCap.Round)
-                val ax = w * 0.82f
-                drawLine(color, Offset(ax, h * 0.78f), Offset(ax, h * 0.22f), strokeWidth = stroke, cap = StrokeCap.Round)
-                val arrow = Path().apply {
-                    moveTo(ax - w * 0.11f, h * 0.36f)
-                    lineTo(ax, h * 0.20f)
-                    lineTo(ax + w * 0.11f, h * 0.36f)
-                }
-                drawPath(arrow, color = color, style = strokeStyle)
+                drawSizeBarsLeft()
+                drawArrowUp()
             }
         }
     }
 }
 
 /**
- * 筛选模式 7 个选项的专属矢量图标：
+ * 筛选模式 7 个选项的专属矢量图标（按 feedback/Termux-X-SVG-Icons/filter/ 24×24 几何规范重绘，融入轻双色层次）：
  * - 全部：2×2 圆角四宫格
- * - 图片：相框 + 山峰 + 日点
+ * - 图片：圆角相框 + 日点 + 山脉
  * - 视频：圆角画框 + 播放三角
- * - 音频：双连音符
- * - 文档：折角纸张 + 文本行
- * - 压缩包：封盒 + 拉链齿线
+ * - 音频：双连梁音符 + 椭圆符头
+ * - 文档：折角文档 + 双文本行
+ * - 压缩包：折角封档 + 交错拉链齿 + 拉链头
  * - 其他：圆角方框 + 三点省略
  */
 @Composable
@@ -848,122 +813,144 @@ private fun FileTypeFilterOptionIcon(
     modifier: Modifier = Modifier,
 ) {
     Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val stroke = 1.45.dp.toPx()
+        val u = size.minDimension / 24f
+        val stroke = 1.85f * u
         val strokeStyle = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val tintFill = color.copy(alpha = 0.13f)
+
+        fun buildFoldedPagePath(left: Float, right: Float, foldX: Float): Path {
+            val top = 2.5f * u
+            val bottom = 21.5f * u
+            val foldY = 7.5f * u
+            val r = 1.5f * u
+            return Path().apply {
+                moveTo(left + r, top)
+                lineTo(foldX, top)
+                lineTo(right, foldY)
+                lineTo(right, bottom - r)
+                quadraticTo(right, bottom, right - r, bottom)
+                lineTo(left + r, bottom)
+                quadraticTo(left, bottom, left, bottom - r)
+                lineTo(left, top + r)
+                quadraticTo(left, top, left + r, top)
+                close()
+            }
+        }
 
         when (filter) {
             FileTypeFilter.All -> {
-                val boxSize = Size(w * 0.31f, h * 0.31f)
-                val cr = CornerRadius(w * 0.08f, w * 0.08f)
-                drawRoundRect(color, Offset(w * 0.14f, h * 0.14f), boxSize, cr, style = strokeStyle)
-                drawRoundRect(color, Offset(w * 0.55f, h * 0.14f), boxSize, cr, style = strokeStyle)
-                drawRoundRect(color, Offset(w * 0.14f, h * 0.55f), boxSize, cr, style = strokeStyle)
-                drawRoundRect(color, Offset(w * 0.55f, h * 0.55f), boxSize, cr, style = strokeStyle)
+                val boxSize = Size(7f * u, 7f * u)
+                val cr = CornerRadius(1.5f * u, 1.5f * u)
+                val positions = listOf(
+                    Offset(3f * u, 3f * u),
+                    Offset(14f * u, 3f * u),
+                    Offset(3f * u, 14f * u),
+                    Offset(14f * u, 14f * u),
+                )
+                for (pos in positions) {
+                    drawRoundRect(tintFill, pos, boxSize, cr)
+                    drawRoundRect(color, pos, boxSize, cr, style = strokeStyle)
+                }
             }
 
             FileTypeFilter.Image -> {
-                drawRoundRect(
-                    color = color,
-                    topLeft = Offset(w * 0.12f, h * 0.16f),
-                    size = Size(w * 0.76f, h * 0.68f),
-                    cornerRadius = CornerRadius(w * 0.13f, w * 0.13f),
-                    style = strokeStyle,
-                )
-                drawCircle(color = color, radius = w * 0.07f, center = Offset(w * 0.33f, h * 0.36f))
+                val tl = Offset(3f * u, 3f * u)
+                val sz = Size(18f * u, 18f * u)
+                val cr = CornerRadius(3f * u, 3f * u)
+                drawRoundRect(tintFill, tl, sz, cr)
+                drawRoundRect(color, tl, sz, cr, style = strokeStyle)
+                drawCircle(color = color, radius = 1.5f * u, center = Offset(8.5f * u, 8.5f * u), style = strokeStyle)
                 val mountain = Path().apply {
-                    moveTo(w * 0.16f, h * 0.74f)
-                    lineTo(w * 0.44f, h * 0.48f)
-                    lineTo(w * 0.60f, h * 0.64f)
-                    lineTo(w * 0.72f, h * 0.53f)
-                    lineTo(w * 0.85f, h * 0.72f)
+                    moveTo(3.4f * u, 17f * u)
+                    lineTo(8f * u, 12f * u)
+                    lineTo(12f * u, 16f * u)
+                    lineTo(15f * u, 13f * u)
+                    lineTo(20.1f * u, 18.1f * u)
                 }
                 drawPath(mountain, color = color, style = strokeStyle)
             }
 
             FileTypeFilter.Video -> {
-                drawRoundRect(
-                    color = color,
-                    topLeft = Offset(w * 0.12f, h * 0.18f),
-                    size = Size(w * 0.76f, h * 0.64f),
-                    cornerRadius = CornerRadius(w * 0.14f, w * 0.14f),
-                    style = strokeStyle,
-                )
+                val tl = Offset(3f * u, 4f * u)
+                val sz = Size(18f * u, 16f * u)
+                val cr = CornerRadius(3f * u, 3f * u)
+                drawRoundRect(tintFill, tl, sz, cr)
+                drawRoundRect(color, tl, sz, cr, style = strokeStyle)
                 val play = Path().apply {
-                    moveTo(w * 0.43f, h * 0.36f)
-                    lineTo(w * 0.66f, h * 0.50f)
-                    lineTo(w * 0.43f, h * 0.64f)
+                    moveTo(10f * u, 8f * u)
+                    lineTo(16f * u, 12f * u)
+                    lineTo(10f * u, 16f * u)
                     close()
                 }
+                drawPath(play, color = color.copy(alpha = 0.22f))
                 drawPath(play, color = color, style = strokeStyle)
             }
 
             FileTypeFilter.Audio -> {
-                val notePath = Path().apply {
-                    moveTo(w * 0.38f, h * 0.72f)
-                    lineTo(w * 0.38f, h * 0.25f)
-                    lineTo(w * 0.80f, h * 0.16f)
-                    lineTo(w * 0.80f, h * 0.64f)
+                val stemBeam = Path().apply {
+                    moveTo(9f * u, 18f * u)
+                    lineTo(9f * u, 5f * u)
+                    lineTo(20f * u, 2f * u)
+                    lineTo(20f * u, 15f * u)
                 }
-                drawPath(notePath, color = color, style = strokeStyle)
-                drawCircle(color = color, radius = w * 0.11f, center = Offset(w * 0.29f, h * 0.74f), style = strokeStyle)
-                drawCircle(color = color, radius = w * 0.11f, center = Offset(w * 0.71f, h * 0.66f), style = strokeStyle)
+                drawPath(stemBeam, color = color, style = strokeStyle)
+                drawLine(color, Offset(9f * u, 9f * u), Offset(20f * u, 6f * u), strokeWidth = stroke, cap = StrokeCap.Round)
+                val head1Tl = Offset(2f * u, 15.5f * u)
+                val head2Tl = Offset(13f * u, 12.5f * u)
+                val headSize = Size(7f * u, 5f * u)
+                drawOval(color = color.copy(alpha = 0.18f), topLeft = head1Tl, size = headSize)
+                drawOval(color = color, topLeft = head1Tl, size = headSize, style = strokeStyle)
+                drawOval(color = color.copy(alpha = 0.18f), topLeft = head2Tl, size = headSize)
+                drawOval(color = color, topLeft = head2Tl, size = headSize, style = strokeStyle)
             }
 
             FileTypeFilter.Document -> {
-                val doc = Path().apply {
-                    moveTo(w * 0.22f, h * 0.14f)
-                    lineTo(w * 0.58f, h * 0.14f)
-                    lineTo(w * 0.78f, h * 0.34f)
-                    lineTo(w * 0.78f, h * 0.86f)
-                    lineTo(w * 0.22f, h * 0.86f)
-                    close()
-                }
+                val doc = buildFoldedPagePath(left = 5f * u, right = 19f * u, foldX = 14f * u)
+                drawPath(doc, color = tintFill)
                 drawPath(doc, color = color, style = strokeStyle)
                 val fold = Path().apply {
-                    moveTo(w * 0.56f, h * 0.14f)
-                    lineTo(w * 0.56f, h * 0.35f)
-                    lineTo(w * 0.78f, h * 0.35f)
+                    moveTo(14f * u, 2.5f * u)
+                    lineTo(14f * u, 7.5f * u)
+                    lineTo(19f * u, 7.5f * u)
                 }
                 drawPath(fold, color = color, style = strokeStyle)
-                drawLine(color, Offset(w * 0.34f, h * 0.54f), Offset(w * 0.66f, h * 0.54f), strokeWidth = stroke, cap = StrokeCap.Round)
-                drawLine(color, Offset(w * 0.34f, h * 0.70f), Offset(w * 0.58f, h * 0.70f), strokeWidth = stroke, cap = StrokeCap.Round)
+                drawLine(color, Offset(8f * u, 12f * u), Offset(16f * u, 12f * u), strokeWidth = stroke, cap = StrokeCap.Round)
+                drawLine(color, Offset(8f * u, 16f * u), Offset(16f * u, 16f * u), strokeWidth = stroke, cap = StrokeCap.Round)
             }
 
             FileTypeFilter.Archive -> {
-                drawRoundRect(
-                    color = color,
-                    topLeft = Offset(w * 0.16f, h * 0.14f),
-                    size = Size(w * 0.68f, h * 0.72f),
-                    cornerRadius = CornerRadius(w * 0.12f, w * 0.12f),
-                    style = strokeStyle,
-                )
-                // 中轴拉链齿纹
-                drawLine(color, Offset(w * 0.50f, h * 0.16f), Offset(w * 0.50f, h * 0.56f), strokeWidth = stroke, cap = StrokeCap.Round)
-                drawLine(color, Offset(w * 0.42f, h * 0.29f), Offset(w * 0.50f, h * 0.29f), strokeWidth = stroke, cap = StrokeCap.Round)
-                drawLine(color, Offset(w * 0.50f, h * 0.41f), Offset(w * 0.58f, h * 0.41f), strokeWidth = stroke, cap = StrokeCap.Round)
-                drawRoundRect(
-                    color = color,
-                    topLeft = Offset(w * 0.40f, h * 0.57f),
-                    size = Size(w * 0.20f, h * 0.16f),
-                    cornerRadius = CornerRadius(w * 0.05f, w * 0.05f),
-                    style = strokeStyle,
-                )
+                val page = buildFoldedPagePath(left = 4f * u, right = 20f * u, foldX = 15f * u)
+                drawPath(page, color = tintFill)
+                drawPath(page, color = color, style = strokeStyle)
+                val fold = Path().apply {
+                    moveTo(15f * u, 2.5f * u)
+                    lineTo(15f * u, 7.5f * u)
+                    lineTo(20f * u, 7.5f * u)
+                }
+                drawPath(fold, color = color, style = strokeStyle)
+                // 交错拉链齿纹（严格按 filter_archive.svg 布局）
+                drawLine(color, Offset(11f * u, 3.3f * u), Offset(12.5f * u, 3.3f * u), strokeWidth = stroke, cap = StrokeCap.Round)
+                drawLine(color, Offset(9.5f * u, 5.7f * u), Offset(11f * u, 5.7f * u), strokeWidth = stroke, cap = StrokeCap.Round)
+                drawLine(color, Offset(11f * u, 8.1f * u), Offset(12.5f * u, 8.1f * u), strokeWidth = stroke, cap = StrokeCap.Round)
+                drawLine(color, Offset(9.5f * u, 10.5f * u), Offset(11f * u, 10.5f * u), strokeWidth = stroke, cap = StrokeCap.Round)
+                drawLine(color, Offset(11f * u, 12.9f * u), Offset(12.5f * u, 12.9f * u), strokeWidth = stroke, cap = StrokeCap.Round)
+                val pullTl = Offset(9.5f * u, 15f * u)
+                val pullSz = Size(4.5f * u, 4f * u)
+                val pullCr = CornerRadius(1f * u, 1f * u)
+                drawRoundRect(color.copy(alpha = 0.22f), pullTl, pullSz, pullCr)
+                drawRoundRect(color, pullTl, pullSz, pullCr, style = strokeStyle)
             }
 
             FileTypeFilter.Other -> {
-                drawRoundRect(
-                    color = color,
-                    topLeft = Offset(w * 0.14f, h * 0.16f),
-                    size = Size(w * 0.72f, h * 0.68f),
-                    cornerRadius = CornerRadius(w * 0.14f, w * 0.14f),
-                    style = strokeStyle,
-                )
-                val dotR = w * 0.055f
-                drawCircle(color = color, radius = dotR, center = Offset(w * 0.32f, h * 0.50f))
-                drawCircle(color = color, radius = dotR, center = Offset(w * 0.50f, h * 0.50f))
-                drawCircle(color = color, radius = dotR, center = Offset(w * 0.68f, h * 0.50f))
+                val tl = Offset(3f * u, 3f * u)
+                val sz = Size(18f * u, 18f * u)
+                val cr = CornerRadius(4f * u, 4f * u)
+                drawRoundRect(tintFill, tl, sz, cr)
+                drawRoundRect(color, tl, sz, cr, style = strokeStyle)
+                val dotR = 1.3f * u
+                drawCircle(color = color, radius = dotR, center = Offset(8f * u, 12f * u))
+                drawCircle(color = color, radius = dotR, center = Offset(12f * u, 12f * u))
+                drawCircle(color = color, radius = dotR, center = Offset(16f * u, 12f * u))
             }
         }
     }
@@ -1094,7 +1081,7 @@ fun EntrySortDropdownButton(
                                     SortOrderOptionIcon(
                                         order = option,
                                         color = optionIconTint,
-                                        modifier = Modifier.size(15.dp),
+                                        modifier = Modifier.size(18.dp),
                                     )
                                     Text(
                                         text = option.label,

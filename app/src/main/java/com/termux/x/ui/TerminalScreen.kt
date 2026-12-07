@@ -81,6 +81,7 @@ import com.termux.x.ui.components.VirtualKeyboardBar
 import com.termux.x.ui.editor.CodeEditorOverlay
 import com.termux.x.ui.editor.EditorLiveSettingsSheet
 import com.termux.x.ui.model.DirectoryPickerPurpose
+import com.termux.x.ui.model.EditExtensionFilter
 import com.termux.x.ui.model.FileEntryType
 import com.termux.x.ui.model.FileNode
 import com.termux.x.ui.model.FileOperation
@@ -262,6 +263,7 @@ fun TerminalScreen() {
     var projectSortOrder by remember(context) { mutableStateOf(FileToolSortPrefs.loadProjectSort(context)) }
     var directoryTypeFilter by remember { mutableStateOf(FileTypeFilter.All) }
     var projectTypeFilter by remember { mutableStateOf(FileTypeFilter.All) }
+    var editExtensionFilter by remember { mutableStateOf(EditExtensionFilter.All) }
     var fileSelectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var createFileModalProjectOnly by remember { mutableStateOf<Boolean?>(null) }
 
@@ -869,6 +871,7 @@ fun TerminalScreen() {
                 } else {
                     NotesToolScreen(
                         storeState = notesState,
+                        extensionFilter = editExtensionFilter,
                         selectedNoteIds = selectedNoteIds,
                         onSelectedNoteIdsChange = { selectedNoteIds = it },
                         onSelectSubTool = { subTool ->
@@ -881,6 +884,11 @@ fun TerminalScreen() {
                         onChangeSortOrder = { newOrder ->
                             notesState = notesState.copy(sortOrder = newOrder)
                         },
+                        onChangeExtensionFilter = { newFilter ->
+                            editExtensionFilter = newFilter
+                            selectedNoteIds = emptySet()
+                        },
+                        onRequestShowImeWindowMode = setImeAllowShow,
                         onOpenNote = { note ->
                             activeEditorTarget = ActiveEditorTarget.NoteDoc(note)
                         },
@@ -1406,7 +1414,7 @@ fun TerminalScreen() {
                         selectedGroupId = nextSelected,
                     )
                     selectedNoteIds = emptySet()
-                    showFileToast(if (deleteNotes) "已删除分组及便签" else "已删除分组，便签已保留")
+                    showFileToast(if (deleteNotes) "已删除分组及文档" else "已删除分组，文档已保留")
                 },
                 onRequestShowImeWindowMode = setImeAllowShow,
                 onLockImeHidden = setImeLockedHidden,
@@ -1414,12 +1422,15 @@ fun TerminalScreen() {
             )
         }
 
-        // 顶层：目录与便签文本编辑器共用设置面板（与编辑器右上角设置完全一致）
+        // 顶层：目录/项目与编辑页共用文本编辑器设置面板（支持下拉关闭，点击「保存」落盘生效）
         if (showNotesSortSheet) {
             EditorLiveSettingsSheet(
                 prefs = notesState.editorPrefs,
                 onUpdate = { prefs ->
-                    notesState = notesState.copy(editorPrefs = prefs)
+                    val updated = notesState.copy(editorPrefs = prefs)
+                    notesState = updated
+                    NotesLocalStorage.save(context, updated)
+                    showFileToast("已保存编辑器设置")
                 },
                 onDismiss = { showNotesSortSheet = false },
             )
@@ -1507,7 +1518,7 @@ fun TerminalScreen() {
                     )
                     selectedNoteIds = emptySet()
                     movingNotesTarget = null
-                    showFileToast("已移动 ${activeMoveNotes.size} 篇便签")
+                    showFileToast("已移动 ${activeMoveNotes.size} 项文档")
                 },
                 onDismiss = { movingNotesTarget = null },
             )
@@ -1526,7 +1537,7 @@ fun TerminalScreen() {
                     )
                     selectedNoteIds = emptySet()
                     deletingNotesTarget = null
-                    showFileToast("已删除 ${activeDeleteNotes.size} 篇便签")
+                    showFileToast("已删除 ${activeDeleteNotes.size} 项文档")
                 },
             )
         }
@@ -1575,7 +1586,7 @@ fun TerminalScreen() {
                         result
                             .onSuccess { count ->
                                 selectedNoteIds = emptySet()
-                                showFileToast("已导出 $count 篇便签")
+                                showFileToast("已导出 $count 项文档")
                             }
                             .onFailure { err ->
                                 showFileToast(err.message ?: "导出失败", isError = true)
