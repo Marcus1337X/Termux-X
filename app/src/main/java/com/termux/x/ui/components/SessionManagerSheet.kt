@@ -777,7 +777,7 @@ private fun RenameSessionModal(
         handleBack = false,
         onBeforeDismiss = ::hideIme,
     ) { requestDismiss ->
-        SheetTitleHeader(title = "命名会话")
+        SheetTitleHeader(title = "命名")
 
         Spacer(modifier = Modifier.height(14.dp))
 
@@ -855,9 +855,9 @@ private fun RenameSessionModal(
         Spacer(modifier = Modifier.height(8.dp))
 
         Text(
-            text = "导航栏最多显示 4 个字符，超出将以省略号显示",
+            text = "导航最多可见 4 个字符，超出将以省略号显示。",
             style = TextStyle(
-                color = if (isOverLimit) UnifiedSheetTokens.DangerAccent else LeafGreenDarkColors.TextSecondary,
+                color = LeafGreenDarkColors.TextSecondary,
                 fontFamily = FontFamily.Monospace,
                 fontSize = 11.5.sp,
                 platformStyle = PlatformTextStyle(includeFontPadding = false),

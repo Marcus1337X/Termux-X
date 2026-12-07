@@ -11,11 +11,12 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.dp
 
-private fun Color.lighten(fraction: Float): Color = lerp(this, Color.White, fraction.coerceIn(0f, 1f))
-private fun Color.darken(fraction: Float): Color = lerp(this, Color.Black, fraction.coerceIn(0f, 1f))
+internal fun Color.lighten(fraction: Float): Color = lerp(this, Color.White, fraction.coerceIn(0f, 1f))
+internal fun Color.darken(fraction: Float): Color = lerp(this, Color.Black, fraction.coerceIn(0f, 1f))
 
 /**
  * 双层立体文件夹图标（macOS / iOS Files 质感）：
@@ -461,6 +462,40 @@ fun OpCompressIcon(color: Color, modifier: Modifier = Modifier) {
 }
 
 @Composable
+fun OpExtractIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val strokePx = 1.6.dp.toPx()
+        val w = size.width
+        val h = size.height
+        val cr = CornerRadius(w * 0.14f, w * 0.14f)
+        // 下半部压缩包底座（与 OpCompressIcon 视觉语言一致）
+        drawRoundRect(
+            color = color.copy(alpha = 0.18f),
+            topLeft = Offset(w * 0.14f, h * 0.42f),
+            size = Size(w * 0.72f, h * 0.44f),
+            cornerRadius = cr,
+        )
+        val trayPath = Path().apply {
+            moveTo(w * 0.14f, h * 0.46f)
+            lineTo(w * 0.14f, h * 0.74f)
+            quadraticTo(w * 0.14f, h * 0.86f, w * 0.26f, h * 0.86f)
+            lineTo(w * 0.74f, h * 0.86f)
+            quadraticTo(w * 0.86f, h * 0.86f, w * 0.86f, h * 0.74f)
+            lineTo(w * 0.86f, h * 0.46f)
+        }
+        drawPath(trayPath, color, style = Stroke(strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        // 向上解压出包箭头
+        drawLine(color, Offset(w * 0.50f, h * 0.64f), Offset(w * 0.50f, h * 0.16f), strokePx, StrokeCap.Round)
+        val arrowHead = Path().apply {
+            moveTo(w * 0.32f, h * 0.34f)
+            lineTo(w * 0.50f, h * 0.16f)
+            lineTo(w * 0.68f, h * 0.34f)
+        }
+        drawPath(arrowHead, color, style = Stroke(strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+}
+
+@Composable
 fun OpPathLinkIcon(color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
         val strokePx = 1.7.dp.toPx()
@@ -590,34 +625,62 @@ fun OpDeleteTrashIcon(color: Color, modifier: Modifier = Modifier) {
     }
 }
 
+/**
+ * 编辑器设置入口精密 8 齿实面双色齿轮图标（iOS/macOS SF Symbols gearshape.fill 质感，
+ * 与 FileFolderIcon / FileFilterIcon 圆润实面 + 双色立体层次完全统一）：
+ * 8 枚圆角梯形精加工轮齿 + 实心齿盘 + 顶部柔光高光弧 + 深色内凹轴环 + #1A1B26 居中轴孔。
+ */
 @Composable
 fun EditorGearIcon(color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
-        val stroke = 1.6.dp.toPx()
-        val cx = size.width * 0.5f
-        val cy = size.height * 0.5f
-        val innerR = size.minDimension * 0.19f
-        val outerR = size.minDimension * 0.34f
-        val toothOuter = size.minDimension * 0.45f
-        drawCircle(color = color, radius = innerR, center = Offset(cx, cy), style = Stroke(stroke))
-        drawCircle(color = color, radius = outerR, center = Offset(cx, cy), style = Stroke(stroke))
-        for (i in 0 until 6) {
-            val angle = Math.toRadians(i * 60.0)
-            val cos = kotlin.math.cos(angle).toFloat()
-            val sin = kotlin.math.sin(angle).toFloat()
-            drawLine(
-                color = color,
-                start = Offset(cx + outerR * cos, cy + outerR * sin),
-                end = Offset(cx + toothOuter * cos, cy + toothOuter * sin),
-                strokeWidth = stroke,
-                cap = StrokeCap.Round,
-            )
+        val u = size.minDimension / 24f
+        val cx = 12f * u
+        val cy = 12f * u
+        val pivot = Offset(cx, cy)
+        val cutoutInk = Color(0xFF1A1B26)
+
+        // 单枚圆角梯形轮齿几何路径（旋转 8 次无缝拼合）
+        val toothPath = Path().apply {
+            moveTo(9.65f * u, 6.2f * u)
+            lineTo(10.22f * u, 2.35f * u)
+            quadraticTo(10.35f * u, 1.55f * u, 11.15f * u, 1.55f * u)
+            lineTo(12.85f * u, 1.55f * u)
+            quadraticTo(13.65f * u, 1.55f * u, 13.78f * u, 2.35f * u)
+            lineTo(14.35f * u, 6.2f * u)
+            close()
         }
+
+        for (i in 0 until 8) {
+            rotate(degrees = i * 45f, pivot = pivot) {
+                drawPath(path = toothPath, color = color)
+            }
+        }
+
+        // 主齿盘实面
+        drawCircle(color = color, radius = 7.75f * u, center = pivot)
+
+        // 顶部柔和金属高光弧
+        drawArc(
+            color = Color.White.copy(alpha = 0.24f),
+            startAngle = -142f,
+            sweepAngle = 104f,
+            useCenter = false,
+            topLeft = Offset(5.15f * u, 5.15f * u),
+            size = Size(13.7f * u, 13.7f * u),
+            style = Stroke(width = 0.95f * u, cap = StrokeCap.Round),
+        )
+
+        // 内凹双色机械轴环
+        drawCircle(color = color.darken(0.24f), radius = 5.45f * u, center = pivot)
+
+        // 居中深色反白轴孔
+        drawCircle(color = cutoutInk, radius = 3.45f * u, center = pivot)
     }
 }
 
 /**
- * 「编辑」工具专属双色立体图标（24×24 几何规范：柔面编辑画板 + 文本行 + 右下斜笔尖）。
+ * 「编辑」工具专属双色实面立体斜笔 + 书写基线图标（与 FileFolderIcon 视觉分量和立体质感 100% 统一）：
+ * 45° 对称雕刻铅笔（深色圆润笔帽 + 负空间项圈 + 双切面立体笔杆 + 浅色木锥与深色笔尖）+ 底部圆角书写基线。
  */
 @Composable
 fun EditToolIcon(
@@ -626,51 +689,77 @@ fun EditToolIcon(
 ) {
     Canvas(modifier = modifier) {
         val u = size.minDimension / 24f
-        val stroke = 1.85f * u
-        val strokeStyle = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val pivot = Offset(11.4f * u, 11.4f * u)
+        val capColor = color.darken(0.24f)
+        val barrelLight = color.lighten(0.14f)
+        val barrelMain = color
+        val coneColor = color.lighten(0.26f)
+        val tipColor = color.darken(0.30f)
 
-        // 左侧编辑文档纸面（留出右上/右下空间给笔尖）
-        val boardFill = Path().apply {
-            moveTo(5.5f * u, 3.5f * u)
-            lineTo(13.5f * u, 3.5f * u)
-            lineTo(18.5f * u, 13.5f * u)
-            lineTo(18.5f * u, 18.5f * u)
-            quadraticTo(18.5f * u, 20.5f * u, 16.5f * u, 20.5f * u)
-            lineTo(5.5f * u, 20.5f * u)
-            quadraticTo(3.5f * u, 20.5f * u, 3.5f * u, 18.5f * u)
-            lineTo(3.5f * u, 5.5f * u)
-            quadraticTo(3.5f * u, 3.5f * u, 5.5f * u, 3.5f * u)
-            close()
+        rotate(degrees = 45f, pivot = pivot) {
+            val left = 8.7f * u
+            val mid = 11.4f * u
+            val right = 14.1f * u
+
+            // 1. 圆润顶帽（深色双层对比）
+            val capPath = Path().apply {
+                moveTo(left, 5.5f * u)
+                lineTo(left, 3.5f * u)
+                quadraticTo(left, 1.9f * u, left + 1.6f * u, 1.9f * u)
+                lineTo(right - 1.6f * u, 1.9f * u)
+                quadraticTo(right, 1.9f * u, right, 3.5f * u)
+                lineTo(right, 5.5f * u)
+                close()
+            }
+            drawPath(path = capPath, color = capColor)
+
+            // 2. 双切面立体笔杆（左侧受光提亮 + 右侧主色 + 柔光高光线）
+            val bodyTop = 6.9f * u
+            val bodyBottom = 16.4f * u
+            drawRect(
+                color = barrelLight,
+                topLeft = Offset(left, bodyTop),
+                size = Size(mid - left, bodyBottom - bodyTop),
+            )
+            drawRect(
+                color = barrelMain,
+                topLeft = Offset(mid, bodyTop),
+                size = Size(right - mid, bodyBottom - bodyTop),
+            )
+            drawLine(
+                color = Color.White.copy(alpha = 0.28f),
+                start = Offset(9.85f * u, bodyTop + 0.7f * u),
+                end = Offset(9.85f * u, bodyBottom - 0.7f * u),
+                strokeWidth = 0.8f * u,
+                cap = StrokeCap.Round,
+            )
+
+            // 3. 锥形笔头 + 精致笔尖
+            val conePath = Path().apply {
+                moveTo(left, bodyBottom)
+                lineTo(right, bodyBottom)
+                lineTo(mid + 0.35f * u, 21.1f * u)
+                quadraticTo(mid, 21.7f * u, mid - 0.35f * u, 21.1f * u)
+                close()
+            }
+            drawPath(path = conePath, color = coneColor)
+
+            val nibPath = Path().apply {
+                moveTo(10.15f * u, 19.15f * u)
+                lineTo(12.65f * u, 19.15f * u)
+                lineTo(mid + 0.35f * u, 21.1f * u)
+                quadraticTo(mid, 21.7f * u, mid - 0.35f * u, 21.1f * u)
+                close()
+            }
+            drawPath(path = nibPath, color = tipColor)
         }
-        drawPath(boardFill, color = color.copy(alpha = 0.14f))
 
-        // 文档外框开口弧线（右侧为斜笔让位）
-        val frame = Path().apply {
-            moveTo(13.5f * u, 3.5f * u)
-            lineTo(5.5f * u, 3.5f * u)
-            quadraticTo(3.5f * u, 3.5f * u, 3.5f * u, 5.5f * u)
-            lineTo(3.5f * u, 18.5f * u)
-            quadraticTo(3.5f * u, 20.5f * u, 5.5f * u, 20.5f * u)
-            lineTo(16.5f * u, 20.5f * u)
-            quadraticTo(18.5f * u, 20.5f * u, 18.5f * u, 18.5f * u)
-            lineTo(18.5f * u, 14.5f * u)
-        }
-        drawPath(frame, color = color, style = strokeStyle)
-
-        // 文档内精简代码行
-        drawLine(color, Offset(7f * u, 9.5f * u), Offset(10.5f * u, 9.5f * u), strokeWidth = stroke * 0.9f, cap = StrokeCap.Round)
-        drawLine(color, Offset(7f * u, 14.5f * u), Offset(10.5f * u, 14.5f * u), strokeWidth = stroke * 0.9f, cap = StrokeCap.Round)
-
-        // 右上至中部斜向精致钢笔/编辑笔
-        val pen = Path().apply {
-            moveTo(18.2f * u, 3.4f * u)
-            lineTo(20.6f * u, 5.8f * u)
-            lineTo(13.0f * u, 13.4f * u)
-            lineTo(9.8f * u, 14.2f * u)
-            lineTo(10.6f * u, 11.0f * u)
-            close()
-        }
-        drawPath(pen, color = color.copy(alpha = 0.24f))
-        drawPath(pen, color = color, style = strokeStyle)
+        // 右下圆角书写基线，与左侧文件夹底线形成稳固视觉锚点
+        drawRoundRect(
+            color = capColor,
+            topLeft = Offset(8.4f * u, 18.8f * u),
+            size = Size(12.0f * u, 2.2f * u),
+            cornerRadius = CornerRadius(1.1f * u, 1.1f * u),
+        )
     }
 }

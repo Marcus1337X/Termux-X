@@ -172,13 +172,14 @@ fun FileRenameDialog(
 
     val rawInput = fieldValue.text
     val unchanged = rawInput == node.name
-    val validationError = remember(rawInput, node.name, siblingNames) {
+    val validationError = remember(rawInput, node.name, node.isDirectory, siblingNames) {
         if (unchanged) {
             null
         } else {
             val baseErr = FileToolMockData.validateSingleEntryName(rawInput)
             when {
                 baseErr != null -> baseErr
+                !node.isDirectory && !FileToolMockData.hasValidFileExtension(rawInput) -> "名称必须带有后缀"
                 rawInput in siblingNames -> "名称已存在"
                 else -> null
             }
@@ -302,8 +303,21 @@ fun FileRenameDialog(
 fun FilePropertiesSheet(
     node: FileNode,
     absolutePath: String,
+    onCopyPath: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
+    val clipboardManager = LocalClipboardManager.current
+    var pathCopiedVersion by remember { mutableIntStateOf(0) }
+    var showCopiedHint by remember { mutableStateOf(false) }
+
+    LaunchedEffect(pathCopiedVersion) {
+        if (pathCopiedVersion > 0) {
+            showCopiedHint = true
+            delay(1500L)
+            showCopiedHint = false
+        }
+    }
+
     val unifiedHeight = rememberUnifiedSheetHeight()
     val density = LocalDensity.current
     val coroutineScope = rememberCoroutineScope()
@@ -495,18 +509,70 @@ fun FilePropertiesSheet(
                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                     ),
                 )
-                Spacer(modifier = Modifier.height(6.dp))
-                SelectionContainer {
-                    Text(
-                        text = absolutePath,
-                        style = TextStyle(
-                            color = LeafGreenDarkColors.TextPrimary,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 13.sp,
-                            lineHeight = 19.sp,
-                            platformStyle = PlatformTextStyle(includeFontPadding = false),
-                        ),
-                    )
+                Spacer(modifier = Modifier.height(8.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(UnifiedSheetTokens.CardShape)
+                        .background(UnifiedSheetTokens.InnerCardBg)
+                        .border(1.dp, UnifiedSheetTokens.SubtleBorder, UnifiedSheetTokens.CardShape)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                ) {
+                    SelectionContainer {
+                        Text(
+                            text = absolutePath,
+                            style = TextStyle(
+                                color = LeafGreenDarkColors.TextPrimary,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 13.sp,
+                                lineHeight = 19.sp,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            ),
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        val copyBtnShape = remember { RoundedCornerShape(9.dp) }
+                        val copyInteraction = remember { MutableInteractionSource() }
+                        val accent = if (showCopiedHint) {
+                            LeafGreenDarkColors.AccentGreen
+                        } else {
+                            LeafGreenDarkColors.AccentBlue
+                        }
+                        Row(
+                            modifier = Modifier
+                                .height(30.dp)
+                                .clip(copyBtnShape)
+                                .background(accent.copy(alpha = 0.14f))
+                                .border(0.85.dp, accent.copy(alpha = 0.65f), copyBtnShape)
+                                .clickable(copyInteraction, null) {
+                                    clipboardManager.setText(AnnotatedString(absolutePath))
+                                    pathCopiedVersion++
+                                    onCopyPath()
+                                }
+                                .padding(horizontal = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            OpCopyIcon(
+                                color = accent,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Text(
+                                text = if (showCopiedHint) "已复制" else "复制",
+                                style = TextStyle(
+                                    color = accent,
+                                    fontFamily = LeafGreenDarkColors.UiFontFamily,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                ),
+                            )
+                        }
+                    }
                 }
                 Spacer(modifier = Modifier.height(12.dp))
             }
@@ -789,7 +855,56 @@ fun FileCompressDialog(
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        // 入口一：保存至指定目录内
+        // 入口一（置顶常用）：保存至当前目录内
+        val currentInteraction = remember { MutableInteractionSource() }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .clip(UnifiedSheetTokens.CardShape)
+                .background(
+                    if (canSaveToCurrent) LeafGreenDarkColors.SurfaceContainer else UnifiedSheetTokens.DisabledBg,
+                )
+                .border(
+                    width = 1.dp,
+                    color = if (canSaveToCurrent) {
+                        LeafGreenDarkColors.PrimaryGreen
+                    } else {
+                        UnifiedSheetTokens.SubtleBorder
+                    },
+                    shape = UnifiedSheetTokens.CardShape,
+                )
+                .clickable(
+                    interactionSource = currentInteraction,
+                    indication = null,
+                    enabled = canSaveToCurrent,
+                ) {
+                    hideIme()
+                    onSaveInCurrentDirectory(finalZipName)
+                }
+                .padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FileFolderIcon(
+                color = if (canSaveToCurrent) LeafGreenDarkColors.CommandHighlight else UnifiedSheetTokens.DisabledText,
+                modifier = Modifier.size(19.dp),
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(
+                text = if (isExecuting) "压缩中…" else "保存至当前目录内",
+                style = TextStyle(
+                    color = if (canSaveToCurrent) LeafGreenDarkColors.CommandHighlight else UnifiedSheetTokens.DisabledText,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
+            )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // 入口二（置底）：保存至指定目录内
         val specifiedInteraction = remember { MutableInteractionSource() }
         Row(
             modifier = Modifier
@@ -797,14 +912,14 @@ fun FileCompressDialog(
                 .height(48.dp)
                 .clip(UnifiedSheetTokens.CardShape)
                 .background(
-                    if (canSaveToSpecified) LeafGreenDarkColors.SurfaceContainer else UnifiedSheetTokens.DisabledBg,
+                    if (canSaveToSpecified) UnifiedSheetTokens.InnerCardBg else UnifiedSheetTokens.DisabledBg,
                 )
                 .border(
                     width = 1.dp,
                     color = if (canSaveToSpecified) {
-                        LeafGreenDarkColors.PrimaryGreen
-                    } else {
                         UnifiedSheetTokens.SubtleBorder
+                    } else {
+                        UnifiedSheetTokens.SubtleBorder.copy(alpha = 0.5f)
                     },
                     shape = UnifiedSheetTokens.CardShape,
                 )
@@ -831,7 +946,6 @@ fun FileCompressDialog(
                     color = if (canSaveToSpecified) LeafGreenDarkColors.CommandHighlight else UnifiedSheetTokens.DisabledText,
                     fontFamily = FontFamily.Monospace,
                     fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
                     platformStyle = PlatformTextStyle(includeFontPadding = false),
                 ),
             )
@@ -841,9 +955,126 @@ fun FileCompressDialog(
             )
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(14.dp))
 
-        // 入口二：保存至当前目录内
+        SheetSingleActionButton(
+            label = "取消",
+            isPrimary = false,
+            enabled = !isExecuting,
+            onClick = requestDismiss,
+        )
+    }
+}
+
+/**
+ * 5b. 「解压」自适应底部弹窗：
+ * 默认解压目录名取自压缩包主名，与「压缩」保持一致：
+ * 「保存至当前目录内」置顶常用，「保存至指定目录内」置底，底部统一全宽「取消」按钮。
+ */
+@Composable
+fun FileExtractDialog(
+    archiveName: String,
+    outputFolderName: String,
+    onOutputFolderNameChange: (String) -> Unit,
+    currentDirError: String?,
+    isExecuting: Boolean,
+    onRequestShowImeWindowMode: () -> Unit,
+    onExtractToCurrentDirectory: (folderName: String) -> Unit,
+    onChooseTargetDirectory: (folderName: String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) {
+        onRequestShowImeWindowMode()
+    }
+
+    fun hideIme() {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+    }
+
+    val trimmed = outputFolderName.trim()
+    val nameError = remember(trimmed) {
+        FileToolMockData.validateSingleEntryName(trimmed)
+    }
+    val canExtractToCurrent = nameError == null && currentDirError == null && !isExecuting
+    val canExtractToSpecified = nameError == null && !isExecuting
+
+    AdaptiveBottomSheet(
+        onDismiss = onDismiss,
+        dismissEnabled = !isExecuting,
+        onBeforeDismiss = ::hideIme,
+    ) { requestDismiss ->
+        SheetTitleHeader(
+            title = "解压",
+            trailingText = archiveName,
+        )
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(UnifiedSheetTokens.InputHeight)
+                .clip(UnifiedSheetTokens.InputShape)
+                .background(LeafGreenDarkColors.InputBackground)
+                .border(
+                    width = 1.dp,
+                    color = if (nameError != null) {
+                        UnifiedSheetTokens.DangerAccent.copy(alpha = 0.85f)
+                    } else {
+                        LeafGreenDarkColors.InputBorder
+                    },
+                    shape = UnifiedSheetTokens.InputShape,
+                )
+                .padding(horizontal = 14.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            if (outputFolderName.isEmpty()) {
+                Text(
+                    text = "输入解压文件夹名称",
+                    style = TextStyle(
+                        color = LeafGreenDarkColors.TextSecondary,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 14.sp,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
+                )
+            }
+            BasicTextField(
+                value = outputFolderName,
+                onValueChange = onOutputFolderNameChange,
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !isExecuting,
+                singleLine = true,
+                textStyle = TextStyle(
+                    color = LeafGreenDarkColors.TextPrimary,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 15.sp,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
+                cursorBrush = SolidColor(LeafGreenDarkColors.InputCursor),
+            )
+        }
+
+        val feedbackText = nameError ?: currentDirError
+        if (feedbackText != null) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = feedbackText,
+                style = TextStyle(
+                    color = UnifiedSheetTokens.DangerAccent,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.5.sp,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
+            )
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        // 入口一（置顶常用）：保存至当前目录内
         val currentInteraction = remember { MutableInteractionSource() }
         Row(
             modifier = Modifier
@@ -851,11 +1082,60 @@ fun FileCompressDialog(
                 .height(48.dp)
                 .clip(UnifiedSheetTokens.CardShape)
                 .background(
-                    if (canSaveToCurrent) UnifiedSheetTokens.InnerCardBg else UnifiedSheetTokens.DisabledBg,
+                    if (canExtractToCurrent) LeafGreenDarkColors.SurfaceContainer else UnifiedSheetTokens.DisabledBg,
                 )
                 .border(
                     width = 1.dp,
-                    color = if (canSaveToCurrent) {
+                    color = if (canExtractToCurrent) {
+                        LeafGreenDarkColors.PrimaryGreen
+                    } else {
+                        UnifiedSheetTokens.SubtleBorder
+                    },
+                    shape = UnifiedSheetTokens.CardShape,
+                )
+                .clickable(
+                    interactionSource = currentInteraction,
+                    indication = null,
+                    enabled = canExtractToCurrent,
+                ) {
+                    hideIme()
+                    onExtractToCurrentDirectory(trimmed)
+                }
+                .padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FileFolderIcon(
+                color = if (canExtractToCurrent) LeafGreenDarkColors.CommandHighlight else UnifiedSheetTokens.DisabledText,
+                modifier = Modifier.size(19.dp),
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(
+                text = if (isExecuting) "解压中…" else "保存至当前目录内",
+                style = TextStyle(
+                    color = if (canExtractToCurrent) LeafGreenDarkColors.CommandHighlight else UnifiedSheetTokens.DisabledText,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
+            )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // 入口二（置底）：保存至指定目录内
+        val specifiedInteraction = remember { MutableInteractionSource() }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .clip(UnifiedSheetTokens.CardShape)
+                .background(
+                    if (canExtractToSpecified) UnifiedSheetTokens.InnerCardBg else UnifiedSheetTokens.DisabledBg,
+                )
+                .border(
+                    width = 1.dp,
+                    color = if (canExtractToSpecified) {
                         UnifiedSheetTokens.SubtleBorder
                     } else {
                         UnifiedSheetTokens.SubtleBorder.copy(alpha = 0.5f)
@@ -863,29 +1143,34 @@ fun FileCompressDialog(
                     shape = UnifiedSheetTokens.CardShape,
                 )
                 .clickable(
-                    interactionSource = currentInteraction,
+                    interactionSource = specifiedInteraction,
                     indication = null,
-                    enabled = canSaveToCurrent,
+                    enabled = canExtractToSpecified,
                 ) {
                     hideIme()
-                    onSaveInCurrentDirectory(finalZipName)
+                    onChooseTargetDirectory(trimmed)
                 }
                 .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             FileFolderIcon(
-                color = if (canSaveToCurrent) LeafGreenDarkColors.CommandHighlight else UnifiedSheetTokens.DisabledText,
+                color = if (canExtractToSpecified) LeafGreenDarkColors.CommandHighlight else UnifiedSheetTokens.DisabledText,
                 modifier = Modifier.size(19.dp),
             )
             Spacer(modifier = Modifier.width(10.dp))
             Text(
-                text = if (isExecuting) "压缩中…" else "保存至当前目录内",
+                text = "保存至指定目录内",
+                modifier = Modifier.weight(1f),
                 style = TextStyle(
-                    color = if (canSaveToCurrent) LeafGreenDarkColors.CommandHighlight else UnifiedSheetTokens.DisabledText,
+                    color = if (canExtractToSpecified) LeafGreenDarkColors.CommandHighlight else UnifiedSheetTokens.DisabledText,
                     fontFamily = FontFamily.Monospace,
                     fontSize = 14.sp,
                     platformStyle = PlatformTextStyle(includeFontPadding = false),
                 ),
+            )
+            ChevronRightSmallIcon(
+                color = if (canExtractToSpecified) LeafGreenDarkColors.CommandHighlight else UnifiedSheetTokens.DisabledText,
+                modifier = Modifier.size(15.dp),
             )
         }
 
@@ -1065,13 +1350,16 @@ fun TargetDirectoryPickerSheet(
         DirectoryPickerPurpose.Copy -> "复制 ${sourceNodes.size} 项"
         DirectoryPickerPurpose.Move -> "移动 ${sourceNodes.size} 项"
         DirectoryPickerPurpose.Compress -> "保存压缩包"
+        DirectoryPickerPurpose.Extract -> "保存解压文件"
     }
     val confirmButtonText = when {
         isExecuting && purpose == DirectoryPickerPurpose.Copy -> "复制中…"
         isExecuting && purpose == DirectoryPickerPurpose.Move -> "移动中…"
         isExecuting && purpose == DirectoryPickerPurpose.Compress -> "压缩中…"
+        isExecuting && purpose == DirectoryPickerPurpose.Extract -> "解压中…"
         purpose == DirectoryPickerPurpose.Copy -> "确认粘贴"
         purpose == DirectoryPickerPurpose.Move -> "确认移动"
+        purpose == DirectoryPickerPurpose.Extract -> "确认解压"
         else -> "确认保存"
     }
 

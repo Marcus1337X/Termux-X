@@ -93,6 +93,7 @@ import androidx.compose.ui.window.PopupProperties
 import com.termux.x.ui.model.EditExtensionFilter
 import com.termux.x.ui.model.EntrySortOrder
 import com.termux.x.ui.model.FileToolMockData
+import com.termux.x.ui.model.FileTypeFilter
 import com.termux.x.ui.model.FileViewMode
 import com.termux.x.ui.model.NoteGroup
 import com.termux.x.ui.model.NoteItem
@@ -1533,27 +1534,24 @@ fun CreateNoteSheet(
     onConfirm: (fileName: String) -> Unit,
 ) {
     var nameText by remember { mutableStateOf("") }
+    var hasEdited by remember { mutableStateOf(false) }
+    var attemptedSubmit by remember { mutableStateOf(false) }
+
     val trimmed = nameText.trim()
-    val finalName = remember(trimmed) {
+    val baseErr = FileToolMockData.validateSingleEntryName(trimmed)
+    val errorMsg = remember(trimmed, baseErr, hasEdited, attemptedSubmit, existingNames) {
         when {
-            trimmed.isEmpty() -> ""
-            trimmed.contains('.') && !trimmed.startsWith('.') && !trimmed.endsWith('.') -> trimmed
-            else -> "$trimmed.md"
+            trimmed.isEmpty() -> if (hasEdited || attemptedSubmit) "名称不能为空" else null
+            baseErr != null -> baseErr
+            !FileToolMockData.hasValidFileExtension(trimmed) -> "名称必须带有后缀"
+            trimmed in existingNames -> "名称已存在"
+            else -> null
         }
     }
-    val errorMsg = remember(trimmed, finalName, existingNames) {
-        if (trimmed.isEmpty()) {
-            null
-        } else {
-            val baseErr = FileToolMockData.validateSingleEntryName(finalName)
-            when {
-                baseErr != null -> baseErr
-                finalName in existingNames -> "该文档名称已存在"
-                else -> null
-            }
-        }
-    }
-    val canConfirm = trimmed.isNotEmpty() && errorMsg == null
+    val isNameValid = trimmed.isNotEmpty() &&
+        baseErr == null &&
+        FileToolMockData.hasValidFileExtension(trimmed) &&
+        trimmed !in existingNames
 
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -1573,11 +1571,19 @@ fun CreateNoteSheet(
         keyboardController?.hide()
     }
 
+    fun submit() {
+        attemptedSubmit = true
+        if (isNameValid) {
+            hideIme()
+            onConfirm(trimmed)
+        }
+    }
+
     AdaptiveBottomSheet(
         onDismiss = onDismiss,
         onBeforeDismiss = ::hideIme,
     ) { requestDismiss ->
-        SheetTitleHeader(title = "新建文档")
+        SheetTitleHeader(title = "新建")
         Spacer(modifier = Modifier.height(14.dp))
         Box(
             modifier = Modifier
@@ -1595,18 +1601,21 @@ fun CreateNoteSheet(
         ) {
             if (nameText.isEmpty()) {
                 Text(
-                    text = "输入文档名称（默认 .md，支持自定义后缀）",
+                    text = "输入文件名称",
                     style = TextStyle(
                         color = LeafGreenDarkColors.TextSecondary,
                         fontFamily = FontFamily.Monospace,
-                        fontSize = 13.sp,
+                        fontSize = 14.sp,
                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                     ),
                 )
             }
             BasicTextField(
                 value = nameText,
-                onValueChange = { nameText = it },
+                onValueChange = {
+                    nameText = it
+                    hasEdited = true
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .focusRequester(focusRequester),
@@ -1619,35 +1628,27 @@ fun CreateNoteSheet(
                 ),
                 cursorBrush = SolidColor(LeafGreenDarkColors.InputCursor),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(
-                    onDone = {
-                        if (canConfirm) {
-                            hideIme()
-                            onConfirm(finalName)
-                        }
-                    },
+                keyboardActions = KeyboardActions(onDone = { submit() }),
+            )
+        }
+        if (errorMsg != null) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = errorMsg,
+                style = TextStyle(
+                    color = UnifiedSheetTokens.DangerAccent,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.5.sp,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
                 ),
             )
         }
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = errorMsg ?: if (finalName.isNotEmpty()) "将创建：$finalName" else "支持 .md / .txt / .sh / .py / .html / .js 等任意文本格式",
-            style = TextStyle(
-                color = if (errorMsg != null) UnifiedSheetTokens.DangerAccent else LeafGreenDarkColors.TextSecondary,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 11.5.sp,
-                platformStyle = PlatformTextStyle(includeFontPadding = false),
-            ),
-        )
         Spacer(modifier = Modifier.height(18.dp))
         SheetDualActionButtons(
             confirmLabel = "创建",
-            confirmEnabled = canConfirm,
+            confirmEnabled = true,
             onCancel = requestDismiss,
-            onConfirm = {
-                hideIme()
-                onConfirm(finalName)
-            },
+            onConfirm = { submit() },
         )
     }
 }
@@ -1989,21 +1990,35 @@ private fun EditExtensionFilterDropdownButton(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text(
-                            text = "全部后缀",
-                            style = TextStyle(
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(9.dp),
+                        ) {
+                            FileTypeFilterOptionIcon(
+                                filter = FileTypeFilter.All,
                                 color = if (selectedFilter.isAll) {
                                     LeafGreenDarkColors.AccentBlue
                                 } else {
-                                    LeafGreenDarkColors.TextPrimary
+                                    LeafGreenDarkColors.AccentBlue.copy(alpha = 0.86f)
                                 },
-                                fontFamily = LeafGreenDarkColors.UiFontFamily,
-                                fontSize = 13.5.sp,
-                                fontWeight = if (selectedFilter.isAll) FontWeight.SemiBold else FontWeight.Normal,
-                                platformStyle = PlatformTextStyle(includeFontPadding = false),
-                            ),
-                            maxLines = 1,
-                        )
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = "全部后缀",
+                                style = TextStyle(
+                                    color = if (selectedFilter.isAll) {
+                                        LeafGreenDarkColors.AccentBlue
+                                    } else {
+                                        LeafGreenDarkColors.TextPrimary
+                                    },
+                                    fontFamily = LeafGreenDarkColors.UiFontFamily,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = if (selectedFilter.isAll) FontWeight.SemiBold else FontWeight.Normal,
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                ),
+                                maxLines = 1,
+                            )
+                        }
                         if (selectedFilter.isAll) {
                             Canvas(modifier = Modifier.size(14.dp)) {
                                 val checkPath = Path().apply {
@@ -2241,10 +2256,12 @@ private fun EditExtensionFilterDropdownButton(
 @Composable
 fun NotesSortIcon(color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
-        val stroke = 1.6.dp.toPx()
-        drawLine(color, Offset(size.width * 0.16f, size.height * 0.28f), Offset(size.width * 0.84f, size.height * 0.28f), stroke, StrokeCap.Round)
-        drawLine(color, Offset(size.width * 0.26f, size.height * 0.52f), Offset(size.width * 0.74f, size.height * 0.52f), stroke, StrokeCap.Round)
-        drawLine(color, Offset(size.width * 0.38f, size.height * 0.76f), Offset(size.width * 0.62f, size.height * 0.76f), stroke, StrokeCap.Round)
+        val u = size.minDimension / 24f
+        val barH = 2.6f * u
+        val cr = CornerRadius(1.3f * u, 1.3f * u)
+        drawRoundRect(color, Offset(2.5f * u, 4.7f * u), Size(19.0f * u, barH), cr)
+        drawRoundRect(color.darken(0.10f), Offset(5.5f * u, 10.7f * u), Size(13.0f * u, barH), cr)
+        drawRoundRect(color.darken(0.20f), Offset(8.5f * u, 16.7f * u), Size(7.0f * u, barH), cr)
     }
 }
 

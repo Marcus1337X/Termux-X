@@ -63,7 +63,7 @@ import com.termux.x.ui.components.DeleteNotesConfirmSheet
 import com.termux.x.ui.components.FileActionToastPill
 import com.termux.x.ui.components.FileCompressDialog
 import com.termux.x.ui.components.FileDeleteConfirmDialog
-import com.termux.x.ui.components.FilePathDialog
+import com.termux.x.ui.components.FileExtractDialog
 import com.termux.x.ui.components.FilePropertiesSheet
 import com.termux.x.ui.components.FileRenameDialog
 import com.termux.x.ui.components.FileToolScreen
@@ -136,6 +136,14 @@ private data class FileCompressFlowState(
     val sourceParentSegments: List<String>,
     val sourceNodes: List<FileNode>,
     val draftBaseName: String,
+    val pickingTargetDir: Boolean = false,
+    val isExecuting: Boolean = false,
+)
+
+private data class FileExtractFlowState(
+    val sourceParentSegments: List<String>,
+    val archiveNode: FileNode,
+    val draftFolderName: String,
     val pickingTargetDir: Boolean = false,
     val isExecuting: Boolean = false,
 )
@@ -301,12 +309,12 @@ fun TerminalScreen() {
     }
 
     // 文件八项操作顶层弹窗状态
-    var filePathDialogTarget by remember { mutableStateOf<String?>(null) }
     var filePropertiesTarget by remember { mutableStateOf<Pair<FileNode, String>?>(null) }
     var fileRenameTarget by remember { mutableStateOf<FileRenameTarget?>(null) }
     var fileDeleteTarget by remember { mutableStateOf<FileDeleteTarget?>(null) }
     var fileTransferTarget by remember { mutableStateOf<FileTransferTarget?>(null) }
     var fileCompressState by remember { mutableStateOf<FileCompressFlowState?>(null) }
+    var fileExtractState by remember { mutableStateOf<FileExtractFlowState?>(null) }
     var fileToast by remember { mutableStateOf<FileToastState?>(null) }
 
     var keyboardConfig by remember(context) {
@@ -771,12 +779,14 @@ fun TerminalScreen() {
                         },
                         onFileOperation = { operation, parentHomeSegments, selectedNodes ->
                             when (operation) {
-                                FileOperation.Path -> {
-                                    val single = selectedNodes.singleOrNull() ?: return@FileToolScreen
-                                    filePathDialogTarget = RealFileStorage.toRealAbsolutePath(
-                                        context,
-                                        parentHomeSegments,
-                                        single.name,
+                                FileOperation.Extract -> {
+                                    val single = selectedNodes.singleOrNull()
+                                        ?.takeIf { !it.isDirectory && FileTypeFilter.isArchiveFileName(it.name) }
+                                        ?: return@FileToolScreen
+                                    fileExtractState = FileExtractFlowState(
+                                        sourceParentSegments = parentHomeSegments,
+                                        archiveNode = single,
+                                        draftFolderName = FileToolMockData.defaultExtractFolderName(single.name),
                                     )
                                 }
                                 FileOperation.Properties -> {
@@ -1030,25 +1040,13 @@ fun TerminalScreen() {
             )
         }
 
-        // 顶层：文件操作 1 — 「路径」弹窗（关闭或复制后均保留当前选中态）
-        val activePathTarget = filePathDialogTarget
-        if (activePathTarget != null) {
-            FilePathDialog(
-                absolutePath = activePathTarget,
-                onDismiss = { filePathDialogTarget = null },
-                onCopied = {
-                    filePathDialogTarget = null
-                    showFileToast("已复制路径")
-                },
-            )
-        }
-
-        // 顶层：文件操作 2 — 「属性」半屏底部弹窗（关闭后保留当前选中态）
+        // 顶层：文件操作 — 「属性」半屏底部弹窗（内含路径展示与复制按钮，关闭后保留当前选中态）
         val activeProperties = filePropertiesTarget
         if (activeProperties != null) {
             FilePropertiesSheet(
                 node = activeProperties.first,
                 absolutePath = activeProperties.second,
+                onCopyPath = { showFileToast("已复制路径") },
                 onDismiss = { filePropertiesTarget = null },
             )
         }
@@ -1360,6 +1358,128 @@ fun TerminalScreen() {
                     onDismiss = {
                         // 从目录选择器取消返回压缩弹窗，保留用户已编辑名称
                         fileCompressState = activeCompress.copy(pickingTargetDir = false)
+                    },
+                )
+            }
+        }
+
+        // 顶层：文件操作 — 「解压」弹窗及指定目录保存流程
+        val activeExtract = fileExtractState
+        if (activeExtract != null) {
+            val trimmedFolder = activeExtract.draftFolderName.trim()
+            if (!activeExtract.pickingTargetDir) {
+                val currentDirError = remember(
+                    homeTree,
+                    activeExtract.sourceParentSegments,
+                    activeExtract.archiveNode,
+                    trimmedFolder,
+                ) {
+                    if (FileToolMockData.validateSingleEntryName(trimmedFolder) != null) {
+                        null
+                    } else {
+                        FileToolMockData.validateTransferTarget(
+                            purpose = DirectoryPickerPurpose.Extract,
+                            homeRoot = homeTree,
+                            sourceParentSegments = activeExtract.sourceParentSegments,
+                            sourceNodes = listOf(activeExtract.archiveNode),
+                            targetSegments = activeExtract.sourceParentSegments,
+                            archiveFileName = trimmedFolder,
+                        )
+                    }
+                }
+                FileExtractDialog(
+                    archiveName = activeExtract.archiveNode.name,
+                    outputFolderName = activeExtract.draftFolderName,
+                    onOutputFolderNameChange = { updated ->
+                        fileExtractState = activeExtract.copy(draftFolderName = updated)
+                    },
+                    currentDirError = currentDirError,
+                    isExecuting = activeExtract.isExecuting,
+                    onRequestShowImeWindowMode = setImeAllowShow,
+                    onExtractToCurrentDirectory = { folderName ->
+                        setImeLockedHidden()
+                        val sourceParentSegments = activeExtract.sourceParentSegments
+                        val archiveName = activeExtract.archiveNode.name
+                        fileExtractState = activeExtract.copy(isExecuting = true)
+                        coroutineScope.launch {
+                            val result = withContext(Dispatchers.IO) {
+                                RealFileStorage.extractArchive(
+                                    context = context,
+                                    sourceParentSegments = sourceParentSegments,
+                                    archiveName = archiveName,
+                                    targetHomeSegments = sourceParentSegments,
+                                    outputFolderName = folderName,
+                                )
+                            }
+                            homeTree = withContext(Dispatchers.IO) { RealFileStorage.scanHomeTree(context) }
+                            fileExtractState = null
+                            result
+                                .onSuccess {
+                                    fileSelectedIds = emptySet()
+                                    showFileToast("已解压至 $folderName")
+                                }
+                                .onFailure { err ->
+                                    showFileToast(err.message ?: "解压失败", isError = true)
+                                }
+                        }
+                    },
+                    onChooseTargetDirectory = {
+                        setImeLockedHidden()
+                        fileExtractState = activeExtract.copy(pickingTargetDir = true)
+                    },
+                    onDismiss = {
+                        fileExtractState = null
+                        setImeLockedHidden()
+                    },
+                )
+            } else {
+                TargetDirectoryPickerSheet(
+                    purpose = DirectoryPickerPurpose.Extract,
+                    homeRoot = homeTree,
+                    sourceParentSegments = activeExtract.sourceParentSegments,
+                    sourceNodes = listOf(activeExtract.archiveNode),
+                    archiveFileName = trimmedFolder,
+                    onCreateFolderAt = { targetSegments, folderName ->
+                        RealFileStorage.createEntry(
+                            context = context,
+                            targetHomeSegments = targetSegments,
+                            name = folderName,
+                            isDirectory = true,
+                        ).onSuccess {
+                            homeTree = RealFileStorage.scanHomeTree(context)
+                        }.onFailure { err ->
+                            showFileToast(err.message ?: "新建文件夹失败", isError = true)
+                        }
+                    },
+                    onConfirmTarget = { targetSegments ->
+                        val sourceParentSegments = activeExtract.sourceParentSegments
+                        val archiveName = activeExtract.archiveNode.name
+                        fileExtractState = null
+                        coroutineScope.launch {
+                            val result = withContext(Dispatchers.IO) {
+                                RealFileStorage.extractArchive(
+                                    context = context,
+                                    sourceParentSegments = sourceParentSegments,
+                                    archiveName = archiveName,
+                                    targetHomeSegments = targetSegments,
+                                    outputFolderName = trimmedFolder,
+                                )
+                            }
+                            homeTree = withContext(Dispatchers.IO) { RealFileStorage.scanHomeTree(context) }
+                            result
+                                .onSuccess {
+                                    fileSelectedIds = emptySet()
+                                    showFileToast("已解压至 $trimmedFolder")
+                                }
+                                .onFailure { err ->
+                                    showFileToast(err.message ?: "解压失败", isError = true)
+                                }
+                        }
+                    },
+                    onRequestShowImeWindowMode = setImeAllowShow,
+                    onLockImeHidden = setImeLockedHidden,
+                    onDismiss = {
+                        fileExtractState = activeExtract.copy(pickingTargetDir = false)
                     },
                 )
             }

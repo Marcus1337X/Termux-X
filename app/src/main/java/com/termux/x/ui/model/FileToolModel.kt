@@ -7,6 +7,7 @@ import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermission
 import java.nio.file.attribute.PosixFilePermissions
@@ -14,7 +15,9 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.zip.GZIPInputStream
 import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 enum class FileToolSection(
@@ -96,6 +99,9 @@ enum class FileTypeFilter(val label: String) {
             "xz", "txz", "zst", "lz4", "cab", "iso",
         )
 
+        fun isArchiveFileName(fileName: String): Boolean =
+            extractExtension(fileName) in ARCHIVE_EXTENSIONS
+
         private fun extractExtension(fileName: String): String {
             val dot = fileName.lastIndexOf('.')
             return if (dot > 0 && dot < fileName.lastIndex) {
@@ -151,7 +157,7 @@ enum class FileEntryType {
 
 enum class FileOperation {
     Compress,
-    Path,
+    Extract,
     Properties,
     Terminal,
     Copy,
@@ -164,12 +170,13 @@ enum class DirectoryPickerPurpose {
     Copy,
     Move,
     Compress,
+    Extract,
 }
 
 @Immutable
 data class FileActionAvailability(
     val compress: Boolean = false,
-    val path: Boolean = false,
+    val extract: Boolean = false,
     val properties: Boolean = false,
     val terminal: Boolean = false,
     val copy: Boolean = false,
@@ -567,6 +574,178 @@ object RealFileStorage {
         }
     }
 
+    /**
+     * 解压本地压缩包至目标目录下的指定子文件夹（支持 .zip / .tar / .tar.gz / .tgz / .gz，含路径穿越防护）。
+     */
+    fun extractArchive(
+        context: Context,
+        sourceParentSegments: List<String>,
+        archiveName: String,
+        targetHomeSegments: List<String>,
+        outputFolderName: String,
+    ): Result<File> = runCatching {
+        val archiveFile = resolveFile(context, sourceParentSegments, archiveName)
+        check(archiveFile.exists() && archiveFile.isFile) { "压缩包不存在：$archiveName" }
+        val outputDir = resolveFile(context, targetHomeSegments, outputFolderName)
+        check(!outputDir.exists()) { "目标目录存在同名项：$outputFolderName" }
+
+        val lowerName = archiveName.lowercase(Locale.ROOT)
+        val isZip = lowerName.endsWith(".zip") || lowerName.endsWith(".jar") || lowerName.endsWith(".apk")
+        val isTarGz = lowerName.endsWith(".tar.gz") || lowerName.endsWith(".tgz")
+        val isTar = lowerName.endsWith(".tar")
+        val isPlainGz = !isTarGz && lowerName.endsWith(".gz")
+
+        if (!isZip && !isTarGz && !isTar && !isPlainGz) {
+            val ext = archiveName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+            error("暂不支持解压 .$ext 格式（支持 zip / tar / tar.gz / tgz / gz）")
+        }
+
+        check(outputDir.mkdirs()) { "无法创建解压目标目录" }
+        val canonicalOut = outputDir.canonicalPath
+        val buffer = ByteArray(16 * 1024)
+
+        fun resolveSafeChild(entryName: String): File {
+            val sanitized = entryName.replace('\\', '/').trimStart('/')
+            val outFile = File(outputDir, sanitized)
+            val outCanonical = outFile.canonicalPath
+            check(outCanonical == canonicalOut || outCanonical.startsWith("$canonicalOut${File.separator}")) {
+                "压缩包包含非法路径：$entryName"
+            }
+            return outFile
+        }
+
+        fun extractTarStream(input: InputStream) {
+            val header = ByteArray(512)
+            while (true) {
+                var headerRead = 0
+                while (headerRead < 512) {
+                    val n = input.read(header, headerRead, 512 - headerRead)
+                    if (n <= 0) break
+                    headerRead += n
+                }
+                if (headerRead < 512 || header.all { it == 0.toByte() }) break
+
+                val rawName = header.copyOfRange(0, 100)
+                    .takeWhile { it != 0.toByte() }
+                    .toByteArray()
+                    .toString(Charsets.UTF_8)
+                    .trim()
+                val prefix = header.copyOfRange(345, 500)
+                    .takeWhile { it != 0.toByte() }
+                    .toByteArray()
+                    .toString(Charsets.UTF_8)
+                    .trim()
+                val fullName = if (prefix.isNotEmpty()) "$prefix/$rawName" else rawName
+                val sizeStr = header.copyOfRange(124, 136)
+                    .takeWhile { it != 0.toByte() }
+                    .toByteArray()
+                    .toString(Charsets.US_ASCII)
+                    .trim()
+                val entrySize = sizeStr.toLongOrNull(8) ?: 0L
+                val typeFlag = header[156].toInt().toChar()
+
+                if (fullName.isNotEmpty()) {
+                    val target = resolveSafeChild(fullName)
+                    if (typeFlag == '5' || fullName.endsWith("/")) {
+                        target.mkdirs()
+                    } else if (typeFlag == '0' || typeFlag == '\u0000') {
+                        target.parentFile?.mkdirs()
+                        var remaining = entrySize
+                        BufferedOutputStream(FileOutputStream(target)).use { bos ->
+                            while (remaining > 0L) {
+                                val toRead = minOf(remaining, buffer.size.toLong()).toInt()
+                                val n = input.read(buffer, 0, toRead)
+                                if (n <= 0) break
+                                bos.write(buffer, 0, n)
+                                remaining -= n
+                            }
+                        }
+                    } else {
+                        var toSkip = entrySize
+                        while (toSkip > 0L) {
+                            val n = input.read(buffer, 0, minOf(toSkip, buffer.size.toLong()).toInt())
+                            if (n <= 0) break
+                            toSkip -= n
+                        }
+                    }
+                } else if (entrySize > 0L) {
+                    var toSkip = entrySize
+                    while (toSkip > 0L) {
+                        val n = input.read(buffer, 0, minOf(toSkip, buffer.size.toLong()).toInt())
+                        if (n <= 0) break
+                        toSkip -= n
+                    }
+                }
+
+                val pad = ((512L - (entrySize % 512L)) % 512L).toInt()
+                var padLeft = pad
+                while (padLeft > 0) {
+                    val n = input.read(buffer, 0, minOf(padLeft, buffer.size))
+                    if (n <= 0) break
+                    padLeft -= n
+                }
+            }
+        }
+
+        try {
+            when {
+                isZip -> {
+                    ZipInputStream(BufferedInputStream(FileInputStream(archiveFile))).use { zis ->
+                        while (true) {
+                            val entry = zis.nextEntry ?: break
+                            val entryName = entry.name
+                            if (entryName.isNotBlank()) {
+                                val outFile = resolveSafeChild(entryName)
+                                if (entry.isDirectory || entryName.endsWith("/")) {
+                                    outFile.mkdirs()
+                                } else {
+                                    outFile.parentFile?.mkdirs()
+                                    BufferedOutputStream(FileOutputStream(outFile)).use { bos ->
+                                        while (true) {
+                                            val read = zis.read(buffer)
+                                            if (read <= 0) break
+                                            bos.write(buffer, 0, read)
+                                        }
+                                    }
+                                }
+                            }
+                            zis.closeEntry()
+                        }
+                    }
+                }
+                isTarGz -> {
+                    GZIPInputStream(BufferedInputStream(FileInputStream(archiveFile))).use { gis ->
+                        extractTarStream(gis)
+                    }
+                }
+                isTar -> {
+                    BufferedInputStream(FileInputStream(archiveFile)).use { bis ->
+                        extractTarStream(bis)
+                    }
+                }
+                isPlainGz -> {
+                    val innerName = archiveName.dropLast(3).ifBlank { "extracted_file" }
+                    val outFile = resolveSafeChild(innerName)
+                    outFile.parentFile?.mkdirs()
+                    GZIPInputStream(BufferedInputStream(FileInputStream(archiveFile))).use { gis ->
+                        BufferedOutputStream(FileOutputStream(outFile)).use { bos ->
+                            while (true) {
+                                val read = gis.read(buffer)
+                                if (read <= 0) break
+                                bos.write(buffer, 0, read)
+                            }
+                        }
+                    }
+                }
+            }
+            outputDir.setLastModified(System.currentTimeMillis())
+            outputDir
+        } catch (t: Throwable) {
+            runCatching { outputDir.deleteRecursively() }
+            throw t
+        }
+    }
+
     fun readTextFile(
         context: Context,
         parentHomeSegments: List<String>,
@@ -736,7 +915,7 @@ object FileToolMockData {
             val single = selectedNodes.first()
             FileActionAvailability(
                 compress = true,
-                path = true,
+                extract = !single.isDirectory && FileTypeFilter.isArchiveFileName(single.name),
                 properties = true,
                 terminal = single.isDirectory,
                 copy = !hasProtectedRoot,
@@ -747,7 +926,7 @@ object FileToolMockData {
         } else {
             FileActionAvailability(
                 compress = true,
-                path = false,
+                extract = false,
                 properties = false,
                 terminal = false,
                 copy = !hasProtectedRoot,
@@ -811,6 +990,15 @@ object FileToolMockData {
     }
 
     /**
+     * 校验普通文件名是否带有有效后缀（必须包含非首尾的点号且后缀非空白）。
+     */
+    fun hasValidFileExtension(raw: String): Boolean {
+        val trimmed = raw.trim()
+        val dotIndex = trimmed.lastIndexOf('.')
+        return dotIndex > 0 && dotIndex < trimmed.lastIndex && trimmed.substring(dotIndex + 1).isNotBlank()
+    }
+
+    /**
      * 提取压缩包默认主名称（单选：目录原名，文件去掉最后一个非首位扩展名；多选：压缩包）。
      */
     fun defaultArchiveBaseName(selectedNodes: List<FileNode>): String {
@@ -819,6 +1007,20 @@ object FileToolMockData {
         if (single.isDirectory) return single.name
         val dotIndex = single.name.lastIndexOf('.')
         return if (dotIndex > 0) single.name.substring(0, dotIndex) else single.name
+    }
+
+    /**
+     * 提取解压默认目标文件夹名称（自动剥离 .tar.gz / .tar.bz2 / .tar.xz 或单层压缩后缀）。
+     */
+    fun defaultExtractFolderName(archiveName: String): String {
+        val lower = archiveName.lowercase(Locale.ROOT)
+        val compoundSuffix = listOf(".tar.gz", ".tar.bz2", ".tar.xz", ".tar.zst")
+            .firstOrNull { lower.endsWith(it) && archiveName.length > it.length }
+        if (compoundSuffix != null) {
+            return archiveName.dropLast(compoundSuffix.length)
+        }
+        val dotIndex = archiveName.lastIndexOf('.')
+        return if (dotIndex > 0) archiveName.substring(0, dotIndex) else "${archiveName}_extracted"
     }
 
     /**
@@ -855,6 +1057,16 @@ object FileToolMockData {
                         return "不能保存到待压缩目录内部"
                     }
                 }
+            }
+            return null
+        }
+
+        // 解压保存至指定目录
+        if (purpose == DirectoryPickerPurpose.Extract) {
+            val folderName = archiveFileName ?: return "解压目录名称无效"
+            val targetChildren = resolveNodes(homeRoot, targetSegments)
+            if (targetChildren.any { it.name == folderName }) {
+                return "目标目录存在同名项"
             }
             return null
         }
