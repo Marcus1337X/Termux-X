@@ -2,10 +2,13 @@ package com.termux.x.ui.components
 
 import android.view.WindowInsets as AndroidWindowInsets
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -22,6 +25,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -75,14 +79,18 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
@@ -91,6 +99,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import com.termux.x.ui.model.EditExtensionFilter
+import com.termux.x.ui.model.EditSearchScope
 import com.termux.x.ui.model.EntrySortOrder
 import com.termux.x.ui.model.FileToolMockData
 import com.termux.x.ui.model.FileTypeFilter
@@ -100,11 +109,45 @@ import com.termux.x.ui.model.NoteItem
 import com.termux.x.ui.model.NotesStoreState
 import com.termux.x.ui.model.ToolsSubTool
 import com.termux.x.ui.theme.LeafGreenDarkColors
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private val NoteCardBgIdle = LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.50f)
 private val NoteCardBorderIdle = LeafGreenDarkColors.SurfaceBorder.copy(alpha = 0.72f)
 private val NoteSearchBg = LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.62f)
+
+/**
+ * 统一搜索关键字高亮渲染：对名称中所有忽略大小写的命中区间进行琥珀高亮标记。
+ */
+internal fun buildSearchHighlightedName(
+    text: String,
+    query: String,
+): AnnotatedString {
+    val needle = query.trim()
+    if (needle.isEmpty() || text.isEmpty()) return AnnotatedString(text)
+    val highlightStyle = SpanStyle(
+        color = LeafGreenDarkColors.AccentAmber,
+        background = LeafGreenDarkColors.AccentAmber.copy(alpha = 0.22f),
+        fontWeight = FontWeight.SemiBold,
+    )
+    return buildAnnotatedString {
+        var cursor = 0
+        while (cursor < text.length) {
+            val matchIndex = text.indexOf(needle, startIndex = cursor, ignoreCase = true)
+            if (matchIndex < 0) {
+                append(text.substring(cursor))
+                break
+            }
+            if (matchIndex > cursor) {
+                append(text.substring(cursor, matchIndex))
+            }
+            withStyle(highlightStyle) {
+                append(text.substring(matchIndex, matchIndex + needle.length))
+            }
+            cursor = matchIndex + needle.length
+        }
+    }
+}
 
 /**
  * 「工具」页共用底部 iOS 立体分段切换器：凹陷轨道 + 微凸立体滑块，内置双层立体「文件」「编辑」图标。
@@ -223,6 +266,7 @@ fun NotesToolScreen(
     modifier: Modifier = Modifier,
 ) {
     var searchQuery by remember { mutableStateOf("") }
+    var searchScope by remember { mutableStateOf(EditSearchScope.InGroup) }
     var viewMode by remember { mutableStateOf(FileViewMode.List) }
     val haptic = LocalHapticFeedback.current
 
@@ -232,8 +276,9 @@ fun NotesToolScreen(
         storeState.sortOrder,
         searchQuery,
         extensionFilter,
+        searchScope,
     ) {
-        storeState.filteredAndSortedNotes(searchQuery, extensionFilter)
+        storeState.filteredAndSortedNotes(searchQuery, extensionFilter, searchScope)
     }
 
     val groupNameMap = remember(storeState.groups) {
@@ -424,7 +469,9 @@ fun NotesToolScreen(
                 val clearInteraction = remember { MutableInteractionSource() }
                 Text(
                     text = "清空",
-                    modifier = Modifier.clickable(clearInteraction, null) { searchQuery = "" },
+                    modifier = Modifier
+                        .padding(horizontal = 6.dp)
+                        .clickable(clearInteraction, null) { searchQuery = "" },
                     style = TextStyle(
                         color = LeafGreenDarkColors.AccentBlue,
                         fontFamily = LeafGreenDarkColors.UiFontFamily,
@@ -432,6 +479,34 @@ fun NotesToolScreen(
                         fontWeight = FontWeight.Medium,
                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                     ),
+                )
+            }
+            Spacer(modifier = Modifier.width(6.dp))
+            val scopeInteraction = remember { MutableInteractionSource() }
+            val isGlobalScope = searchScope == EditSearchScope.Global
+            val scopeAccent = if (isGlobalScope) LeafGreenDarkColors.AccentBlue else LeafGreenDarkColors.AccentAmber
+            Box(
+                modifier = Modifier
+                    .height(28.dp)
+                    .clip(CircleShape)
+                    .background(scopeAccent.copy(alpha = 0.15f))
+                    .border(0.85.dp, scopeAccent.copy(alpha = 0.58f), CircleShape)
+                    .clickable(scopeInteraction, null) {
+                        searchScope = if (isGlobalScope) EditSearchScope.InGroup else EditSearchScope.Global
+                    }
+                    .padding(horizontal = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = searchScope.label,
+                    style = TextStyle(
+                        color = scopeAccent,
+                        fontFamily = LeafGreenDarkColors.UiFontFamily,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
+                    maxLines = 1,
                 )
             }
         }
@@ -459,11 +534,11 @@ fun NotesToolScreen(
                     ) {
                         val emptyText = when {
                             searchQuery.isNotEmpty() && !extensionFilter.isAll ->
-                                "未找到匹配的「${extensionFilter.displayLabel}」文档"
+                                "未找到匹配的「${extensionFilter.displayLabel}」文件"
                             searchQuery.isNotEmpty() ->
-                                "未找到匹配的文档"
+                                "未找到匹配的文件"
                             !extensionFilter.isAll ->
-                                "当前筛选下暂无「${extensionFilter.displayLabel}」文档"
+                                "当前筛选下暂无「${extensionFilter.displayLabel}」文件"
                             else ->
                                 "暂无文件，点击右下角新建"
                         }
@@ -526,11 +601,18 @@ fun NotesToolScreen(
                             displayedNotes.forEachIndexed { index, note ->
                                 key(note.id) {
                                     val isSelected = note.id in selectedNoteIds
-                                    val groupBadge = if (storeState.selectedGroupId == NoteGroup.ALL_ID) {
+                                    val trimmedQuery = searchQuery.trim()
+                                    val isGlobalSearching = trimmedQuery.isNotEmpty() && searchScope == EditSearchScope.Global
+                                    val groupBadge = if (storeState.selectedGroupId == NoteGroup.ALL_ID || isGlobalSearching) {
                                         groupNameMap[note.groupId]
                                     } else {
                                         null
                                     }
+                                    val highlightedName = remember(note.name, trimmedQuery) {
+                                        buildSearchHighlightedName(note.name, trimmedQuery)
+                                    }
+                                    val isContentOnlyMatch = trimmedQuery.isNotEmpty() &&
+                                        !note.name.contains(trimmedQuery, ignoreCase = true)
                                     val itemInteraction = remember { MutableInteractionSource() }
 
                                     if (index > 0) {
@@ -598,7 +680,7 @@ fun NotesToolScreen(
                                                 horizontalArrangement = Arrangement.spacedBy(7.dp),
                                             ) {
                                                 Text(
-                                                    text = note.name,
+                                                    text = highlightedName,
                                                     modifier = Modifier.weight(1f, fill = false),
                                                     style = TextStyle(
                                                         color = LeafGreenDarkColors.TextPrimary,
@@ -610,6 +692,26 @@ fun NotesToolScreen(
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
                                                 )
+                                                if (isContentOnlyMatch) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .clip(CircleShape)
+                                                            .background(LeafGreenDarkColors.AccentGreen.copy(alpha = 0.16f))
+                                                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                                                    ) {
+                                                        Text(
+                                                            text = "正文命中",
+                                                            style = TextStyle(
+                                                                color = LeafGreenDarkColors.AccentGreen,
+                                                                fontFamily = LeafGreenDarkColors.UiFontFamily,
+                                                                fontSize = 10.sp,
+                                                                fontWeight = FontWeight.Medium,
+                                                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                                            ),
+                                                            maxLines = 1,
+                                                        )
+                                                    }
+                                                }
                                                 if (groupBadge != null) {
                                                     Box(
                                                         modifier = Modifier
@@ -771,8 +873,12 @@ fun NotesToolScreen(
                                             modifier = Modifier.fillMaxWidth(),
                                             verticalArrangement = Arrangement.spacedBy(4.dp),
                                         ) {
+                                            val trimmedGridQuery = searchQuery.trim()
+                                            val highlightedGridName = remember(note.name, trimmedGridQuery) {
+                                                buildSearchHighlightedName(note.name, trimmedGridQuery)
+                                            }
                                             Text(
-                                                text = note.name,
+                                                text = highlightedGridName,
                                                 style = TextStyle(
                                                     color = LeafGreenDarkColors.TextPrimary,
                                                     fontFamily = LeafGreenDarkColors.UiFontFamily,
@@ -1075,8 +1181,25 @@ fun NotesGroupManagerSheet(
     var isClosing by remember { mutableStateOf(false) }
 
     var showCreateGroupDialog by remember { mutableStateOf(false) }
+    var expandedGroupId by remember { mutableStateOf<String?>(null) }
     var renamingGroup by remember { mutableStateOf<NoteGroup?>(null) }
     var deletingGroup by remember { mutableStateOf<NoteGroup?>(null) }
+    var toastMessage by remember { mutableStateOf<String?>(null) }
+    var toastIsWarning by remember { mutableStateOf(false) }
+    var toastVersion by remember { mutableIntStateOf(0) }
+
+    fun showToast(message: String, isWarning: Boolean = false) {
+        toastMessage = message
+        toastIsWarning = isWarning
+        toastVersion++
+    }
+
+    LaunchedEffect(toastVersion) {
+        if (toastVersion > 0 && toastMessage != null) {
+            delay(1600L)
+            toastMessage = null
+        }
+    }
 
     LaunchedEffect(Unit) { offsetY.animateTo(0f, tween(200)) }
 
@@ -1162,10 +1285,13 @@ fun NotesGroupManagerSheet(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black.copy(alpha = scrimAlpha))
-            .clickable(scrimInteraction, null, onClick = { animateDismiss() }),
+            // 与会话管理保持一致：点击遮罩仅收起侧滑，手动下拉关闭面板
+            .clickable(scrimInteraction, null, onClick = {
+                expandedGroupId = null
+            }),
         contentAlignment = Alignment.BottomCenter,
     ) {
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(unifiedHeight)
@@ -1179,7 +1305,7 @@ fun NotesGroupManagerSheet(
                 )
                 .nestedScroll(nestedScroll)
                 .draggable(dragState, Orientation.Vertical, onDragStopped = { settleDrag(it) })
-                .clickable(sheetInteraction, null, onClick = {})
+                .clickable(sheetInteraction, null, onClick = { expandedGroupId = null })
                 .navigationBarsPadding()
                 .padding(
                     start = UnifiedSheetTokens.HorizontalPadding,
@@ -1188,114 +1314,79 @@ fun NotesGroupManagerSheet(
                     bottom = 16.dp,
                 ),
         ) {
-            UnifiedSheetDragHandle()
-            Spacer(modifier = Modifier.height(8.dp))
-            SheetTitleHeader(title = "分组管理", trailingText = "${storeState.groups.size} 个自定义")
-            Spacer(modifier = Modifier.height(12.dp))
+            Column(modifier = Modifier.fillMaxSize()) {
+                UnifiedSheetDragHandle()
+                Spacer(modifier = Modifier.height(8.dp))
+                SheetTitleHeader(title = "分组管理")
+                Spacer(modifier = Modifier.height(14.dp))
 
-            LazyColumn(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(allGroups, key = { it.id }) { group ->
-                    val isSelected = storeState.selectedGroupId == group.id
-                    val count = storeState.countForGroup(group.id)
-                    val rowInteraction = remember { MutableInteractionSource() }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp)
-                            .clip(UnifiedSheetTokens.CardShape)
-                            .background(if (isSelected) LeafGreenDarkColors.SurfaceContainer else UnifiedSheetTokens.InnerCardBg)
-                            .border(
-                                1.dp,
-                                if (isSelected) LeafGreenDarkColors.PrimaryGreen else UnifiedSheetTokens.SubtleBorder,
-                                UnifiedSheetTokens.CardShape,
-                            )
-                            .clickable(rowInteraction, null) {
-                                onSelectGroup(group.id)
-                                animateDismiss()
-                            }
-                            .padding(horizontal = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        FileFolderIcon(
-                            color = if (isSelected) LeafGreenDarkColors.CommandHighlight else LeafGreenDarkColors.TextSecondary,
-                            modifier = Modifier.size(19.dp),
+                LazyColumn(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(bottom = 12.dp),
+                ) {
+                    items(allGroups, key = { it.id }) { group ->
+                        val isSelected = storeState.selectedGroupId == group.id
+                        val count = storeState.countForGroup(group.id)
+                        SwipeableGroupCapsuleRow(
+                            group = group,
+                            itemCount = count,
+                            isSelected = isSelected,
+                            isExpanded = expandedGroupId == group.id,
+                            onExpandChange = { expanded ->
+                                expandedGroupId = if (expanded) group.id else null
+                            },
+                            onClick = {
+                                if (expandedGroupId != null) {
+                                    expandedGroupId = null
+                                } else {
+                                    onSelectGroup(group.id)
+                                }
+                            },
+                            onRenameClick = {
+                                expandedGroupId = null
+                                renamingGroup = group
+                            },
+                            onDeleteClick = {
+                                expandedGroupId = null
+                                deletingGroup = group
+                            },
                         )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text(
-                            text = group.name,
-                            modifier = Modifier.weight(1f),
-                            style = TextStyle(
-                                color = if (isSelected) LeafGreenDarkColors.CommandHighlight else LeafGreenDarkColors.TextPrimary,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 14.sp,
-                                fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
-                                platformStyle = PlatformTextStyle(includeFontPadding = false),
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = "$count",
-                            style = TextStyle(
-                                color = LeafGreenDarkColors.TextSecondary,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 12.sp,
-                                platformStyle = PlatformTextStyle(includeFontPadding = false),
-                            ),
-                        )
-                        if (group.deletable) {
-                            Spacer(modifier = Modifier.width(10.dp))
-                            val renameInteraction = remember { MutableInteractionSource() }
-                            Text(
-                                text = "命名",
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .clickable(renameInteraction, null) { renamingGroup = group }
-                                    .padding(horizontal = 6.dp, vertical = 4.dp),
-                                style = TextStyle(
-                                    color = LeafGreenDarkColors.TextSecondary,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 11.5.sp,
-                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
-                                ),
-                            )
-                            Spacer(modifier = Modifier.width(2.dp))
-                            val delInteraction = remember { MutableInteractionSource() }
-                            Text(
-                                text = "删除",
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .clickable(delInteraction, null) { deletingGroup = group }
-                                    .padding(horizontal = 6.dp, vertical = 4.dp),
-                                style = TextStyle(
-                                    color = UnifiedSheetTokens.DangerAccent,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 11.5.sp,
-                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
-                                ),
-                            )
-                        }
                     }
                 }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                SheetSingleActionButton(
+                    label = "新建分组",
+                    onClick = {
+                        expandedGroupId = null
+                        showCreateGroupDialog = true
+                    },
+                )
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
-
-            SheetSingleActionButton(
-                label = "新建分组",
-                onClick = { showCreateGroupDialog = true },
-            )
+            // 复用会话管理同款底部居中轻提示胶囊
+            AnimatedVisibility(
+                visible = toastMessage != null,
+                enter = fadeIn(tween(150)),
+                exit = fadeOut(tween(200)),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 60.dp),
+            ) {
+                SessionStatusToastPill(
+                    message = toastMessage.orEmpty(),
+                    isWarning = toastIsWarning,
+                )
+            }
         }
 
         if (showCreateGroupDialog) {
             NoteGroupNameSheet(
-                title = "新建分组",
+                title = "新建",
                 initialName = "",
                 existingNames = existingGroupNames,
                 confirmLabel = "创建",
@@ -1308,6 +1399,7 @@ fun NotesGroupManagerSheet(
                     onCreateGroup(name)
                     showCreateGroupDialog = false
                     onLockImeHidden()
+                    showToast("已新建分组")
                 },
             )
         }
@@ -1315,7 +1407,7 @@ fun NotesGroupManagerSheet(
         val targetRenameGroup = renamingGroup
         if (targetRenameGroup != null) {
             NoteGroupNameSheet(
-                title = "重命名分组",
+                title = "命名",
                 initialName = targetRenameGroup.name,
                 existingNames = existingGroupNames - targetRenameGroup.name,
                 confirmLabel = "确定",
@@ -1328,6 +1420,7 @@ fun NotesGroupManagerSheet(
                     onRenameGroup(targetRenameGroup.id, newName)
                     renamingGroup = null
                     onLockImeHidden()
+                    showToast("已命名分组")
                 },
             )
         }
@@ -1343,7 +1436,7 @@ fun NotesGroupManagerSheet(
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(
                     text = if (noteCountInGroup > 0) {
-                        "分组「${targetDeleteGroup.name}」包含 $noteCountInGroup 项文档，请选择处理方式。"
+                        "分组「${targetDeleteGroup.name}」包含 $noteCountInGroup 项文件，请选择处理方式。"
                     } else {
                         "确定删除分组「${targetDeleteGroup.name}」？"
                     },
@@ -1358,20 +1451,22 @@ fun NotesGroupManagerSheet(
                 Spacer(modifier = Modifier.height(16.dp))
                 if (noteCountInGroup > 0) {
                     SheetSingleActionButton(
-                        label = "仅删分组，保留文档",
+                        label = "仅删分组，保留文件",
                         onClick = {
                             onDeleteGroup(targetDeleteGroup.id, false)
                             deletingGroup = null
+                            showToast("已删除分组，文件已保留")
                         },
                     )
                     Spacer(modifier = Modifier.height(10.dp))
                     SheetDualActionButtons(
-                        confirmLabel = "连同文档一并删除",
+                        confirmLabel = "连同文件一并删除",
                         isDanger = true,
                         onCancel = requestDismiss,
                         onConfirm = {
                             onDeleteGroup(targetDeleteGroup.id, true)
                             deletingGroup = null
+                            showToast("已删除分组及文件")
                         },
                     )
                 } else {
@@ -1382,9 +1477,223 @@ fun NotesGroupManagerSheet(
                         onConfirm = {
                             onDeleteGroup(targetDeleteGroup.id, false)
                             deletingGroup = null
+                            showToast("已删除分组")
                         },
                     )
                 }
+            }
+        }
+    }
+}
+
+/**
+ * 复用会话管理侧滑交互与双独立胶囊视觉的分组列表行：
+ * 左滑自定义分组露出右侧「命名」「删除」双圆胶囊。
+ */
+@Composable
+private fun SwipeableGroupCapsuleRow(
+    group: NoteGroup,
+    itemCount: Int,
+    isSelected: Boolean,
+    isExpanded: Boolean,
+    onExpandChange: (Boolean) -> Unit,
+    onClick: () -> Unit,
+    onRenameClick: () -> Unit,
+    onDeleteClick: () -> Unit,
+) {
+    val density = LocalDensity.current
+    val coroutineScope = rememberCoroutineScope()
+    val actionWidthDp = 60.dp
+    val actionGapDp = 8.dp
+    val maxRevealDp = actionWidthDp * 2 + actionGapDp * 2 // 136.dp
+    val maxRevealPx = with(density) { maxRevealDp.toPx() }
+    val revealPx = remember(group.id) { Animatable(0f) }
+
+    LaunchedEffect(isExpanded, group.deletable) {
+        val target = if (isExpanded && group.deletable) maxRevealPx else 0f
+        revealPx.animateTo(
+            targetValue = target,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = Spring.StiffnessMediumLow,
+            ),
+        )
+    }
+
+    val swipeState = rememberDraggableState { deltaX ->
+        if (!group.deletable) return@rememberDraggableState
+        val next = (revealPx.value - deltaX).coerceIn(0f, maxRevealPx)
+        coroutineScope.launch { revealPx.snapTo(next) }
+    }
+
+    val revealProgress = (revealPx.value / maxRevealPx).coerceIn(0f, 1f)
+    val currentEndPaddingDp = with(density) { revealPx.value.toDp() }
+    val rowInteraction = remember { MutableInteractionSource() }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(52.dp)
+            .then(
+                if (group.deletable) {
+                    Modifier.draggable(
+                        state = swipeState,
+                        orientation = Orientation.Horizontal,
+                        onDragStopped = { velocityX ->
+                            val shouldOpen = revealPx.value > maxRevealPx * 0.42f || velocityX < -450f
+                            onExpandChange(shouldOpen)
+                            coroutineScope.launch {
+                                revealPx.animateTo(
+                                    targetValue = if (shouldOpen) maxRevealPx else 0f,
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = Spring.StiffnessMediumLow,
+                                    ),
+                                )
+                            }
+                        },
+                    )
+                } else {
+                    Modifier
+                },
+            ),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        if (group.deletable && revealProgress > 0.04f) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight()
+                    .graphicsLayer {
+                        alpha = revealProgress
+                        val scale = 0.88f + 0.12f * revealProgress
+                        scaleX = scale
+                        scaleY = scale
+                    },
+                horizontalArrangement = Arrangement.spacedBy(actionGapDp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val renameInteraction = remember { MutableInteractionSource() }
+                Column(
+                    modifier = Modifier
+                        .width(actionWidthDp)
+                        .fillMaxHeight()
+                        .clip(CircleShape)
+                        .background(LeafGreenDarkColors.SurfaceContainer)
+                        .border(1.dp, LeafGreenDarkColors.SurfaceBorder, CircleShape)
+                        .clickable(renameInteraction, null, onClick = onRenameClick),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    PencilEditIcon(
+                        color = LeafGreenDarkColors.CommandHighlight,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = "命名",
+                        style = TextStyle(
+                            color = LeafGreenDarkColors.CommandHighlight,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
+                    )
+                }
+
+                val delInteraction = remember { MutableInteractionSource() }
+                Column(
+                    modifier = Modifier
+                        .width(actionWidthDp)
+                        .fillMaxHeight()
+                        .clip(CircleShape)
+                        .background(LeafGreenDarkColors.DangerFill)
+                        .clickable(delInteraction, null, onClick = onDeleteClick),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    CloseCrossIcon(
+                        color = LeafGreenDarkColors.DangerAccent,
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = "删除",
+                        style = TextStyle(
+                            color = LeafGreenDarkColors.DangerAccent,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
+                    )
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(end = currentEndPaddingDp)
+                .clip(CircleShape)
+                .background(LeafGreenDarkColors.InputBackground)
+                .border(
+                    width = 1.dp,
+                    color = if (isSelected) LeafGreenDarkColors.PrimaryGreen else LeafGreenDarkColors.SurfaceBorder,
+                    shape = CircleShape,
+                )
+                .clickable(rowInteraction, null, onClick = onClick)
+                .padding(1.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .width(54.dp)
+                    .clip(CircleShape)
+                    .background(LeafGreenDarkColors.SurfaceContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                FileFolderIcon(
+                    color = if (isSelected) LeafGreenDarkColors.CommandHighlight else LeafGreenDarkColors.TextSecondary,
+                    modifier = Modifier.size(19.dp),
+                )
+            }
+
+            Spacer(modifier = Modifier.width(12.dp))
+
+            Text(
+                text = group.name,
+                modifier = Modifier.weight(1f),
+                style = TextStyle(
+                    color = if (isSelected) LeafGreenDarkColors.CommandHighlight else LeafGreenDarkColors.TextPrimary,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 14.sp,
+                    fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+
+            Text(
+                text = "$itemCount",
+                style = TextStyle(
+                    color = LeafGreenDarkColors.TextSecondary,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
+            )
+
+            if (isSelected) {
+                CheckMarkIcon(
+                    color = LeafGreenDarkColors.CommandHighlight,
+                    modifier = Modifier
+                        .padding(start = 10.dp, end = 16.dp)
+                        .size(16.dp),
+                )
+            } else {
+                Spacer(modifier = Modifier.width(16.dp))
             }
         }
     }
@@ -1403,22 +1712,26 @@ private fun NoteGroupNameSheet(
     var fieldValue by remember(initialName) {
         mutableStateOf(TextFieldValue(initialName, TextRange(0, initialName.length)))
     }
+    var attemptedSubmit by remember(initialName) { mutableStateOf(false) }
+
     val trimmed = fieldValue.text.trim()
-    val errorMsg = remember(trimmed, existingNames, initialName) {
+    val unchanged = trimmed == initialName
+    val hasSuffixViolation = trimmed.isNotEmpty() && !unchanged && trimmed.contains('.')
+    val immediateError = remember(trimmed, existingNames, initialName) {
         when {
-            trimmed.isEmpty() -> null
-            trimmed == initialName -> null
+            trimmed.isEmpty() || unchanged -> null
             else -> {
                 val baseErr = FileToolMockData.validateSingleEntryName(trimmed)
                 when {
                     baseErr != null -> baseErr
-                    trimmed == NoteGroup.AllGroup.name || trimmed in existingNames -> "分组名称已存在"
+                    trimmed == NoteGroup.AllGroup.name || trimmed in existingNames -> "名称已存在"
                     else -> null
                 }
             }
         }
     }
-    val canConfirm = trimmed.isNotEmpty() && trimmed != initialName && errorMsg == null
+    val errorMsg = immediateError ?: if (attemptedSubmit && hasSuffixViolation) "名称不能带有后缀" else null
+    val canConfirm = trimmed.isNotEmpty() && !unchanged && immediateError == null && !(attemptedSubmit && hasSuffixViolation)
 
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -1436,6 +1749,16 @@ private fun NoteGroupNameSheet(
     fun hideIme() {
         focusManager.clearFocus(force = true)
         keyboardController?.hide()
+    }
+
+    fun trySubmit() {
+        if (trimmed.isEmpty() || unchanged || immediateError != null) return
+        if (hasSuffixViolation) {
+            attemptedSubmit = true
+            return
+        }
+        hideIme()
+        onConfirm(trimmed)
     }
 
     AdaptiveBottomSheet(
@@ -1472,7 +1795,10 @@ private fun NoteGroupNameSheet(
             }
             BasicTextField(
                 value = fieldValue,
-                onValueChange = { fieldValue = it },
+                onValueChange = {
+                    fieldValue = it
+                    attemptedSubmit = false
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .focusRequester(focusRequester),
@@ -1485,14 +1811,7 @@ private fun NoteGroupNameSheet(
                 ),
                 cursorBrush = SolidColor(LeafGreenDarkColors.InputCursor),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(
-                    onDone = {
-                        if (canConfirm) {
-                            hideIme()
-                            onConfirm(trimmed)
-                        }
-                    },
-                ),
+                keyboardActions = KeyboardActions(onDone = { trySubmit() }),
             )
         }
         if (errorMsg != null) {
@@ -1512,10 +1831,7 @@ private fun NoteGroupNameSheet(
             confirmLabel = confirmLabel,
             confirmEnabled = canConfirm,
             onCancel = requestDismiss,
-            onConfirm = {
-                hideIme()
-                onConfirm(trimmed)
-            },
+            onConfirm = { trySubmit() },
         )
     }
 }
@@ -1534,24 +1850,24 @@ fun CreateNoteSheet(
     onConfirm: (fileName: String) -> Unit,
 ) {
     var nameText by remember { mutableStateOf("") }
-    var hasEdited by remember { mutableStateOf(false) }
     var attemptedSubmit by remember { mutableStateOf(false) }
 
     val trimmed = nameText.trim()
-    val baseErr = FileToolMockData.validateSingleEntryName(trimmed)
-    val errorMsg = remember(trimmed, baseErr, hasEdited, attemptedSubmit, existingNames) {
-        when {
-            trimmed.isEmpty() -> if (hasEdited || attemptedSubmit) "名称不能为空" else null
-            baseErr != null -> baseErr
-            !FileToolMockData.hasValidFileExtension(trimmed) -> "名称必须带有后缀"
-            trimmed in existingNames -> "名称已存在"
-            else -> null
+    val missingSuffix = trimmed.isNotEmpty() && !FileToolMockData.hasValidFileExtension(trimmed)
+    val immediateErr = remember(trimmed, existingNames) {
+        if (trimmed.isEmpty()) {
+            null
+        } else {
+            val baseErr = FileToolMockData.validateSingleEntryName(trimmed)
+            when {
+                baseErr != null -> baseErr
+                trimmed in existingNames -> "名称已存在"
+                else -> null
+            }
         }
     }
-    val isNameValid = trimmed.isNotEmpty() &&
-        baseErr == null &&
-        FileToolMockData.hasValidFileExtension(trimmed) &&
-        trimmed !in existingNames
+    val errorMsg = immediateErr ?: if (attemptedSubmit && missingSuffix) "名称必须带有后缀" else null
+    val canConfirm = trimmed.isNotEmpty() && immediateErr == null && !(attemptedSubmit && missingSuffix)
 
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -1572,11 +1888,13 @@ fun CreateNoteSheet(
     }
 
     fun submit() {
-        attemptedSubmit = true
-        if (isNameValid) {
-            hideIme()
-            onConfirm(trimmed)
+        if (trimmed.isEmpty() || immediateErr != null) return
+        if (missingSuffix) {
+            attemptedSubmit = true
+            return
         }
+        hideIme()
+        onConfirm(trimmed)
     }
 
     AdaptiveBottomSheet(
@@ -1614,7 +1932,7 @@ fun CreateNoteSheet(
                 value = nameText,
                 onValueChange = {
                     nameText = it
-                    hasEdited = true
+                    attemptedSubmit = false
                 },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1646,7 +1964,7 @@ fun CreateNoteSheet(
         Spacer(modifier = Modifier.height(18.dp))
         SheetDualActionButtons(
             confirmLabel = "创建",
-            confirmEnabled = true,
+            confirmEnabled = canConfirm,
             onCancel = requestDismiss,
             onConfirm = { submit() },
         )
@@ -1666,10 +1984,13 @@ fun RenameNoteSheet(
         if (dot > 0) TextRange(0, dot) else TextRange(0, note.name.length)
     }
     var fieldValue by remember(note.id) { mutableStateOf(TextFieldValue(note.name, initialSel)) }
+    var attemptedSubmit by remember(note.id) { mutableStateOf(false) }
+
     val raw = fieldValue.text.trim()
     val unchanged = raw == note.name
-    val errorMsg = remember(raw, unchanged, siblingNames) {
-        if (unchanged) {
+    val missingSuffix = raw.isNotEmpty() && !unchanged && !FileToolMockData.hasValidFileExtension(raw)
+    val immediateErr = remember(raw, unchanged, siblingNames) {
+        if (raw.isEmpty() || unchanged) {
             null
         } else {
             val baseErr = FileToolMockData.validateSingleEntryName(raw)
@@ -1680,7 +2001,8 @@ fun RenameNoteSheet(
             }
         }
     }
-    val canConfirm = !unchanged && errorMsg == null
+    val errorMsg = immediateErr ?: if (attemptedSubmit && missingSuffix) "名称必须带有后缀" else null
+    val canConfirm = raw.isNotEmpty() && !unchanged && immediateErr == null && !(attemptedSubmit && missingSuffix)
 
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -1698,6 +2020,16 @@ fun RenameNoteSheet(
     fun hideIme() {
         focusManager.clearFocus(force = true)
         keyboardController?.hide()
+    }
+
+    fun submit() {
+        if (raw.isEmpty() || unchanged || immediateErr != null) return
+        if (missingSuffix) {
+            attemptedSubmit = true
+            return
+        }
+        hideIme()
+        onConfirm(raw)
     }
 
     AdaptiveBottomSheet(
@@ -1722,7 +2054,7 @@ fun RenameNoteSheet(
         ) {
             if (fieldValue.text.isEmpty()) {
                 Text(
-                    text = "输入名称",
+                    text = "输入文件名称",
                     style = TextStyle(
                         color = LeafGreenDarkColors.TextSecondary,
                         fontFamily = FontFamily.Monospace,
@@ -1733,7 +2065,10 @@ fun RenameNoteSheet(
             }
             BasicTextField(
                 value = fieldValue,
-                onValueChange = { fieldValue = it },
+                onValueChange = {
+                    fieldValue = it
+                    attemptedSubmit = false
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .focusRequester(focusRequester),
@@ -1746,14 +2081,7 @@ fun RenameNoteSheet(
                 ),
                 cursorBrush = SolidColor(LeafGreenDarkColors.InputCursor),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(
-                    onDone = {
-                        if (canConfirm) {
-                            hideIme()
-                            onConfirm(raw)
-                        }
-                    },
-                ),
+                keyboardActions = KeyboardActions(onDone = { submit() }),
             )
         }
         if (errorMsg != null) {
@@ -1773,10 +2101,7 @@ fun RenameNoteSheet(
             confirmLabel = "确定",
             confirmEnabled = canConfirm,
             onCancel = requestDismiss,
-            onConfirm = {
-                hideIme()
-                onConfirm(raw)
-            },
+            onConfirm = { submit() },
         )
     }
 }
@@ -1839,10 +2164,10 @@ fun DeleteNotesConfirmSheet(
 ) {
     val isSingle = notes.size == 1
     AdaptiveBottomSheet(onDismiss = onDismiss) { requestDismiss ->
-        SheetTitleHeader(title = if (isSingle) "删除文档" else "删除所选文档")
+        SheetTitleHeader(title = if (isSingle) "删除文件" else "删除所选文件")
         Spacer(modifier = Modifier.height(14.dp))
         Text(
-            text = if (isSingle) "确定删除 ${notes.first().name}？" else "确定删除选中的 ${notes.size} 项文档？",
+            text = if (isSingle) "确定删除 ${notes.first().name}？" else "确定删除选中的 ${notes.size} 项文件？",
             style = TextStyle(
                 color = LeafGreenDarkColors.TextPrimary,
                 fontFamily = FontFamily.Monospace,
@@ -2266,7 +2591,7 @@ fun NotesSortIcon(color: Color, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun NotesSearchIcon(color: Color, modifier: Modifier = Modifier) {
+internal fun NotesSearchIcon(color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
         val stroke = 1.6.dp.toPx()
         val r = size.minDimension * 0.30f

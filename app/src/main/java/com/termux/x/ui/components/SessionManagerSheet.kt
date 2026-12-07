@@ -292,46 +292,21 @@ fun SessionManagerOverlay(
             Column(
                 modifier = Modifier.fillMaxSize(),
             ) {
-                // 顶部下拉把手指示条
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .width(38.dp)
-                            .height(4.dp)
-                            .clip(CircleShape)
-                            .background(LeafGreenDarkColors.TextSecondary.copy(alpha = 0.45f)),
-                    )
-                }
-
+                // 顶部下拉把手与标题（与分组管理完全统一）
+                UnifiedSheetDragHandle()
                 Spacer(modifier = Modifier.height(8.dp))
-
-                // 标题：会话管理
-                Text(
-                    text = "会话管理",
-                    style = TextStyle(
-                        color = LeafGreenDarkColors.TextPrimary,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                    ),
-                )
+                SheetTitleHeader(title = "会话管理")
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                // 会话列表区（底部预留空间给轻提示与右下角「+ 新建会话」胶囊）
+                // 会话列表区
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
-                    contentPadding = PaddingValues(bottom = 96.dp),
+                    contentPadding = PaddingValues(bottom = 12.dp),
                 ) {
                     itemsIndexed(
                         items = sessions,
@@ -368,40 +343,13 @@ fun SessionManagerOverlay(
                         )
                     }
                 }
-            }
 
-            // 底部居中轻提示胶囊（对应 193902.jpg「已关闭会话」与 193954.jpg「已新建会话」）
-            AnimatedVisibility(
-                visible = toastMessage != null,
-                enter = fadeIn(tween(150)),
-                exit = fadeOut(tween(200)),
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 58.dp),
-            ) {
-                SessionStatusToastPill(
-                    message = toastMessage.orEmpty(),
-                    isWarning = toastIsWarning,
-                )
-            }
+                Spacer(modifier = Modifier.height(12.dp))
 
-            // 右下角「+ 新建会话」胶囊按钮
-            val createInteraction = remember { MutableInteractionSource() }
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .height(46.dp)
-                    .clip(CircleShape)
-                    .background(LeafGreenDarkColors.SurfaceContainer)
-                    .border(
-                        width = 1.dp,
-                        color = LeafGreenDarkColors.PrimaryGreen,
-                        shape = CircleShape,
-                    )
-                    .clickable(
-                        interactionSource = createInteraction,
-                        indication = null,
-                    ) {
+                // 底部全宽「新建会话」按钮（与分组管理「新建分组」位置和样式完全一致）
+                SheetSingleActionButton(
+                    label = "新建会话",
+                    onClick = {
                         expandedSessionId = null
                         val targetIndex = sessions.size
                         onCreateSession()
@@ -410,30 +358,22 @@ fun SessionManagerOverlay(
                             withFrameNanos { }
                             listState.animateScrollToItem(targetIndex)
                         }
-                    }
-                    .padding(horizontal = 20.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = "+",
-                    style = TextStyle(
-                        color = LeafGreenDarkColors.CommandHighlight,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Normal,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                    ),
+                    },
                 )
-                Text(
-                    text = "新建会话",
-                    style = TextStyle(
-                        color = LeafGreenDarkColors.CommandHighlight,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Medium,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                    ),
+            }
+
+            // 底部居中轻提示胶囊（浮于底部新建按钮上方）
+            AnimatedVisibility(
+                visible = toastMessage != null,
+                enter = fadeIn(tween(150)),
+                exit = fadeOut(tween(200)),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 60.dp),
+            ) {
+                SessionStatusToastPill(
+                    message = toastMessage.orEmpty(),
+                    isWarning = toastIsWarning,
                 )
             }
         }
@@ -690,7 +630,7 @@ private fun SwipeableSessionCapsuleRow(
  * 底部居中状态轻提示胶囊（对应 193902.jpg「已关闭会话」与 193954.jpg「已新建会话」）。
  */
 @Composable
-private fun SessionStatusToastPill(
+internal fun SessionStatusToastPill(
     message: String,
     isWarning: Boolean = false,
     modifier: Modifier = Modifier,
@@ -753,6 +693,7 @@ private fun RenameSessionModal(
     }
     val charCount = textFieldValue.text.codePointCount(0, textFieldValue.text.length)
     val isOverLimit = charCount > 4
+    val canConfirm = textFieldValue.text.isNotBlank()
 
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -790,7 +731,7 @@ private fun RenameSessionModal(
                 .border(
                     width = 1.dp,
                     color = if (isOverLimit) {
-                        UnifiedSheetTokens.DangerAccent.copy(alpha = 0.85f)
+                        LeafGreenDarkColors.AccentAmber.copy(alpha = 0.85f)
                     } else {
                         LeafGreenDarkColors.InputBorder
                     },
@@ -831,8 +772,10 @@ private fun RenameSessionModal(
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(
                         onDone = {
-                            hideIme()
-                            onConfirm(textFieldValue.text)
+                            if (canConfirm) {
+                                hideIme()
+                                onConfirm(textFieldValue.text)
+                            }
                         },
                     ),
                 )
@@ -843,7 +786,7 @@ private fun RenameSessionModal(
             Text(
                 text = "$charCount/4",
                 style = TextStyle(
-                    color = if (isOverLimit) UnifiedSheetTokens.DangerAccent else LeafGreenDarkColors.TextSecondary,
+                    color = if (isOverLimit) LeafGreenDarkColors.AccentAmber else LeafGreenDarkColors.TextSecondary,
                     fontFamily = FontFamily.Monospace,
                     fontSize = 12.sp,
                     platformStyle = PlatformTextStyle(includeFontPadding = false),
@@ -868,6 +811,7 @@ private fun RenameSessionModal(
 
         SheetDualActionButtons(
             confirmLabel = "确定",
+            confirmEnabled = canConfirm,
             onCancel = requestDismiss,
             onConfirm = {
                 hideIme()
@@ -878,7 +822,7 @@ private fun RenameSessionModal(
 }
 
 @Composable
-private fun CheckMarkIcon(
+internal fun CheckMarkIcon(
     color: Color,
     modifier: Modifier = Modifier,
 ) {
@@ -950,7 +894,7 @@ private fun CircleCheckIcon(
 }
 
 @Composable
-private fun PencilEditIcon(
+internal fun PencilEditIcon(
     color: Color,
     modifier: Modifier = Modifier,
 ) {
@@ -973,7 +917,7 @@ private fun PencilEditIcon(
 }
 
 @Composable
-private fun CloseCrossIcon(
+internal fun CloseCrossIcon(
     color: Color,
     modifier: Modifier = Modifier,
 ) {

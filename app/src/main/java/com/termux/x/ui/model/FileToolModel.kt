@@ -34,6 +34,46 @@ enum class FileViewMode {
 }
 
 /**
+ * 「文件」页搜索范围：目录内搜索（含子目录）/ 全局搜索（由当前层级自动决定）。
+ */
+enum class FileSearchScope(val label: String) {
+    InDirectory("目录内"),
+    Global("全局"),
+}
+
+/**
+ * 「文件」页搜索对象范围开关：全部 / 仅文件 / 仅目录。
+ */
+enum class FileSearchExcludeMode(val label: String) {
+    None("全部"),
+    ExcludeDirectories("文件"),
+    ExcludeFiles("目录");
+
+    fun next(): FileSearchExcludeMode = when (this) {
+        None -> ExcludeDirectories
+        ExcludeDirectories -> ExcludeFiles
+        ExcludeFiles -> None
+    }
+
+    fun matches(node: FileNode): Boolean = when (this) {
+        None -> true
+        ExcludeDirectories -> !node.isDirectory
+        ExcludeFiles -> node.isDirectory
+    }
+}
+
+/**
+ * 文件搜索命中结果（保留所属真实目录路径与匹配度分值，支持深层直接打开、跳转与操作）。
+ */
+@Immutable
+data class FileSearchHit(
+    val node: FileNode,
+    val parentHomeSegments: List<String>,
+    val displayParentPath: String,
+    val matchScore: Int = 0,
+)
+
+/**
  * 目录 / 项目 / 便签统一排序方式（三端各自独立持久化，默认最新优先）。
  */
 enum class EntrySortOrder(val label: String) {
@@ -203,7 +243,7 @@ data class FileNode(
 
     val subtitle: String
         get() = when (type) {
-            FileEntryType.Folder -> "文件夹"
+            FileEntryType.Folder -> "目录"
             FileEntryType.ProjectFolder -> "项目目录"
             FileEntryType.File -> sizeText.ifEmpty { formatFileSize(sizeBytes) }
         }
@@ -228,14 +268,14 @@ data class FileNode(
 
     val typeLabel: String
         get() = when (type) {
-            FileEntryType.Folder -> "文件夹"
+            FileEntryType.Folder -> "目录"
             FileEntryType.ProjectFolder -> "项目目录"
             FileEntryType.File -> "普通文件"
         }
 
     val shortTypeLabel: String
         get() = when (type) {
-            FileEntryType.Folder -> "文件夹"
+            FileEntryType.Folder -> "目录"
             FileEntryType.ProjectFolder -> "项目目录"
             FileEntryType.File -> "文件"
         }
@@ -960,6 +1000,115 @@ object FileToolMockData {
                 typeFilter.matches(node)
         }
         return sortNodes(filtered, sortOrder)
+    }
+
+    /**
+     * 递归搜索文件/目录，并按匹配程度从高到低排序（不再强行将目录置顶于文件之上）：
+     * - 根目录默认 Global（跨 ~/home 与 ~/project-storage）；子目录默认 InDirectory（仅当前目录及全部子目录）；
+     * - 支持通过 excludeMode 排除目录或排除文件。
+     */
+    fun searchNodes(
+        homeRoot: List<FileNode>,
+        currentHomeSegments: List<String>,
+        section: FileToolSection,
+        query: String,
+        scope: FileSearchScope,
+        excludeMode: FileSearchExcludeMode = FileSearchExcludeMode.None,
+        typeFilter: FileTypeFilter = FileTypeFilter.All,
+    ): List<FileSearchHit> {
+        val trimmedQuery = query.trim()
+        if (trimmedQuery.isEmpty()) return emptyList()
+        val queryLower = trimmedQuery.lowercase(Locale.ROOT)
+
+        fun computeMatchScore(node: FileNode, depth: Int): Int {
+            val nameLower = node.name.lowercase(Locale.ROOT)
+            val matchIndex = nameLower.indexOf(queryLower)
+            if (matchIndex < 0) return -1
+
+            val dotIndex = if (!node.isDirectory) nameLower.lastIndexOf('.') else -1
+            val stemLower = if (dotIndex > 0) nameLower.substring(0, dotIndex) else nameLower
+
+            val tierScore = when {
+                nameLower == queryLower -> 10_000
+                stemLower == queryLower -> 8_500
+                nameLower.startsWith(queryLower) -> 7_000
+                matchIndex > 0 && nameLower[matchIndex - 1] in charArrayOf('_', '-', '.', ' ', '/') -> 5_500
+                else -> 4_000
+            }
+            val coverageBonus = ((queryLower.length.toFloat() / nameLower.length.coerceAtLeast(1)) * 500f).toInt()
+            val positionPenalty = (matchIndex * 12).coerceAtMost(360)
+            val depthPenalty = (depth * 8).coerceAtMost(120)
+            return tierScore + coverageBonus - positionPenalty - depthPenalty
+        }
+
+        val results = mutableListOf<FileSearchHit>()
+
+        fun walk(
+            entries: List<FileNode>,
+            parentSegments: List<String>,
+            excludeProjectStorageAtHomeRoot: Boolean,
+        ) {
+            for (node in entries) {
+                val isProjectContainer = parentSegments.isEmpty() &&
+                    node.isDirectory &&
+                    node.name == PROJECT_STORAGE_DIR_NAME
+                if (isProjectContainer && excludeProjectStorageAtHomeRoot) {
+                    continue
+                }
+                if (!isProjectContainer && excludeMode.matches(node) && typeFilter.matches(node)) {
+                    val score = computeMatchScore(node, parentSegments.size)
+                    if (score >= 0) {
+                        results.add(
+                            FileSearchHit(
+                                node = node,
+                                parentHomeSegments = parentSegments,
+                                displayParentPath = toDisplayPath(parentSegments),
+                                matchScore = score,
+                            ),
+                        )
+                    }
+                }
+                if (node.isDirectory && node.children.isNotEmpty()) {
+                    walk(
+                        entries = node.children,
+                        parentSegments = parentSegments + node.name,
+                        excludeProjectStorageAtHomeRoot = false,
+                    )
+                }
+            }
+        }
+
+        when (scope) {
+            FileSearchScope.InDirectory -> {
+                var startEntries = homeRoot
+                for (segment in currentHomeSegments) {
+                    val match = startEntries.firstOrNull { it.isDirectory && it.name == segment }
+                        ?: return emptyList()
+                    startEntries = match.children
+                }
+                walk(
+                    entries = startEntries,
+                    parentSegments = currentHomeSegments,
+                    excludeProjectStorageAtHomeRoot = (section == FileToolSection.Directory && currentHomeSegments.isEmpty()),
+                )
+            }
+            FileSearchScope.Global -> {
+                walk(
+                    entries = homeRoot,
+                    parentSegments = emptyList(),
+                    excludeProjectStorageAtHomeRoot = false,
+                )
+            }
+        }
+
+        // 严格按匹配程度降序排列；同分按名称短优先、修改时间新优先、名称升序稳定兜底
+        return results.sortedWith(
+            compareByDescending<FileSearchHit> { it.matchScore }
+                .thenBy { it.node.name.length }
+                .thenByDescending { it.node.modifiedAtMs }
+                .thenBy { it.node.name.lowercase(Locale.ROOT) }
+                .thenBy { it.displayParentPath },
+        )
     }
 
     fun calculateRecursiveStats(node: FileNode): Pair<Long, Int> {

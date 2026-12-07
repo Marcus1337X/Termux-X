@@ -42,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -77,6 +78,8 @@ import com.termux.x.ui.model.FileActionAvailability
 import com.termux.x.ui.model.FileEntryType
 import com.termux.x.ui.model.FileNode
 import com.termux.x.ui.model.FileOperation
+import com.termux.x.ui.model.FileSearchExcludeMode
+import com.termux.x.ui.model.FileSearchScope
 import com.termux.x.ui.model.FileToolMockData
 import com.termux.x.ui.model.FileToolSection
 import com.termux.x.ui.model.FileTypeFilter
@@ -108,6 +111,8 @@ fun FileToolScreen(
     selectedIds: Set<String>,
     onDirectoryPathChange: (List<String>) -> Unit,
     onProjectPathChange: (List<String>) -> Unit,
+    onNavigateToHomeDirectory: (targetHomeSegments: List<String>) -> Unit,
+    onRequestShowImeWindowMode: () -> Unit,
     onSortOrderChange: (EntrySortOrder) -> Unit,
     onTypeFilterChange: (FileTypeFilter) -> Unit,
     onSelectedIdsChange: (Set<String>) -> Unit,
@@ -119,11 +124,20 @@ fun FileToolScreen(
     modifier: Modifier = Modifier,
 ) {
     var viewMode by remember { mutableStateOf(FileViewMode.List) }
+    var searchQuery by remember { mutableStateOf("") }
+    var searchExcludeMode by remember { mutableStateOf(FileSearchExcludeMode.None) }
     val haptic = LocalHapticFeedback.current
 
+    val isSearching = searchQuery.isNotBlank()
     val currentSectionSegments = when (section) {
         FileToolSection.Directory -> directoryPath
         FileToolSection.Project -> projectPath
+    }
+    // 根目录默认全局搜索，子目录内默认目录内递归搜索（自动决定，无需手动切换）
+    val effectiveSearchScope = if (currentSectionSegments.isEmpty()) {
+        FileSearchScope.Global
+    } else {
+        FileSearchScope.InDirectory
     }
     val currentHomeSegments = remember(section, currentSectionSegments) {
         FileToolMockData.toHomeSegments(section, currentSectionSegments)
@@ -137,15 +151,51 @@ fun FileToolScreen(
             typeFilter = typeFilter,
         )
     }
+    val searchHits = remember(homeTree, currentHomeSegments, section, searchQuery, effectiveSearchScope, searchExcludeMode, typeFilter) {
+        if (searchQuery.isBlank()) {
+            emptyList()
+        } else {
+            FileToolMockData.searchNodes(
+                homeRoot = homeTree,
+                currentHomeSegments = currentHomeSegments,
+                section = section,
+                query = searchQuery,
+                scope = effectiveSearchScope,
+                excludeMode = searchExcludeMode,
+                typeFilter = typeFilter,
+            )
+        }
+    }
+    val displayedEntries = remember(isSearching, searchHits, currentEntries) {
+        if (isSearching) searchHits.map { it.node } else currentEntries
+    }
+    val searchHitById = remember(searchHits) {
+        searchHits.associateBy { it.node.id }
+    }
+    val parentPathById = remember(searchHits) {
+        searchHits.associate { it.node.id to it.displayParentPath }
+    }
 
-    // 过滤已失效 ID，保证所选节点始终与当前目录视图一致
-    val selectedNodes = remember(currentEntries, selectedIds) {
-        if (selectedIds.isEmpty()) emptyList() else currentEntries.filter { it.id in selectedIds }
+    // 过滤已失效 ID，保证所选节点始终与当前视图一致
+    val selectedNodes = remember(displayedEntries, selectedIds) {
+        if (selectedIds.isEmpty()) emptyList() else displayedEntries.filter { it.id in selectedIds }
     }
     val isSelectionMode = selectedNodes.isNotEmpty()
     val isProjectRoot = FileToolMockData.isProjectStorageRoot(currentHomeSegments)
-    val availability = remember(selectedNodes, currentHomeSegments) {
-        FileToolMockData.computeActionAvailability(selectedNodes, currentHomeSegments)
+    val effectiveActionParentSegments = remember(isSearching, selectedNodes, searchHitById, currentHomeSegments) {
+        if (!isSearching) {
+            currentHomeSegments
+        } else {
+            val parents = selectedNodes.mapNotNull { searchHitById[it.id]?.parentHomeSegments }.distinct()
+            if (parents.size == 1) parents.first() else null
+        }
+    }
+    val availability = remember(selectedNodes, effectiveActionParentSegments) {
+        if (effectiveActionParentSegments != null) {
+            FileToolMockData.computeActionAvailability(selectedNodes, effectiveActionParentSegments)
+        } else {
+            FileActionAvailability()
+        }
     }
 
     val displayPath = remember(section, currentSectionSegments) {
@@ -157,6 +207,7 @@ fun FileToolScreen(
     }
 
     fun navigateToRoot() {
+        searchQuery = ""
         when (section) {
             FileToolSection.Directory -> if (directoryPath.isNotEmpty()) {
                 onDirectoryPathChange(emptyList())
@@ -168,6 +219,7 @@ fun FileToolScreen(
     }
 
     fun navigateUp() {
+        searchQuery = ""
         when (section) {
             FileToolSection.Directory -> if (directoryPath.isNotEmpty()) {
                 onDirectoryPathChange(directoryPath.dropLast(1))
@@ -190,10 +242,30 @@ fun FileToolScreen(
         onSelectedIdsChange(next)
     }
 
-    // 返回键逻辑：优先退出选择模式 -> 未选择时返回上一级目录
-    BackHandler(enabled = isSelectionMode || currentSectionSegments.isNotEmpty()) {
+    fun handleItemClick(node: FileNode) {
+        if (isSelectionMode) {
+            toggleSelectItem(node.id)
+        } else if (isSearching) {
+            val hit = searchHitById[node.id] ?: return
+            if (node.isDirectory) {
+                searchQuery = ""
+                onSelectedIdsChange(emptySet())
+                onNavigateToHomeDirectory(hit.parentHomeSegments + node.name)
+            } else {
+                onOpenFile(hit.parentHomeSegments, node)
+            }
+        } else if (node.isDirectory) {
+            enterDirectory(node.name)
+        } else {
+            onOpenFile(currentHomeSegments, node)
+        }
+    }
+
+    // 返回键逻辑：优先退出选择模式 -> 清空搜索 -> 返回上一级目录
+    BackHandler(enabled = isSelectionMode || isSearching || currentSectionSegments.isNotEmpty()) {
         when {
             isSelectionMode -> onSelectedIdsChange(emptySet())
+            isSearching -> searchQuery = ""
             currentSectionSegments.isNotEmpty() -> navigateUp()
         }
     }
@@ -238,7 +310,131 @@ fun FileToolScreen(
             modifier = Modifier.padding(horizontal = 14.dp),
         )
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // 搜索栏：根目录自动全局搜索、子目录自动目录内递归搜索；按匹配度排序，右侧提供排除目录/文件小开关
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp)
+                .height(44.dp)
+                .recessedWell(shape = RoundedCornerShape(14.dp))
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            NotesSearchIcon(
+                color = LeafGreenDarkColors.AccentBlue,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                if (searchQuery.isEmpty()) {
+                    Text(
+                        text = if (effectiveSearchScope == FileSearchScope.Global) {
+                            "全局搜索文件或目录"
+                        } else {
+                            "搜索当前目录及子目录"
+                        },
+                        style = TextStyle(
+                            color = LeafGreenDarkColors.TextMuted,
+                            fontFamily = LeafGreenDarkColors.UiFontFamily,
+                            fontSize = 13.sp,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                BasicTextField(
+                    value = searchQuery,
+                    onValueChange = {
+                        searchQuery = it
+                        onSelectedIdsChange(emptySet())
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { if (it.isFocused) onRequestShowImeWindowMode() },
+                    singleLine = true,
+                    textStyle = TextStyle(
+                        color = LeafGreenDarkColors.TextPrimary,
+                        fontFamily = LeafGreenDarkColors.UiFontFamily,
+                        fontSize = 13.5.sp,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
+                    cursorBrush = SolidColor(LeafGreenDarkColors.InputCursor),
+                )
+            }
+            if (searchQuery.isNotEmpty()) {
+                val clearInteraction = remember { MutableInteractionSource() }
+                Text(
+                    text = "清空",
+                    modifier = Modifier
+                        .padding(horizontal = 6.dp)
+                        .clickable(clearInteraction, null) {
+                            searchQuery = ""
+                            onSelectedIdsChange(emptySet())
+                        },
+                    style = TextStyle(
+                        color = LeafGreenDarkColors.AccentBlue,
+                        fontFamily = LeafGreenDarkColors.UiFontFamily,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
+                )
+            }
+            Spacer(modifier = Modifier.width(6.dp))
+            val excludeInteraction = remember { MutableInteractionSource() }
+            val excludeAccent = when (searchExcludeMode) {
+                FileSearchExcludeMode.None -> LeafGreenDarkColors.TextSecondary
+                FileSearchExcludeMode.ExcludeDirectories -> LeafGreenDarkColors.AccentBlue
+                FileSearchExcludeMode.ExcludeFiles -> LeafGreenDarkColors.AccentAmber
+            }
+            Box(
+                modifier = Modifier
+                    .height(26.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (searchExcludeMode == FileSearchExcludeMode.None) {
+                            LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.55f)
+                        } else {
+                            excludeAccent.copy(alpha = 0.16f)
+                        },
+                    )
+                    .border(
+                        width = 0.85.dp,
+                        color = if (searchExcludeMode == FileSearchExcludeMode.None) {
+                            LeafGreenDarkColors.SurfaceBorder.copy(alpha = 0.72f)
+                        } else {
+                            excludeAccent.copy(alpha = 0.62f)
+                        },
+                        shape = CircleShape,
+                    )
+                    .clickable(excludeInteraction, null) {
+                        searchExcludeMode = searchExcludeMode.next()
+                        onSelectedIdsChange(emptySet())
+                    }
+                    .padding(horizontal = 9.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = searchExcludeMode.label,
+                    style = TextStyle(
+                        color = excludeAccent,
+                        fontFamily = LeafGreenDarkColors.UiFontFamily,
+                        fontSize = 11.5.sp,
+                        fontWeight = if (searchExcludeMode == FileSearchExcludeMode.None) FontWeight.Medium else FontWeight.SemiBold,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
+                    maxLines = 1,
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
 
         // 中部文件浏览区（点击列表/网格空白处立即退出选择模式）
         val blankAreaInteraction = remember { MutableInteractionSource() }
@@ -253,7 +449,7 @@ fun FileToolScreen(
                     onClick = { onSelectedIdsChange(emptySet()) },
                 ),
         ) {
-            if (currentEntries.isEmpty()) {
+            if (displayedEntries.isEmpty()) {
                 Box(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center,
@@ -262,12 +458,18 @@ fun FileToolScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Text(
-                            text = if (typeFilter == FileTypeFilter.All) {
-                                "空目录"
-                            } else {
+                        val emptyText = when {
+                            isSearching && typeFilter != FileTypeFilter.All ->
+                                "未找到匹配的「${typeFilter.label}」文件"
+                            isSearching ->
+                                "未找到匹配的文件或目录"
+                            typeFilter != FileTypeFilter.All ->
                                 "当前筛选下暂无「${typeFilter.label}」文件"
-                            },
+                            else ->
+                                "空目录"
+                        }
+                        Text(
+                            text = emptyText,
                             style = TextStyle(
                                 color = LeafGreenDarkColors.TextSecondary,
                                 fontFamily = LeafGreenDarkColors.UiFontFamily,
@@ -307,18 +509,12 @@ fun FileToolScreen(
                 }
             } else if (viewMode == FileViewMode.List) {
                 FileListContent(
-                    entries = currentEntries,
+                    entries = displayedEntries,
                     isSelectionMode = isSelectionMode,
                     selectedIds = selectedIds,
-                    onItemClick = { node ->
-                        if (isSelectionMode) {
-                            toggleSelectItem(node.id)
-                        } else if (node.isDirectory) {
-                            enterDirectory(node.name)
-                        } else {
-                            onOpenFile(currentHomeSegments, node)
-                        }
-                    },
+                    highlightQuery = searchQuery,
+                    parentPathById = parentPathById,
+                    onItemClick = { node -> handleItemClick(node) },
                     onItemLongClick = { node ->
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         if (!isSelectionMode) {
@@ -330,18 +526,12 @@ fun FileToolScreen(
                 )
             } else {
                 FileGridContent(
-                    entries = currentEntries,
+                    entries = displayedEntries,
                     isSelectionMode = isSelectionMode,
                     selectedIds = selectedIds,
-                    onItemClick = { node ->
-                        if (isSelectionMode) {
-                            toggleSelectItem(node.id)
-                        } else if (node.isDirectory) {
-                            enterDirectory(node.name)
-                        } else {
-                            onOpenFile(currentHomeSegments, node)
-                        }
-                    },
+                    highlightQuery = searchQuery,
+                    parentPathById = parentPathById,
+                    onItemClick = { node -> handleItemClick(node) },
                     onItemLongClick = { node ->
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         if (!isSelectionMode) {
@@ -354,19 +544,20 @@ fun FileToolScreen(
             }
         }
 
-        // 底部控制区：选择模式显示控制行 + 双排 8 操作栏；正常模式上方显示导航/新建图标组、下方显示「文件 / 便签」快捷工具栏
+        // 底部控制区：选择模式显示控制行 + 双排 8 操作栏；正常模式上方显示导航/新建图标组、下方显示「文件 / 编辑」快捷工具栏
         if (isSelectionMode) {
             FileSelectionBottomPanel(
                 selectedCount = selectedNodes.size,
                 availability = availability,
                 onSelectAll = {
-                    onSelectedIdsChange(currentEntries.map { it.id }.toSet())
+                    onSelectedIdsChange(displayedEntries.map { it.id }.toSet())
                 },
                 onCancel = {
                     onSelectedIdsChange(emptySet())
                 },
                 onOperationClick = { op ->
-                    onFileOperation(op, currentHomeSegments, selectedNodes)
+                    val actionParent = effectiveActionParentSegments ?: return@FileSelectionBottomPanel
+                    onFileOperation(op, actionParent, selectedNodes)
                 },
             )
         } else {
@@ -1280,6 +1471,8 @@ private fun FileListContent(
     entries: List<FileNode>,
     isSelectionMode: Boolean,
     selectedIds: Set<String>,
+    highlightQuery: String = "",
+    parentPathById: Map<String, String> = emptyMap(),
     onItemClick: (FileNode) -> Unit,
     onItemLongClick: (FileNode) -> Unit,
 ) {
@@ -1353,8 +1546,12 @@ private fun FileListContent(
                                 modifier = Modifier.weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
+                                val highlightedName = remember(node.name, highlightQuery) {
+                                    buildSearchHighlightedName(node.name, highlightQuery)
+                                }
+                                val matchParentPath = parentPathById[node.id]
                                 Text(
-                                    text = node.name,
+                                    text = highlightedName,
                                     style = TextStyle(
                                         color = LeafGreenDarkColors.TextPrimary,
                                         fontFamily = LeafGreenDarkColors.UiFontFamily,
@@ -1370,7 +1567,8 @@ private fun FileListContent(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     Text(
-                                        text = node.displayTime,
+                                        text = matchParentPath ?: node.displayTime,
+                                        modifier = if (matchParentPath != null) Modifier.weight(1f, fill = false) else Modifier,
                                         style = TextStyle(
                                             color = LeafGreenDarkColors.TextMuted,
                                             fontFamily = FontFamily.Monospace,
@@ -1378,6 +1576,7 @@ private fun FileListContent(
                                             platformStyle = PlatformTextStyle(includeFontPadding = false),
                                         ),
                                         maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
                                         text = "|",
@@ -1433,6 +1632,8 @@ private fun FileGridContent(
     entries: List<FileNode>,
     isSelectionMode: Boolean,
     selectedIds: Set<String>,
+    highlightQuery: String = "",
+    parentPathById: Map<String, String> = emptyMap(),
     onItemClick: (FileNode) -> Unit,
     onItemLongClick: (FileNode) -> Unit,
 ) {
@@ -1517,8 +1718,12 @@ private fun FileGridContent(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
+                                val highlightedName = remember(node.name, highlightQuery) {
+                                    buildSearchHighlightedName(node.name, highlightQuery)
+                                }
+                                val matchParentPath = parentPathById[node.id]
                                 Text(
-                                    text = node.name,
+                                    text = highlightedName,
                                     style = TextStyle(
                                         color = LeafGreenDarkColors.TextPrimary,
                                         fontFamily = LeafGreenDarkColors.UiFontFamily,
@@ -1529,41 +1734,55 @@ private fun FileGridContent(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                ) {
+                                if (matchParentPath != null) {
                                     Text(
-                                        text = node.displayTime,
+                                        text = matchParentPath,
                                         style = TextStyle(
                                             color = LeafGreenDarkColors.TextMuted,
-                                            fontFamily = FontFamily.Monospace,
-                                            fontSize = 11.sp,
-                                            platformStyle = PlatformTextStyle(includeFontPadding = false),
-                                        ),
-                                        maxLines = 1,
-                                    )
-                                    Text(
-                                        text = "|",
-                                        style = TextStyle(
-                                            color = LeafGreenDarkColors.SurfaceBorder,
                                             fontFamily = FontFamily.Monospace,
                                             fontSize = 10.5.sp,
                                             platformStyle = PlatformTextStyle(includeFontPadding = false),
                                         ),
                                         maxLines = 1,
-                                    )
-                                    Text(
-                                        text = node.displaySize,
-                                        style = TextStyle(
-                                            color = LeafGreenDarkColors.TextMuted,
-                                            fontFamily = FontFamily.Monospace,
-                                            fontSize = 11.sp,
-                                            platformStyle = PlatformTextStyle(includeFontPadding = false),
-                                        ),
-                                        maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
+                                } else {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    ) {
+                                        Text(
+                                            text = node.displayTime,
+                                            style = TextStyle(
+                                                color = LeafGreenDarkColors.TextMuted,
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 11.sp,
+                                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                            ),
+                                            maxLines = 1,
+                                        )
+                                        Text(
+                                            text = "|",
+                                            style = TextStyle(
+                                                color = LeafGreenDarkColors.SurfaceBorder,
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 10.5.sp,
+                                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                            ),
+                                            maxLines = 1,
+                                        )
+                                        Text(
+                                            text = node.displaySize,
+                                            style = TextStyle(
+                                                color = LeafGreenDarkColors.TextMuted,
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 11.sp,
+                                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                            ),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -2020,26 +2239,30 @@ fun CreateFileEntryModal(
         )
     }
     var nameText by remember { mutableStateOf("") }
-    var hasEdited by remember { mutableStateOf(false) }
     var attemptedSubmit by remember { mutableStateOf(false) }
 
     val trimmedName = nameText.trim()
     val isFileMode = selectedType == FileEntryType.File
     val isProjectMode = selectedType == FileEntryType.ProjectFolder
-    val baseError = FileToolMockData.validateSingleEntryName(trimmedName)
-    val validationError = when {
-        trimmedName.isEmpty() -> if (hasEdited || attemptedSubmit) "名称不能为空" else null
-        baseError != null -> baseError
+    val suffixViolationMsg = when {
+        trimmedName.isEmpty() -> null
         isFileMode && !hasValidFileExtension(trimmedName) -> "名称必须带有后缀"
         isProjectMode && trimmedName.contains('.') -> "名称不能带有后缀"
-        trimmedName in existingNames -> "名称已存在"
         else -> null
     }
-    val isNameValid = trimmedName.isNotEmpty() &&
-        baseError == null &&
-        (!isFileMode || hasValidFileExtension(trimmedName)) &&
-        (!isProjectMode || !trimmedName.contains('.')) &&
-        trimmedName !in existingNames
+    val immediateError = when {
+        trimmedName.isEmpty() -> null
+        else -> {
+            val baseError = FileToolMockData.validateSingleEntryName(trimmedName)
+            when {
+                baseError != null -> baseError
+                trimmedName in existingNames -> "名称已存在"
+                else -> null
+            }
+        }
+    }
+    val validationError = immediateError ?: if (attemptedSubmit) suffixViolationMsg else null
+    val canConfirm = trimmedName.isNotEmpty() && immediateError == null && !(attemptedSubmit && suffixViolationMsg != null)
     val showInputErrorBorder = validationError != null
 
     val focusRequester = remember { FocusRequester() }
@@ -2061,11 +2284,13 @@ fun CreateFileEntryModal(
     }
 
     fun submit() {
-        attemptedSubmit = true
-        if (isNameValid) {
-            hideIme()
-            onConfirm(trimmedName, selectedType)
+        if (trimmedName.isEmpty() || immediateError != null) return
+        if (suffixViolationMsg != null) {
+            attemptedSubmit = true
+            return
         }
+        hideIme()
+        onConfirm(trimmedName, selectedType)
     }
 
     AdaptiveBottomSheet(
@@ -2194,7 +2419,7 @@ fun CreateFileEntryModal(
                 value = nameText,
                 onValueChange = {
                     nameText = it
-                    hasEdited = true
+                    attemptedSubmit = false
                 },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2229,7 +2454,7 @@ fun CreateFileEntryModal(
 
         SheetDualActionButtons(
             confirmLabel = "创建",
-            confirmEnabled = true,
+            confirmEnabled = canConfirm,
             onCancel = requestDismiss,
             onConfirm = { submit() },
         )

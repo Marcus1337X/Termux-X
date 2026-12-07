@@ -169,23 +169,31 @@ fun FileRenameDialog(
     var fieldValue by remember(node.id) {
         mutableStateOf(TextFieldValue(text = node.name, selection = initialSelection))
     }
+    var attemptedSubmit by remember(node.id) { mutableStateOf(false) }
 
     val rawInput = fieldValue.text
+    val trimmedInput = rawInput.trim()
     val unchanged = rawInput == node.name
-    val validationError = remember(rawInput, node.name, node.isDirectory, siblingNames) {
-        if (unchanged) {
+    val suffixViolationMsg = when {
+        trimmedInput.isEmpty() || unchanged -> null
+        !node.isDirectory && !FileToolMockData.hasValidFileExtension(trimmedInput) -> "名称必须带有后缀"
+        node.type == FileEntryType.ProjectFolder && trimmedInput.contains('.') -> "名称不能带有后缀"
+        else -> null
+    }
+    val immediateError = remember(rawInput, trimmedInput, node.name, siblingNames) {
+        if (trimmedInput.isEmpty() || unchanged) {
             null
         } else {
             val baseErr = FileToolMockData.validateSingleEntryName(rawInput)
             when {
                 baseErr != null -> baseErr
-                !node.isDirectory && !FileToolMockData.hasValidFileExtension(rawInput) -> "名称必须带有后缀"
                 rawInput in siblingNames -> "名称已存在"
                 else -> null
             }
         }
     }
-    val canConfirm = !unchanged && validationError == null
+    val validationError = immediateError ?: if (attemptedSubmit) suffixViolationMsg else null
+    val canConfirm = trimmedInput.isNotEmpty() && !unchanged && immediateError == null && !(attemptedSubmit && suffixViolationMsg != null)
 
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -203,6 +211,16 @@ fun FileRenameDialog(
     fun hideIme() {
         focusManager.clearFocus(force = true)
         keyboardController?.hide()
+    }
+
+    fun submit() {
+        if (trimmedInput.isEmpty() || unchanged || immediateError != null) return
+        if (suffixViolationMsg != null) {
+            attemptedSubmit = true
+            return
+        }
+        hideIme()
+        onConfirm(rawInput)
     }
 
     AdaptiveBottomSheet(
@@ -233,7 +251,11 @@ fun FileRenameDialog(
         ) {
             if (rawInput.isEmpty()) {
                 Text(
-                    text = "输入名称",
+                    text = when (node.type) {
+                        FileEntryType.ProjectFolder -> "输入项目名称"
+                        FileEntryType.Folder -> "输入目录名称"
+                        FileEntryType.File -> "输入文件名称"
+                    },
                     style = TextStyle(
                         color = LeafGreenDarkColors.TextSecondary,
                         fontFamily = FontFamily.Monospace,
@@ -244,7 +266,10 @@ fun FileRenameDialog(
             }
             BasicTextField(
                 value = fieldValue,
-                onValueChange = { fieldValue = it },
+                onValueChange = {
+                    fieldValue = it
+                    attemptedSubmit = false
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .focusRequester(focusRequester),
@@ -257,14 +282,7 @@ fun FileRenameDialog(
                 ),
                 cursorBrush = SolidColor(LeafGreenDarkColors.InputCursor),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(
-                    onDone = {
-                        if (canConfirm) {
-                            hideIme()
-                            onConfirm(rawInput)
-                        }
-                    },
-                ),
+                keyboardActions = KeyboardActions(onDone = { submit() }),
             )
         }
 
@@ -287,10 +305,7 @@ fun FileRenameDialog(
             confirmLabel = "确定",
             confirmEnabled = canConfirm,
             onCancel = requestDismiss,
-            onConfirm = {
-                hideIme()
-                onConfirm(rawInput)
-            },
+            onConfirm = { submit() },
         )
     }
 }
@@ -643,7 +658,7 @@ fun FileDeleteConfirmDialog(
     val title = when {
         !isSingle -> "删除所选项目"
         selectedNodes.first().type == FileEntryType.ProjectFolder -> "删除项目"
-        selectedNodes.first().isDirectory -> "删除文件夹"
+        selectedNodes.first().isDirectory -> "删除目录"
         else -> "删除文件"
     }
     val mainPrompt = if (isSingle) {
@@ -652,7 +667,7 @@ fun FileDeleteConfirmDialog(
         "确定删除选中的 ${selectedNodes.size} 项？"
     }
     val warningDesc = if (hasDirectory) {
-        "文件夹及其内容也将被删除，无法恢复。"
+        "目录及其内容也将被删除，无法恢复。"
     } else {
         "删除后无法恢复。"
     }
@@ -761,11 +776,11 @@ fun FileCompressDialog(
         }
     }
     val nameError = remember(normalizedBase) {
-        FileToolMockData.validateSingleEntryName(normalizedBase)
+        if (normalizedBase.isEmpty()) null else FileToolMockData.validateSingleEntryName(normalizedBase)
     }
     val finalZipName = "$normalizedBase.zip"
-    val canSaveToSpecified = nameError == null && !isExecuting
-    val canSaveToCurrent = nameError == null && currentDirError == null && !isExecuting
+    val canSaveToSpecified = normalizedBase.isNotEmpty() && nameError == null && !isExecuting
+    val canSaveToCurrent = normalizedBase.isNotEmpty() && nameError == null && currentDirError == null && !isExecuting
 
     AdaptiveBottomSheet(
         onDismiss = onDismiss,
@@ -996,10 +1011,10 @@ fun FileExtractDialog(
 
     val trimmed = outputFolderName.trim()
     val nameError = remember(trimmed) {
-        FileToolMockData.validateSingleEntryName(trimmed)
+        if (trimmed.isEmpty()) null else FileToolMockData.validateSingleEntryName(trimmed)
     }
-    val canExtractToCurrent = nameError == null && currentDirError == null && !isExecuting
-    val canExtractToSpecified = nameError == null && !isExecuting
+    val canExtractToCurrent = trimmed.isNotEmpty() && nameError == null && currentDirError == null && !isExecuting
+    val canExtractToSpecified = trimmed.isNotEmpty() && nameError == null && !isExecuting
 
     AdaptiveBottomSheet(
         onDismiss = onDismiss,
@@ -1033,7 +1048,7 @@ fun FileExtractDialog(
         ) {
             if (outputFolderName.isEmpty()) {
                 Text(
-                    text = "输入解压文件夹名称",
+                    text = "输入解压目录名称",
                     style = TextStyle(
                         color = LeafGreenDarkColors.TextSecondary,
                         fontFamily = FontFamily.Monospace,
@@ -1649,7 +1664,7 @@ fun TargetDirectoryPickerSheet(
                     currentSegments = currentSegments + newFolderName
                     showNewFolderDialog = false
                     onLockImeHidden()
-                    localToast = "已新建文件夹"
+                    localToast = "已新建目录"
                     localToastVersion++
                 },
             )
@@ -1669,8 +1684,11 @@ private fun PickerNewFolderDialog(
     onConfirm: (String) -> Unit,
 ) {
     var nameText by remember { mutableStateOf("") }
+    var attemptedSubmit by remember { mutableStateOf(false) }
+
     val trimmed = nameText.trim()
-    val errorMsg = remember(trimmed, existingNames) {
+    val hasSuffixViolation = isProjectRoot && trimmed.isNotEmpty() && trimmed.contains('.')
+    val immediateError = remember(trimmed, existingNames) {
         if (trimmed.isEmpty()) {
             null
         } else {
@@ -1682,7 +1700,8 @@ private fun PickerNewFolderDialog(
             }
         }
     }
-    val canConfirm = trimmed.isNotEmpty() && errorMsg == null
+    val errorMsg = immediateError ?: if (attemptedSubmit && hasSuffixViolation) "名称不能带有后缀" else null
+    val canConfirm = trimmed.isNotEmpty() && immediateError == null && !(attemptedSubmit && hasSuffixViolation)
 
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -1702,12 +1721,22 @@ private fun PickerNewFolderDialog(
         keyboardController?.hide()
     }
 
+    fun submit() {
+        if (trimmed.isEmpty() || immediateError != null) return
+        if (hasSuffixViolation) {
+            attemptedSubmit = true
+            return
+        }
+        hideIme()
+        onConfirm(trimmed)
+    }
+
     AdaptiveBottomSheet(
         onDismiss = onDismiss,
         handleBack = false,
         onBeforeDismiss = ::hideIme,
     ) { requestDismiss ->
-        SheetTitleHeader(title = if (isProjectRoot) "新建项目目录" else "新建文件夹")
+        SheetTitleHeader(title = "新建")
 
         Spacer(modifier = Modifier.height(14.dp))
 
@@ -1731,7 +1760,7 @@ private fun PickerNewFolderDialog(
         ) {
             if (nameText.isEmpty()) {
                 Text(
-                    text = if (isProjectRoot) "输入项目名称" else "输入文件夹名称",
+                    text = if (isProjectRoot) "输入项目名称" else "输入目录名称",
                     style = TextStyle(
                         color = LeafGreenDarkColors.TextSecondary,
                         fontFamily = FontFamily.Monospace,
@@ -1742,7 +1771,10 @@ private fun PickerNewFolderDialog(
             }
             BasicTextField(
                 value = nameText,
-                onValueChange = { nameText = it },
+                onValueChange = {
+                    nameText = it
+                    attemptedSubmit = false
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .focusRequester(focusRequester),
@@ -1755,14 +1787,7 @@ private fun PickerNewFolderDialog(
                 ),
                 cursorBrush = SolidColor(LeafGreenDarkColors.InputCursor),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(
-                    onDone = {
-                        if (canConfirm) {
-                            hideIme()
-                            onConfirm(trimmed)
-                        }
-                    },
-                ),
+                keyboardActions = KeyboardActions(onDone = { submit() }),
             )
         }
 
@@ -1785,10 +1810,7 @@ private fun PickerNewFolderDialog(
             confirmLabel = "创建",
             confirmEnabled = canConfirm,
             onCancel = requestDismiss,
-            onConfirm = {
-                hideIme()
-                onConfirm(trimmed)
-            },
+            onConfirm = { submit() },
         )
     }
 }

@@ -725,6 +725,17 @@ fun TerminalScreen() {
                             projectPath = it
                             fileSelectedIds = emptySet()
                         },
+                        onNavigateToHomeDirectory = { targetHomeSegments ->
+                            fileSelectedIds = emptySet()
+                            if (targetHomeSegments.firstOrNull() == FileToolMockData.PROJECT_STORAGE_DIR_NAME) {
+                                fileToolSection = FileToolSection.Project
+                                projectPath = targetHomeSegments.drop(1)
+                            } else {
+                                fileToolSection = FileToolSection.Directory
+                                directoryPath = targetHomeSegments
+                            }
+                        },
+                        onRequestShowImeWindowMode = setImeAllowShow,
                         onSortOrderChange = { newOrder ->
                             when (fileToolSection) {
                                 FileToolSection.Directory -> {
@@ -1174,7 +1185,7 @@ fun TerminalScreen() {
                     ).onSuccess {
                         homeTree = RealFileStorage.scanHomeTree(context)
                     }.onFailure { err ->
-                        showFileToast(err.message ?: "新建文件夹失败", isError = true)
+                        showFileToast(err.message ?: "新建目录失败", isError = true)
                     }
                 },
                 onConfirmTarget = { targetSegments ->
@@ -1325,7 +1336,7 @@ fun TerminalScreen() {
                         ).onSuccess {
                             homeTree = RealFileStorage.scanHomeTree(context)
                         }.onFailure { err ->
-                            showFileToast(err.message ?: "新建文件夹失败", isError = true)
+                            showFileToast(err.message ?: "新建目录失败", isError = true)
                         }
                     },
                     onConfirmTarget = { targetSegments ->
@@ -1448,7 +1459,7 @@ fun TerminalScreen() {
                         ).onSuccess {
                             homeTree = RealFileStorage.scanHomeTree(context)
                         }.onFailure { err ->
-                            showFileToast(err.message ?: "新建文件夹失败", isError = true)
+                            showFileToast(err.message ?: "新建目录失败", isError = true)
                         }
                     },
                     onConfirmTarget = { targetSegments ->
@@ -1504,7 +1515,6 @@ fun TerminalScreen() {
                         selectedGroupId = newGroup.id,
                     )
                     selectedNoteIds = emptySet()
-                    showFileToast("已新建分组")
                 },
                 onRenameGroup = { groupId, newName ->
                     notesState = notesState.copy(
@@ -1512,7 +1522,6 @@ fun TerminalScreen() {
                             if (g.id == groupId) g.copy(name = newName) else g
                         },
                     )
-                    showFileToast("已重命名分组")
                 },
                 onDeleteGroup = { groupId, deleteNotes ->
                     val remainingGroups = notesState.groups.filterNot { it.id == groupId }
@@ -1534,7 +1543,6 @@ fun TerminalScreen() {
                         selectedGroupId = nextSelected,
                     )
                     selectedNoteIds = emptySet()
-                    showFileToast(if (deleteNotes) "已删除分组及文档" else "已删除分组，文档已保留")
                 },
                 onRequestShowImeWindowMode = setImeAllowShow,
                 onLockImeHidden = setImeLockedHidden,
@@ -1638,7 +1646,7 @@ fun TerminalScreen() {
                     )
                     selectedNoteIds = emptySet()
                     movingNotesTarget = null
-                    showFileToast("已移动 ${activeMoveNotes.size} 项文档")
+                    showFileToast("已移动 ${activeMoveNotes.size} 项文件")
                 },
                 onDismiss = { movingNotesTarget = null },
             )
@@ -1657,7 +1665,7 @@ fun TerminalScreen() {
                     )
                     selectedNoteIds = emptySet()
                     deletingNotesTarget = null
-                    showFileToast("已删除 ${activeDeleteNotes.size} 项文档")
+                    showFileToast("已删除 ${activeDeleteNotes.size} 项文件")
                 },
             )
         }
@@ -1692,7 +1700,7 @@ fun TerminalScreen() {
                     ).onSuccess {
                         homeTree = RealFileStorage.scanHomeTree(context)
                     }.onFailure { err ->
-                        showFileToast(err.message ?: "新建文件夹失败", isError = true)
+                        showFileToast(err.message ?: "新建目录失败", isError = true)
                     }
                 },
                 onConfirmTarget = { targetSegments ->
@@ -1706,7 +1714,7 @@ fun TerminalScreen() {
                         result
                             .onSuccess { count ->
                                 selectedNoteIds = emptySet()
-                                showFileToast("已导出 $count 项文档")
+                                showFileToast("已导出 $count 项文件")
                             }
                             .onFailure { err ->
                                 showFileToast(err.message ?: "导出失败", isError = true)

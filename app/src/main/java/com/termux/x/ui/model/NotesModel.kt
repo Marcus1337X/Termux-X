@@ -16,6 +16,14 @@ enum class ToolsSubTool(val title: String) {
 }
 
 /**
+ * 「编辑」页搜索范围：组内搜索 / 全局搜索。
+ */
+enum class EditSearchScope(val label: String) {
+    InGroup("组内"),
+    Global("全局"),
+}
+
+/**
  * 「编辑」页文件后缀筛选模型（默认全部，支持基础常见后缀与任意自定义后缀）。
  */
 @Immutable
@@ -138,8 +146,13 @@ data class NotesStoreState(
     fun filteredAndSortedNotes(
         query: String,
         extensionFilter: EditExtensionFilter = EditExtensionFilter.All,
+        searchScope: EditSearchScope = EditSearchScope.InGroup,
     ): List<NoteItem> {
-        val byGroup = if (selectedGroupId == NoteGroup.ALL_ID) {
+        val trimmedQuery = query.trim()
+        val byGroup = if (
+            selectedGroupId == NoteGroup.ALL_ID ||
+            (trimmedQuery.isNotEmpty() && searchScope == EditSearchScope.Global)
+        ) {
             notes
         } else {
             notes.filter { it.groupId == selectedGroupId }
@@ -149,7 +162,6 @@ data class NotesStoreState(
         } else {
             byGroup.filter { extensionFilter.matches(it) }
         }
-        val trimmedQuery = query.trim()
         val matched = if (trimmedQuery.isEmpty()) {
             byExtension
         } else {
