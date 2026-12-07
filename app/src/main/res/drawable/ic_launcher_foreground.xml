@@ -1,23 +1,159 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+
+    <!-- 1. 前景背后的双色环境微辉光（增强空间纵深） -->
+    <path android:pathData="M14,28h46v52h-46z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="37.5"
+                android:centerY="54"
+                android:gradientRadius="22"
+                android:type="radial">
+                <item
+                    android:color="#309ECE6A"
+                    android:offset="0.0" />
+                <item
+                    android:color="#009ECE6A"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <path android:pathData="M38,26h56v56h-56z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="65.5"
+                android:centerY="54"
+                android:gradientRadius="25"
+                android:type="radial">
+                <item
+                    android:color="#367AA2F7"
+                    android:offset="0.0" />
+                <item
+                    android:color="#14BB9AF7"
+                    android:offset="0.56" />
+                <item
+                    android:color="#007AA2F7"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- 2. 柔润浮雕落影（双层位移投影，立体悬浮） -->
+    <group android:translateY="2.8">
+        <path
+            android:pathData="M31.0,41.8 L44.2,54.0 L31.0,66.2"
+            android:strokeColor="#48060810"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="7.4" />
+        <path
+            android:pathData="M53.5,41.2 L76.5,66.8"
+            android:strokeColor="#4C060810"
+            android:strokeLineCap="round"
+            android:strokeWidth="8.0" />
+        <path
+            android:pathData="M53.5,66.8 L76.5,41.2"
+            android:strokeColor="#4C060810"
+            android:strokeLineCap="round"
+            android:strokeWidth="8.0" />
+    </group>
+
+    <!-- 3. 左侧 Termux 终端提示符 > （Tokyo Night 亮翠绿立体渐变 + 柔和顶缘反光） -->
     <path
-        android:fillColor="#24283B"
-        android:strokeColor="#7AA2F7"
-        android:strokeWidth="3"
-        android:pathData="M30,36 L78,36 Q84,36 84,42 L84,66 Q84,72 78,72 L30,72 Q24,72 24,66 L24,42 Q24,36 30,36 Z" />
-    <path
-        android:strokeColor="#C0CAF5"
-        android:strokeWidth="4.2"
+        android:pathData="M31.0,41.8 L44.2,54.0 L31.0,66.2"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:pathData="M36,46 L48,54 L36,62" />
+        android:strokeWidth="6.4">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="44.2"
+                android:endY="66.5"
+                android:startX="31.0"
+                android:startY="41.5"
+                android:type="linear">
+                <item
+                    android:color="#FFC9F29B"
+                    android:offset="0.0" />
+                <item
+                    android:color="#FF9ECE6A"
+                    android:offset="0.48" />
+                <item
+                    android:color="#FF6EA346"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
     <path
-        android:strokeColor="#C0CAF5"
-        android:strokeWidth="4.2"
+        android:pathData="M31.4,41.1 L43.4,52.2"
+        android:strokeColor="#3BFFFFFF"
         android:strokeLineCap="round"
-        android:pathData="M54,62 L70,62" />
+        android:strokeWidth="1.5" />
+
+    <!-- 4. 右侧交叠立体 X — 后翼 \ （紫罗兰至深宝蓝渐变） -->
+    <path
+        android:pathData="M53.5,41.2 L76.5,66.8"
+        android:strokeLineCap="round"
+        android:strokeWidth="7.0">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="76.5"
+                android:endY="66.8"
+                android:startX="53.5"
+                android:startY="41.2"
+                android:type="linear">
+                <item
+                    android:color="#FFD0B8FC"
+                    android:offset="0.0" />
+                <item
+                    android:color="#FFBB9AF7"
+                    android:offset="0.38" />
+                <item
+                    android:color="#FF6D8FE8"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- 5. X 交错中心叠压阴影（精准限定在交叠处，强化前后翼层次） -->
+    <path
+        android:pathData="M61.8,57.5 L68.2,50.5"
+        android:strokeColor="#73090B14"
+        android:strokeLineCap="round"
+        android:strokeWidth="9.4" />
+
+    <!-- 6. 右侧交叠立体 X — 前翼 / （宝蓝至冰蓝高光渐变 + 柔润玻璃高光脊） -->
+    <path
+        android:pathData="M53.5,66.8 L76.5,41.2"
+        android:strokeLineCap="round"
+        android:strokeWidth="7.0">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="76.5"
+                android:endY="41.2"
+                android:startX="53.5"
+                android:startY="66.8"
+                android:type="linear">
+                <item
+                    android:color="#FF5C85EB"
+                    android:offset="0.0" />
+                <item
+                    android:color="#FF7AA2F7"
+                    android:offset="0.46" />
+                <item
+                    android:color="#FFD7E5FF"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path
+        android:pathData="M55.4,63.2 L74.7,41.8"
+        android:strokeColor="#38FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.6" />
 </vector>

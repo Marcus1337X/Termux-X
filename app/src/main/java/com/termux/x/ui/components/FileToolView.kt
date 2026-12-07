@@ -41,10 +41,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -59,14 +66,19 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
+import com.termux.x.ui.model.EntrySortOrder
 import com.termux.x.ui.model.FileActionAvailability
 import com.termux.x.ui.model.FileEntryType
 import com.termux.x.ui.model.FileNode
 import com.termux.x.ui.model.FileOperation
 import com.termux.x.ui.model.FileToolMockData
 import com.termux.x.ui.model.FileToolSection
+import com.termux.x.ui.model.FileTypeFilter
 import com.termux.x.ui.model.FileViewMode
 import com.termux.x.ui.model.ToolsSubTool
 import com.termux.x.ui.theme.LeafGreenDarkColors
@@ -90,9 +102,13 @@ fun FileToolScreen(
     homeTree: List<FileNode>,
     directoryPath: List<String>,
     projectPath: List<String>,
+    sortOrder: EntrySortOrder,
+    typeFilter: FileTypeFilter,
     selectedIds: Set<String>,
     onDirectoryPathChange: (List<String>) -> Unit,
     onProjectPathChange: (List<String>) -> Unit,
+    onSortOrderChange: (EntrySortOrder) -> Unit,
+    onTypeFilterChange: (FileTypeFilter) -> Unit,
     onSelectedIdsChange: (Set<String>) -> Unit,
     onSelectSubTool: (ToolsSubTool) -> Unit,
     onOpenFile: (parentHomeSegments: List<String>, node: FileNode) -> Unit,
@@ -111,11 +127,13 @@ fun FileToolScreen(
     val currentHomeSegments = remember(section, currentSectionSegments) {
         FileToolMockData.toHomeSegments(section, currentSectionSegments)
     }
-    val currentEntries = remember(homeTree, currentHomeSegments, section) {
+    val currentEntries = remember(homeTree, currentHomeSegments, section, sortOrder, typeFilter) {
         FileToolMockData.resolveNodes(
             homeRoot = homeTree,
             homeSegments = currentHomeSegments,
             excludeProjectStorageAtRoot = (section == FileToolSection.Directory),
+            sortOrder = sortOrder,
+            typeFilter = typeFilter,
         )
     }
 
@@ -185,10 +203,12 @@ fun FileToolScreen(
             .background(LeafGreenDarkColors.TerminalBackground)
             .padding(top = statusBarTopPadding + 8.dp),
     ) {
-        // 顶部标题栏：文件 ○ 目录 / 文件 ○ 项目 + 右上角列表/网格切换
+        // 顶部标题栏：文件 ○ 目录 / 文件 ○ 项目 + 右上角列表/网格切换 + 排序 + 筛选
         FileToolTopHeader(
             sectionTitle = section.title,
             viewMode = viewMode,
+            sortOrder = sortOrder,
+            typeFilter = typeFilter,
             onToggleViewMode = {
                 viewMode = if (viewMode == FileViewMode.List) {
                     FileViewMode.Grid
@@ -196,6 +216,8 @@ fun FileToolScreen(
                     FileViewMode.List
                 }
             },
+            onSelectSortOrder = onSortOrderChange,
+            onSelectTypeFilter = onTypeFilterChange,
         )
 
         Spacer(modifier = Modifier.height(10.dp))
@@ -235,15 +257,52 @@ fun FileToolScreen(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        text = "空目录",
-                        style = TextStyle(
-                            color = LeafGreenDarkColors.TextSecondary,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 13.sp,
-                            platformStyle = PlatformTextStyle(includeFontPadding = false),
-                        ),
-                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = if (typeFilter == FileTypeFilter.All) {
+                                "空目录"
+                            } else {
+                                "当前筛选下暂无「${typeFilter.label}」文件"
+                            },
+                            style = TextStyle(
+                                color = LeafGreenDarkColors.TextSecondary,
+                                fontFamily = LeafGreenDarkColors.UiFontFamily,
+                                fontSize = 13.5.sp,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            ),
+                        )
+                        if (typeFilter != FileTypeFilter.All) {
+                            val resetInteraction = remember { MutableInteractionSource() }
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(LeafGreenDarkColors.AccentBlue.copy(alpha = 0.14f))
+                                    .border(
+                                        0.85.dp,
+                                        LeafGreenDarkColors.AccentBlue.copy(alpha = 0.55f),
+                                        CircleShape,
+                                    )
+                                    .clickable(resetInteraction, null) {
+                                        onTypeFilterChange(FileTypeFilter.All)
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                            ) {
+                                Text(
+                                    text = "显示全部",
+                                    style = TextStyle(
+                                        color = LeafGreenDarkColors.AccentBlue,
+                                        fontFamily = LeafGreenDarkColors.UiFontFamily,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                    ),
+                                )
+                            }
+                        }
+                    }
                 }
             } else if (viewMode == FileViewMode.List) {
                 FileListContent(
@@ -325,7 +384,11 @@ fun FileToolScreen(
 private fun FileToolTopHeader(
     sectionTitle: String,
     viewMode: FileViewMode,
+    sortOrder: EntrySortOrder,
+    typeFilter: FileTypeFilter,
     onToggleViewMode: () -> Unit,
+    onSelectSortOrder: (EntrySortOrder) -> Unit,
+    onSelectTypeFilter: (FileTypeFilter) -> Unit,
 ) {
     val toggleShape = remember { RoundedCornerShape(11.dp) }
     val chipBg = if (sectionTitle == FileToolSection.Project.title) {
@@ -342,7 +405,8 @@ private fun FileToolTopHeader(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = 16.dp)
+            .height(36.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -380,28 +444,695 @@ private fun FileToolTopHeader(
             }
         }
 
-        val toggleInteraction = remember { MutableInteractionSource() }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            val toggleInteraction = remember { MutableInteractionSource() }
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .tactileSurface(shape = toggleShape, elevation = 3.dp)
+                    .clickable(
+                        interactionSource = toggleInteraction,
+                        indication = null,
+                        onClick = onToggleViewMode,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (viewMode == FileViewMode.List) {
+                    GridToggleIcon(
+                        color = LeafGreenDarkColors.TextPrimary.copy(alpha = 0.88f),
+                        modifier = Modifier.size(18.dp),
+                    )
+                } else {
+                    ListToggleIcon(
+                        color = LeafGreenDarkColors.TextPrimary.copy(alpha = 0.88f),
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+
+            EntrySortDropdownButton(
+                selectedOrder = sortOrder,
+                onSelectOrder = onSelectSortOrder,
+            )
+
+            FileTypeFilterDropdownButton(
+                selectedFilter = typeFilter,
+                onSelectFilter = onSelectTypeFilter,
+            )
+        }
+    }
+}
+
+/**
+ * 目录 / 项目筛选模式下拉入口（位于排序按钮右侧，默认「全部」）。
+ */
+@Composable
+fun FileTypeFilterDropdownButton(
+    selectedFilter: FileTypeFilter,
+    onSelectFilter: (FileTypeFilter) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val density = LocalDensity.current
+    val buttonShape = remember { RoundedCornerShape(11.dp) }
+    val menuShape = remember { RoundedCornerShape(14.dp) }
+    val itemShape = remember { RoundedCornerShape(9.dp) }
+    val buttonInteraction = remember { MutableInteractionSource() }
+    val popupOffsetYPx = remember(density) { with(density) { 42.dp.roundToPx() } }
+
+    val isFiltered = selectedFilter != FileTypeFilter.All
+    val iconTint = if (expanded || isFiltered) {
+        LeafGreenDarkColors.AccentBlue
+    } else {
+        LeafGreenDarkColors.TextPrimary.copy(alpha = 0.88f)
+    }
+
+    Box(modifier = modifier) {
         Box(
             modifier = Modifier
                 .size(36.dp)
-                .tactileSurface(shape = toggleShape, elevation = 3.dp)
+                .tactileSurface(
+                    shape = buttonShape,
+                    rimTopColor = if (expanded || isFiltered) {
+                        LeafGreenDarkColors.AccentBlue.copy(alpha = 0.72f)
+                    } else {
+                        LeafGreenDarkColors.SpecularTopRim
+                    },
+                    elevation = 3.dp,
+                )
                 .clickable(
-                    interactionSource = toggleInteraction,
+                    interactionSource = buttonInteraction,
                     indication = null,
-                    onClick = onToggleViewMode,
-                ),
+                    onClick = { expanded = !expanded },
+                )
+                .semantics { contentDescription = "筛选模式：${selectedFilter.label}" },
             contentAlignment = Alignment.Center,
         ) {
-            if (viewMode == FileViewMode.List) {
-                GridToggleIcon(
-                    color = LeafGreenDarkColors.TextPrimary.copy(alpha = 0.88f),
-                    modifier = Modifier.size(18.dp),
+            FileFilterIcon(
+                color = iconTint,
+                modifier = Modifier.size(17.dp),
+            )
+        }
+
+        if (expanded) {
+            Popup(
+                alignment = Alignment.TopEnd,
+                offset = IntOffset(0, popupOffsetYPx),
+                onDismissRequest = { expanded = false },
+                properties = PopupProperties(focusable = true),
+            ) {
+                val groups = remember {
+                    listOf(
+                        listOf(FileTypeFilter.All),
+                        listOf(
+                            FileTypeFilter.Image,
+                            FileTypeFilter.Video,
+                            FileTypeFilter.Audio,
+                            FileTypeFilter.Document,
+                            FileTypeFilter.Archive,
+                        ),
+                        listOf(FileTypeFilter.Other),
+                    )
+                }
+                Column(
+                    modifier = Modifier
+                        .width(168.dp)
+                        .tactileSurface(
+                            shape = menuShape,
+                            topColor = LeafGreenDarkColors.SurfaceTopHighlight,
+                            bottomColor = LeafGreenDarkColors.SurfaceContainer,
+                            rimTopColor = LeafGreenDarkColors.SurfaceBorder,
+                            elevation = 8.dp,
+                        )
+                        .padding(vertical = 6.dp),
+                ) {
+                    groups.forEachIndexed { groupIndex, groupItems ->
+                        if (groupIndex > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                                    .height(0.6.dp)
+                                    .background(LeafGreenDarkColors.HairlineSeparator),
+                            )
+                        }
+                        for (option in groupItems) {
+                            val isSelected = option == selectedFilter
+                            val rowInteraction = remember { MutableInteractionSource() }
+                            val optionIconTint = if (isSelected) {
+                                LeafGreenDarkColors.AccentBlue
+                            } else {
+                                LeafGreenDarkColors.TextSecondary
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 6.dp)
+                                    .height(38.dp)
+                                    .clip(itemShape)
+                                    .background(
+                                        if (isSelected) {
+                                            LeafGreenDarkColors.AccentBlue.copy(alpha = 0.14f)
+                                        } else {
+                                            Color.Transparent
+                                        },
+                                    )
+                                    .clickable(
+                                        interactionSource = rowInteraction,
+                                        indication = null,
+                                    ) {
+                                        onSelectFilter(option)
+                                        expanded = false
+                                    }
+                                    .padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                                ) {
+                                    FileTypeFilterOptionIcon(
+                                        filter = option,
+                                        color = optionIconTint,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                    Text(
+                                        text = option.label,
+                                        style = TextStyle(
+                                            color = if (isSelected) {
+                                                LeafGreenDarkColors.AccentBlue
+                                            } else {
+                                                LeafGreenDarkColors.TextPrimary
+                                            },
+                                            fontFamily = LeafGreenDarkColors.UiFontFamily,
+                                            fontSize = 13.5.sp,
+                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                        ),
+                                        maxLines = 1,
+                                    )
+                                }
+                                if (isSelected) {
+                                    Canvas(modifier = Modifier.size(14.dp)) {
+                                        val checkPath = Path().apply {
+                                            moveTo(size.width * 0.16f, size.height * 0.52f)
+                                            lineTo(size.width * 0.42f, size.height * 0.78f)
+                                            lineTo(size.width * 0.84f, size.height * 0.26f)
+                                        }
+                                        drawPath(
+                                            path = checkPath,
+                                            color = LeafGreenDarkColors.AccentBlue,
+                                            style = Stroke(
+                                                width = 1.9.dp.toPx(),
+                                                cap = StrokeCap.Round,
+                                                join = StrokeJoin.Round,
+                                            ),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FileFilterIcon(
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val stroke = 1.65.dp.toPx()
+        val w = size.width
+        val h = size.height
+        val funnelPath = Path().apply {
+            moveTo(w * 0.12f, h * 0.18f)
+            lineTo(w * 0.88f, h * 0.18f)
+            lineTo(w * 0.59f, h * 0.52f)
+            lineTo(w * 0.59f, h * 0.84f)
+            lineTo(w * 0.41f, h * 0.74f)
+            lineTo(w * 0.41f, h * 0.52f)
+            close()
+        }
+        drawPath(
+            path = funnelPath,
+            color = color,
+            style = Stroke(
+                width = stroke,
+                cap = StrokeCap.Round,
+                join = StrokeJoin.Round,
+            ),
+        )
+    }
+}
+
+/**
+ * 排序方式 6 个选项的专属矢量图标：
+ * - 最新优先：时钟 + 向上箭头
+ * - 最早优先：历史回溯弧形时钟
+ * - 名称升序：A + ↓
+ * - 名称降序：Z + ↓
+ * - 从大到小：长→中→短阶梯条
+ * - 从小到大：短→中→长阶梯条
+ */
+@Composable
+private fun SortOrderOptionIcon(
+    order: EntrySortOrder,
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = 1.45.dp.toPx()
+        val strokeStyle = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+
+        when (order) {
+            EntrySortOrder.NewestFirst -> {
+                // 左侧精简表盘 + 指针
+                val cx = w * 0.40f
+                val cy = h * 0.54f
+                val r = w * 0.30f
+                drawCircle(color = color, radius = r, center = Offset(cx, cy), style = strokeStyle)
+                drawLine(color, Offset(cx, cy), Offset(cx, cy - r * 0.55f), strokeWidth = stroke, cap = StrokeCap.Round)
+                drawLine(color, Offset(cx, cy), Offset(cx + r * 0.45f, cy + r * 0.18f), strokeWidth = stroke, cap = StrokeCap.Round)
+                // 右侧向上箭头（最新置顶）
+                val ax = w * 0.84f
+                drawLine(color, Offset(ax, h * 0.78f), Offset(ax, h * 0.22f), strokeWidth = stroke, cap = StrokeCap.Round)
+                val arrow = Path().apply {
+                    moveTo(ax - w * 0.12f, h * 0.36f)
+                    lineTo(ax, h * 0.20f)
+                    lineTo(ax + w * 0.12f, h * 0.36f)
+                }
+                drawPath(arrow, color = color, style = strokeStyle)
+            }
+
+            EntrySortOrder.OldestFirst -> {
+                // 历史回溯圆弧 + 逆时针箭头 + 时钟指针
+                val arcSize = Size(w * 0.68f, h * 0.68f)
+                val topLeft = Offset(w * 0.20f, h * 0.16f)
+                drawArc(
+                    color = color,
+                    startAngle = -145f,
+                    sweepAngle = 290f,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = strokeStyle,
                 )
-            } else {
-                ListToggleIcon(
-                    color = LeafGreenDarkColors.TextPrimary.copy(alpha = 0.88f),
-                    modifier = Modifier.size(18.dp),
+                val rewindHead = Path().apply {
+                    moveTo(w * 0.14f, h * 0.20f)
+                    lineTo(w * 0.22f, h * 0.38f)
+                    lineTo(w * 0.38f, h * 0.29f)
+                }
+                drawPath(rewindHead, color = color, style = strokeStyle)
+                val cx = w * 0.54f
+                val cy = h * 0.50f
+                drawLine(color, Offset(cx, cy), Offset(cx, h * 0.32f), strokeWidth = stroke, cap = StrokeCap.Round)
+                drawLine(color, Offset(cx, cy), Offset(w * 0.67f, h * 0.58f), strokeWidth = stroke, cap = StrokeCap.Round)
+            }
+
+            EntrySortOrder.NameAsc -> {
+                // 左侧字母 A + 右侧向下箭头（A → Z）
+                val letterA = Path().apply {
+                    moveTo(w * 0.14f, h * 0.78f)
+                    lineTo(w * 0.34f, h * 0.22f)
+                    lineTo(w * 0.54f, h * 0.78f)
+                }
+                drawPath(letterA, color = color, style = strokeStyle)
+                drawLine(color, Offset(w * 0.21f, h * 0.60f), Offset(w * 0.47f, h * 0.60f), strokeWidth = stroke, cap = StrokeCap.Round)
+                val ax = w * 0.80f
+                drawLine(color, Offset(ax, h * 0.22f), Offset(ax, h * 0.78f), strokeWidth = stroke, cap = StrokeCap.Round)
+                val arrow = Path().apply {
+                    moveTo(ax - w * 0.12f, h * 0.64f)
+                    lineTo(ax, h * 0.80f)
+                    lineTo(ax + w * 0.12f, h * 0.64f)
+                }
+                drawPath(arrow, color = color, style = strokeStyle)
+            }
+
+            EntrySortOrder.NameDesc -> {
+                // 左侧字母 Z + 右侧向下箭头（Z → A）
+                val letterZ = Path().apply {
+                    moveTo(w * 0.16f, h * 0.24f)
+                    lineTo(w * 0.52f, h * 0.24f)
+                    lineTo(w * 0.16f, h * 0.76f)
+                    lineTo(w * 0.52f, h * 0.76f)
+                }
+                drawPath(letterZ, color = color, style = strokeStyle)
+                val ax = w * 0.80f
+                drawLine(color, Offset(ax, h * 0.22f), Offset(ax, h * 0.78f), strokeWidth = stroke, cap = StrokeCap.Round)
+                val arrow = Path().apply {
+                    moveTo(ax - w * 0.12f, h * 0.64f)
+                    lineTo(ax, h * 0.80f)
+                    lineTo(ax + w * 0.12f, h * 0.64f)
+                }
+                drawPath(arrow, color = color, style = strokeStyle)
+            }
+
+            EntrySortOrder.SizeDesc -> {
+                // 从大到小：上长下短三道横条 + 右侧 ↓
+                drawLine(color, Offset(w * 0.12f, h * 0.26f), Offset(w * 0.62f, h * 0.26f), strokeWidth = stroke, cap = StrokeCap.Round)
+                drawLine(color, Offset(w * 0.12f, h * 0.50f), Offset(w * 0.46f, h * 0.50f), strokeWidth = stroke, cap = StrokeCap.Round)
+                drawLine(color, Offset(w * 0.12f, h * 0.74f), Offset(w * 0.30f, h * 0.74f), strokeWidth = stroke, cap = StrokeCap.Round)
+                val ax = w * 0.82f
+                drawLine(color, Offset(ax, h * 0.22f), Offset(ax, h * 0.78f), strokeWidth = stroke, cap = StrokeCap.Round)
+                val arrow = Path().apply {
+                    moveTo(ax - w * 0.11f, h * 0.64f)
+                    lineTo(ax, h * 0.80f)
+                    lineTo(ax + w * 0.11f, h * 0.64f)
+                }
+                drawPath(arrow, color = color, style = strokeStyle)
+            }
+
+            EntrySortOrder.SizeAsc -> {
+                // 从小到大：上短下长三道横条 + 右侧 ↑
+                drawLine(color, Offset(w * 0.12f, h * 0.26f), Offset(w * 0.30f, h * 0.26f), strokeWidth = stroke, cap = StrokeCap.Round)
+                drawLine(color, Offset(w * 0.12f, h * 0.50f), Offset(w * 0.46f, h * 0.50f), strokeWidth = stroke, cap = StrokeCap.Round)
+                drawLine(color, Offset(w * 0.12f, h * 0.74f), Offset(w * 0.62f, h * 0.74f), strokeWidth = stroke, cap = StrokeCap.Round)
+                val ax = w * 0.82f
+                drawLine(color, Offset(ax, h * 0.78f), Offset(ax, h * 0.22f), strokeWidth = stroke, cap = StrokeCap.Round)
+                val arrow = Path().apply {
+                    moveTo(ax - w * 0.11f, h * 0.36f)
+                    lineTo(ax, h * 0.20f)
+                    lineTo(ax + w * 0.11f, h * 0.36f)
+                }
+                drawPath(arrow, color = color, style = strokeStyle)
+            }
+        }
+    }
+}
+
+/**
+ * 筛选模式 7 个选项的专属矢量图标：
+ * - 全部：2×2 圆角四宫格
+ * - 图片：相框 + 山峰 + 日点
+ * - 视频：圆角画框 + 播放三角
+ * - 音频：双连音符
+ * - 文档：折角纸张 + 文本行
+ * - 压缩包：封盒 + 拉链齿线
+ * - 其他：圆角方框 + 三点省略
+ */
+@Composable
+private fun FileTypeFilterOptionIcon(
+    filter: FileTypeFilter,
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = 1.45.dp.toPx()
+        val strokeStyle = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+
+        when (filter) {
+            FileTypeFilter.All -> {
+                val boxSize = Size(w * 0.31f, h * 0.31f)
+                val cr = CornerRadius(w * 0.08f, w * 0.08f)
+                drawRoundRect(color, Offset(w * 0.14f, h * 0.14f), boxSize, cr, style = strokeStyle)
+                drawRoundRect(color, Offset(w * 0.55f, h * 0.14f), boxSize, cr, style = strokeStyle)
+                drawRoundRect(color, Offset(w * 0.14f, h * 0.55f), boxSize, cr, style = strokeStyle)
+                drawRoundRect(color, Offset(w * 0.55f, h * 0.55f), boxSize, cr, style = strokeStyle)
+            }
+
+            FileTypeFilter.Image -> {
+                drawRoundRect(
+                    color = color,
+                    topLeft = Offset(w * 0.12f, h * 0.16f),
+                    size = Size(w * 0.76f, h * 0.68f),
+                    cornerRadius = CornerRadius(w * 0.13f, w * 0.13f),
+                    style = strokeStyle,
                 )
+                drawCircle(color = color, radius = w * 0.07f, center = Offset(w * 0.33f, h * 0.36f))
+                val mountain = Path().apply {
+                    moveTo(w * 0.16f, h * 0.74f)
+                    lineTo(w * 0.44f, h * 0.48f)
+                    lineTo(w * 0.60f, h * 0.64f)
+                    lineTo(w * 0.72f, h * 0.53f)
+                    lineTo(w * 0.85f, h * 0.72f)
+                }
+                drawPath(mountain, color = color, style = strokeStyle)
+            }
+
+            FileTypeFilter.Video -> {
+                drawRoundRect(
+                    color = color,
+                    topLeft = Offset(w * 0.12f, h * 0.18f),
+                    size = Size(w * 0.76f, h * 0.64f),
+                    cornerRadius = CornerRadius(w * 0.14f, w * 0.14f),
+                    style = strokeStyle,
+                )
+                val play = Path().apply {
+                    moveTo(w * 0.43f, h * 0.36f)
+                    lineTo(w * 0.66f, h * 0.50f)
+                    lineTo(w * 0.43f, h * 0.64f)
+                    close()
+                }
+                drawPath(play, color = color, style = strokeStyle)
+            }
+
+            FileTypeFilter.Audio -> {
+                val notePath = Path().apply {
+                    moveTo(w * 0.38f, h * 0.72f)
+                    lineTo(w * 0.38f, h * 0.25f)
+                    lineTo(w * 0.80f, h * 0.16f)
+                    lineTo(w * 0.80f, h * 0.64f)
+                }
+                drawPath(notePath, color = color, style = strokeStyle)
+                drawCircle(color = color, radius = w * 0.11f, center = Offset(w * 0.29f, h * 0.74f), style = strokeStyle)
+                drawCircle(color = color, radius = w * 0.11f, center = Offset(w * 0.71f, h * 0.66f), style = strokeStyle)
+            }
+
+            FileTypeFilter.Document -> {
+                val doc = Path().apply {
+                    moveTo(w * 0.22f, h * 0.14f)
+                    lineTo(w * 0.58f, h * 0.14f)
+                    lineTo(w * 0.78f, h * 0.34f)
+                    lineTo(w * 0.78f, h * 0.86f)
+                    lineTo(w * 0.22f, h * 0.86f)
+                    close()
+                }
+                drawPath(doc, color = color, style = strokeStyle)
+                val fold = Path().apply {
+                    moveTo(w * 0.56f, h * 0.14f)
+                    lineTo(w * 0.56f, h * 0.35f)
+                    lineTo(w * 0.78f, h * 0.35f)
+                }
+                drawPath(fold, color = color, style = strokeStyle)
+                drawLine(color, Offset(w * 0.34f, h * 0.54f), Offset(w * 0.66f, h * 0.54f), strokeWidth = stroke, cap = StrokeCap.Round)
+                drawLine(color, Offset(w * 0.34f, h * 0.70f), Offset(w * 0.58f, h * 0.70f), strokeWidth = stroke, cap = StrokeCap.Round)
+            }
+
+            FileTypeFilter.Archive -> {
+                drawRoundRect(
+                    color = color,
+                    topLeft = Offset(w * 0.16f, h * 0.14f),
+                    size = Size(w * 0.68f, h * 0.72f),
+                    cornerRadius = CornerRadius(w * 0.12f, w * 0.12f),
+                    style = strokeStyle,
+                )
+                // 中轴拉链齿纹
+                drawLine(color, Offset(w * 0.50f, h * 0.16f), Offset(w * 0.50f, h * 0.56f), strokeWidth = stroke, cap = StrokeCap.Round)
+                drawLine(color, Offset(w * 0.42f, h * 0.29f), Offset(w * 0.50f, h * 0.29f), strokeWidth = stroke, cap = StrokeCap.Round)
+                drawLine(color, Offset(w * 0.50f, h * 0.41f), Offset(w * 0.58f, h * 0.41f), strokeWidth = stroke, cap = StrokeCap.Round)
+                drawRoundRect(
+                    color = color,
+                    topLeft = Offset(w * 0.40f, h * 0.57f),
+                    size = Size(w * 0.20f, h * 0.16f),
+                    cornerRadius = CornerRadius(w * 0.05f, w * 0.05f),
+                    style = strokeStyle,
+                )
+            }
+
+            FileTypeFilter.Other -> {
+                drawRoundRect(
+                    color = color,
+                    topLeft = Offset(w * 0.14f, h * 0.16f),
+                    size = Size(w * 0.72f, h * 0.68f),
+                    cornerRadius = CornerRadius(w * 0.14f, w * 0.14f),
+                    style = strokeStyle,
+                )
+                val dotR = w * 0.055f
+                drawCircle(color = color, radius = dotR, center = Offset(w * 0.32f, h * 0.50f))
+                drawCircle(color = color, radius = dotR, center = Offset(w * 0.50f, h * 0.50f))
+                drawCircle(color = color, radius = dotR, center = Offset(w * 0.68f, h * 0.50f))
+            }
+        }
+    }
+}
+
+/**
+ * 目录 / 项目 / 便签统一右上角排序下拉入口（位置与规格完全一致，各自维护独立配置）。
+ */
+@Composable
+fun EntrySortDropdownButton(
+    selectedOrder: EntrySortOrder,
+    onSelectOrder: (EntrySortOrder) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val density = LocalDensity.current
+    val buttonShape = remember { RoundedCornerShape(11.dp) }
+    val menuShape = remember { RoundedCornerShape(14.dp) }
+    val itemShape = remember { RoundedCornerShape(9.dp) }
+    val buttonInteraction = remember { MutableInteractionSource() }
+    val popupOffsetYPx = remember(density) { with(density) { 42.dp.roundToPx() } }
+
+    val iconTint = if (expanded || selectedOrder != EntrySortOrder.NewestFirst) {
+        LeafGreenDarkColors.AccentBlue
+    } else {
+        LeafGreenDarkColors.TextPrimary.copy(alpha = 0.88f)
+    }
+
+    Box(modifier = modifier) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .tactileSurface(
+                    shape = buttonShape,
+                    rimTopColor = if (expanded) {
+                        LeafGreenDarkColors.AccentBlue.copy(alpha = 0.72f)
+                    } else {
+                        LeafGreenDarkColors.SpecularTopRim
+                    },
+                    elevation = 3.dp,
+                )
+                .clickable(
+                    interactionSource = buttonInteraction,
+                    indication = null,
+                    onClick = { expanded = !expanded },
+                )
+                .semantics { contentDescription = "排序方式：${selectedOrder.label}" },
+            contentAlignment = Alignment.Center,
+        ) {
+            NotesSortIcon(
+                color = iconTint,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+
+        if (expanded) {
+            Popup(
+                alignment = Alignment.TopEnd,
+                offset = IntOffset(0, popupOffsetYPx),
+                onDismissRequest = { expanded = false },
+                properties = PopupProperties(focusable = true),
+            ) {
+                val groups = remember {
+                    listOf(
+                        listOf(EntrySortOrder.NewestFirst, EntrySortOrder.OldestFirst),
+                        listOf(EntrySortOrder.NameAsc, EntrySortOrder.NameDesc),
+                        listOf(EntrySortOrder.SizeDesc, EntrySortOrder.SizeAsc),
+                    )
+                }
+                Column(
+                    modifier = Modifier
+                        .width(178.dp)
+                        .tactileSurface(
+                            shape = menuShape,
+                            topColor = LeafGreenDarkColors.SurfaceTopHighlight,
+                            bottomColor = LeafGreenDarkColors.SurfaceContainer,
+                            rimTopColor = LeafGreenDarkColors.SurfaceBorder,
+                            elevation = 8.dp,
+                        )
+                        .padding(vertical = 6.dp),
+                ) {
+                    groups.forEachIndexed { groupIndex, groupItems ->
+                        if (groupIndex > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                                    .height(0.6.dp)
+                                    .background(LeafGreenDarkColors.HairlineSeparator),
+                            )
+                        }
+                        for (option in groupItems) {
+                            val isSelected = option == selectedOrder
+                            val rowInteraction = remember { MutableInteractionSource() }
+                            val optionIconTint = if (isSelected) {
+                                LeafGreenDarkColors.AccentBlue
+                            } else {
+                                LeafGreenDarkColors.TextSecondary
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 6.dp)
+                                    .height(38.dp)
+                                    .clip(itemShape)
+                                    .background(
+                                        if (isSelected) {
+                                            LeafGreenDarkColors.AccentBlue.copy(alpha = 0.14f)
+                                        } else {
+                                            Color.Transparent
+                                        },
+                                    )
+                                    .clickable(
+                                        interactionSource = rowInteraction,
+                                        indication = null,
+                                    ) {
+                                        onSelectOrder(option)
+                                        expanded = false
+                                    }
+                                    .padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                                ) {
+                                    SortOrderOptionIcon(
+                                        order = option,
+                                        color = optionIconTint,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                    Text(
+                                        text = option.label,
+                                        style = TextStyle(
+                                            color = if (isSelected) {
+                                                LeafGreenDarkColors.AccentBlue
+                                            } else {
+                                                LeafGreenDarkColors.TextPrimary
+                                            },
+                                            fontFamily = LeafGreenDarkColors.UiFontFamily,
+                                            fontSize = 13.5.sp,
+                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                        ),
+                                        maxLines = 1,
+                                    )
+                                }
+                                if (isSelected) {
+                                    Canvas(modifier = Modifier.size(14.dp)) {
+                                        val checkPath = Path().apply {
+                                            moveTo(size.width * 0.16f, size.height * 0.52f)
+                                            lineTo(size.width * 0.42f, size.height * 0.78f)
+                                            lineTo(size.width * 0.84f, size.height * 0.26f)
+                                        }
+                                        drawPath(
+                                            path = checkPath,
+                                            color = LeafGreenDarkColors.AccentBlue,
+                                            style = Stroke(
+                                                width = 1.9.dp.toPx(),
+                                                cap = StrokeCap.Round,
+                                                join = StrokeJoin.Round,
+                                            ),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -555,7 +1286,7 @@ private fun FileListContent(
 
                         Column(
                             modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Text(
                                 text = node.name,
@@ -569,21 +1300,32 @@ private fun FileListContent(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            Text(
-                                text = if (node.isDirectory) {
-                                    "${node.subtitle} · ${node.children.size} 项"
-                                } else {
-                                    "${node.subtitle} · ${node.modifiedTime}"
-                                },
-                                style = TextStyle(
-                                    color = LeafGreenDarkColors.TextMuted,
-                                    fontFamily = LeafGreenDarkColors.UiFontFamily,
-                                    fontSize = 12.sp,
-                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
-                                ),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = node.displayTime,
+                                    style = TextStyle(
+                                        color = LeafGreenDarkColors.TextMuted,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 11.5.sp,
+                                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                    ),
+                                    maxLines = 1,
+                                )
+                                Text(
+                                    text = node.displaySize,
+                                    style = TextStyle(
+                                        color = LeafGreenDarkColors.TextMuted,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 11.5.sp,
+                                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                    ),
+                                    maxLines = 1,
+                                )
+                            }
                         }
 
                         Spacer(modifier = Modifier.width(8.dp))
@@ -643,11 +1385,6 @@ private fun FileGridContent(
                         FileEntryType.ProjectFolder -> LeafGreenDarkColors.AccentPurple
                         FileEntryType.File -> LeafGreenDarkColors.AccentCyan
                     }
-                    val metaText = if (node.isDirectory) {
-                        "${node.children.size} 项"
-                    } else {
-                        node.subtitle
-                    }
 
                     Column(
                         modifier = Modifier
@@ -699,7 +1436,10 @@ private fun FileGridContent(
                             }
                         }
 
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
                             Text(
                                 text = node.name,
                                 style = TextStyle(
@@ -712,17 +1452,32 @@ private fun FileGridContent(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            Text(
-                                text = metaText,
-                                style = TextStyle(
-                                    color = LeafGreenDarkColors.TextMuted,
-                                    fontFamily = LeafGreenDarkColors.UiFontFamily,
-                                    fontSize = 11.5.sp,
-                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
-                                ),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = node.displayTime,
+                                    style = TextStyle(
+                                        color = LeafGreenDarkColors.TextMuted,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 11.sp,
+                                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                    ),
+                                    maxLines = 1,
+                                )
+                                Text(
+                                    text = node.displaySize,
+                                    style = TextStyle(
+                                        color = LeafGreenDarkColors.TextMuted,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 11.sp,
+                                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                    ),
+                                    maxLines = 1,
+                                )
+                            }
                         }
                     }
                 }

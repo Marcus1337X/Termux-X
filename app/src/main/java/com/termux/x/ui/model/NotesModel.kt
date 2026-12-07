@@ -5,8 +5,6 @@ import androidx.compose.runtime.Immutable
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 
 /**
@@ -84,8 +82,7 @@ data class NotesStoreState(
     val groups: List<NoteGroup> = defaultGroups(),
     val notes: List<NoteItem> = defaultNotes(),
     val selectedGroupId: String = NoteGroup.ALL_ID,
-    val sortBy: NoteSortBy = NoteSortBy.ModifiedTime,
-    val sortAscending: Boolean = false,
+    val sortOrder: EntrySortOrder = EntrySortOrder.NewestFirst,
     val editorPrefs: EditorPreferences = EditorPreferences(),
 ) {
     fun visibleGroups(): List<NoteGroup> = listOf(NoteGroup.AllGroup) + groups
@@ -115,231 +112,188 @@ data class NotesStoreState(
                     note.content.contains(trimmedQuery, ignoreCase = true)
             }
         }
-        val comparator = when (sortBy) {
-            NoteSortBy.ModifiedTime -> compareBy<NoteItem> { it.modifiedAtMs }
-            NoteSortBy.Size -> compareBy<NoteItem> { it.sizeBytes }
-            NoteSortBy.Name -> compareBy<NoteItem> { it.name.lowercase(Locale.ROOT) }
+        val comparator: Comparator<NoteItem> = when (sortOrder) {
+            EntrySortOrder.NewestFirst -> compareBy<NoteItem>(
+                { -it.modifiedAtMs },
+                { it.name.lowercase(Locale.ROOT) },
+            )
+            EntrySortOrder.OldestFirst -> compareBy<NoteItem>(
+                { it.modifiedAtMs },
+                { it.name.lowercase(Locale.ROOT) },
+            )
+            EntrySortOrder.NameAsc -> compareBy { it.name.lowercase(Locale.ROOT) }
+            EntrySortOrder.NameDesc -> compareByDescending { it.name.lowercase(Locale.ROOT) }
+            EntrySortOrder.SizeDesc -> compareBy<NoteItem>(
+                { -it.sizeBytes },
+                { it.name.lowercase(Locale.ROOT) },
+            )
+            EntrySortOrder.SizeAsc -> compareBy<NoteItem>(
+                { it.sizeBytes },
+                { it.name.lowercase(Locale.ROOT) },
+            )
         }
-        return if (sortAscending) {
-            matched.sortedWith(comparator)
-        } else {
-            matched.sortedWith(comparator.reversed())
-        }
+        return matched.sortedWith(comparator)
     }
 
     companion object {
-        fun defaultGroups(): List<NoteGroup> = listOf(
-            NoteGroup(id = "grp_commands", name = "常用命令"),
-            NoteGroup(id = "grp_snippets", name = "代码片段"),
+        fun defaultGroups(): List<NoteGroup> = emptyList()
+
+        fun defaultTestNote(): NoteItem = NoteItem(
+            id = "note_demo_test_md",
+            name = RealFileStorage.DEMO_TEST_FILE_NAME,
+            groupId = NoteGroup.UNGROUPED_ID,
+            modifiedAtMs = computeDemoPastTimestampMs(),
+            content = """
+# Test
+
+这是一个用于验证便签、编辑器与时间显示规则的测试文件。
+            """.trimIndent(),
         )
 
-        fun defaultNotes(): List<NoteItem> {
-            val now = System.currentTimeMillis()
-            return listOf(
-                NoteItem(
-                    id = "note_welcome",
-                    name = "使用说明.md",
-                    groupId = NoteGroup.UNGROUPED_ID,
-                    modifiedAtMs = now - 60_000L * 5,
-                    content = """
-# Termux-X 便签
-
-随时记录灵感、命令与代码片段，点击底部 **预览** 可实时渲染 Markdown、HTML 与 JS。
-
-## 核心能力
-- [x] 纯原生高性能语法高亮与行号显示
-- [x] 自动缩进、成对括号闭合、本地词汇补全
-- [x] 文档内查找定位、撤销与重做
-- [x] 与文件管理器互通，支持导出至任意目录
-
-> 提示：在文件管理器中单击任意文本或代码文件，也会直接调用同一套编辑器打开。
-
-```bash
-pkg update && pkg upgrade
-```
-                    """.trimIndent(),
-                ),
-                NoteItem(
-                    id = "note_shell",
-                    name = "环境维护.sh",
-                    groupId = "grp_commands",
-                    modifiedAtMs = now - 60_000L * 42,
-                    content = """
-#!/data/data/com.termux/files/usr/bin/bash
-# Termux 常用环境检查脚本
-
-set -e
-
-echo "=== 系统信息 ==="
-uname -a
-
-echo "=== 当前工作目录 ==="
-pwd
-
-echo "=== 存储空间 ==="
-df -h ${'$'}HOME
-                    """.trimIndent(),
-                ),
-                NoteItem(
-                    id = "note_demo_html",
-                    name = "卡片预览.html",
-                    groupId = "grp_snippets",
-                    modifiedAtMs = now - 60_000L * 120,
-                    content = """
-<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Leaf Green 预览</title>
-  <style>
-    body {
-      margin: 0;
-      padding: 24px;
-      background: #262B35;
-      color: #E6EDF7;
-      font-family: monospace;
-    }
-    .card {
-      padding: 18px;
-      border-radius: 14px;
-      background: #282E3D;
-      border: 1px solid #7AA2F7;
-    }
-    button {
-      margin-top: 12px;
-      padding: 8px 16px;
-      border-radius: 999px;
-      border: 1px solid #7AA2F7;
-      background: #1E232D;
-      color: #9ECE6A;
-      font-family: monospace;
-    }
-  </style>
-</head>
-<body>
-  <div class="card">
-    <h3>HTML 实时预览</h3>
-    <p>点击下方按钮测试控制台输出：</p>
-    <button onclick="ping()">运行测试</button>
-  </div>
-  <script>
-    let count = 0;
-    function ping() {
-      count += 1;
-      console.log("按钮已触发，次数 =", count);
-    }
-    console.log("预览页面加载完成");
-  </script>
-</body>
-</html>
-                    """.trimIndent(),
-                ),
-            )
-        }
+        fun defaultNotes(): List<NoteItem> = listOf(defaultTestNote())
     }
 }
 
-private val noteTimeFormatter = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
-
-fun formatNoteTimestamp(millis: Long): String = synchronized(noteTimeFormatter) {
-    noteTimeFormatter.format(Date(millis))
-}
+fun formatNoteTimestamp(millis: Long): String = formatSmartEntryTimestamp(millis)
 
 /**
  * 轻量本地持久化（使用 Android 内置 org.json，零外部依赖）。
  */
 object NotesLocalStorage {
-    private const val FILE_NAME = "termux_x_notes_v1.json"
+    private const val LEGACY_FILE_NAME = "termux_x_notes_v1.json"
+    private const val FILE_NAME = "termux_x_notes_v2.json"
+    private val LEGACY_DEMO_GROUP_IDS = setOf("grp_commands", "grp_snippets")
+    private val LEGACY_DEMO_NOTE_IDS = setOf("note_welcome", "note_shell", "note_demo_html")
 
     fun load(context: Context): NotesStoreState {
-        val file = File(context.filesDir, FILE_NAME)
-        if (!file.exists()) return NotesStoreState()
-        return runCatching {
-            val root = JSONObject(file.readText(Charsets.UTF_8))
-            val groupsJson = root.optJSONArray("groups") ?: JSONArray()
-            val groups = buildList {
-                for (i in 0 until groupsJson.length()) {
-                    val obj = groupsJson.getJSONObject(i)
-                    val id = obj.optString("id")
-                    val name = obj.optString("name")
-                    if (id.isNotEmpty() && name.isNotEmpty()) {
-                        add(NoteGroup(id = id, name = name, deletable = true))
+        val currentFile = File(context.filesDir, FILE_NAME)
+        if (currentFile.exists()) {
+            return parseFile(currentFile).getOrElse { NotesStoreState() }
+        }
+        val legacyFile = File(context.filesDir, LEGACY_FILE_NAME)
+        if (legacyFile.exists()) {
+            val migrated = parseFile(legacyFile).map { legacy ->
+                val userGroups = legacy.groups.filterNot { it.id in LEGACY_DEMO_GROUP_IDS }
+                val validGroupIds = userGroups.map { it.id }.toSet()
+                val userNotes = legacy.notes
+                    .filterNot { it.id in LEGACY_DEMO_NOTE_IDS }
+                    .map { note ->
+                        if (note.groupId.isNotEmpty() && note.groupId !in validGroupIds) {
+                            note.copy(groupId = NoteGroup.UNGROUPED_ID)
+                        } else {
+                            note
+                        }
                     }
-                }
-            }
-            val notesJson = root.optJSONArray("notes") ?: JSONArray()
-            val notes = buildList {
-                for (i in 0 until notesJson.length()) {
-                    val obj = notesJson.getJSONObject(i)
-                    add(
-                        NoteItem(
-                            id = obj.optString("id"),
-                            name = obj.optString("name"),
-                            groupId = obj.optString("groupId", NoteGroup.UNGROUPED_ID),
-                            content = obj.optString("content", ""),
-                            modifiedAtMs = obj.optLong("modifiedAtMs", System.currentTimeMillis()),
-                        ),
-                    )
-                }
-            }
-            val selectedGroupId = root.optString("selectedGroupId", NoteGroup.ALL_ID)
-            val validGroupId = if (selectedGroupId == NoteGroup.ALL_ID || groups.any { it.id == selectedGroupId }) {
-                selectedGroupId
-            } else {
-                NoteGroup.ALL_ID
-            }
-            val sortBy = NoteSortBy.entries.firstOrNull { it.name == root.optString("sortBy") }
-                ?: NoteSortBy.ModifiedTime
-            val sortAscending = root.optBoolean("sortAscending", false)
-            val prefsObj = root.optJSONObject("editorPrefs")
-            val editorPrefs = if (prefsObj != null) {
-                val prefsVer = prefsObj.optInt("prefsVersion", 1)
-                val fontSizeVal = if (prefsVer < 2) {
-                    12f
+                val finalNotes = userNotes.ifEmpty { NotesStoreState.defaultNotes() }
+                val selectedGroup = if (legacy.selectedGroupId == NoteGroup.ALL_ID || legacy.selectedGroupId in validGroupIds) {
+                    legacy.selectedGroupId
                 } else {
-                    prefsObj.optDouble("fontSizeSp", 12.0).toFloat().coerceIn(10f, 20f)
+                    NoteGroup.ALL_ID
                 }
-                val lineHeightVal = if (prefsVer < 3) {
-                    1.35f
-                } else {
-                    prefsObj.optDouble("lineHeightMultiplier", 1.35).toFloat().coerceIn(1.15f, 2.2f)
-                }
-                EditorPreferences(
-                    fontSizeSp = fontSizeVal,
-                    lineHeightMultiplier = lineHeightVal,
-                    tabSize = prefsObj.optInt("tabSize", 2).coerceIn(1, 8),
-                    softTab = prefsObj.optBoolean("softTab", true),
-                    showLineNumbers = prefsObj.optBoolean("showLineNumbers", true),
-                    wordWrap = prefsObj.optBoolean("wordWrap", true),
-                    autoIndent = prefsObj.optBoolean("autoIndent", true),
-                    autoCloseBrackets = prefsObj.optBoolean("autoCloseBrackets", true),
-                    autoCloseTags = prefsObj.optBoolean("autoCloseTags", true),
-                    wordCompletion = prefsObj.optBoolean("wordCompletion", true),
-                    codeFolding = prefsObj.optBoolean("codeFolding", true),
-                    rainbowBrackets = prefsObj.optBoolean("rainbowBrackets", true),
-                    autosaveDelayMs = prefsObj.optLong("autosaveDelayMs", 0L).coerceAtLeast(0L),
+                legacy.copy(
+                    groups = userGroups,
+                    notes = finalNotes,
+                    selectedGroupId = selectedGroup,
                 )
-            } else {
-                EditorPreferences()
+            }.getOrElse { NotesStoreState() }
+            save(context, migrated)
+            return migrated
+        }
+        val initial = NotesStoreState()
+        save(context, initial)
+        return initial
+    }
+
+    private fun parseFile(file: File): Result<NotesStoreState> = runCatching {
+        val root = JSONObject(file.readText(Charsets.UTF_8))
+        val groupsJson = root.optJSONArray("groups") ?: JSONArray()
+        val groups = buildList {
+            for (i in 0 until groupsJson.length()) {
+                val obj = groupsJson.getJSONObject(i)
+                val id = obj.optString("id")
+                val name = obj.optString("name")
+                if (id.isNotEmpty() && name.isNotEmpty()) {
+                    add(NoteGroup(id = id, name = name, deletable = true))
+                }
             }
-            NotesStoreState(
-                groups = groups,
-                notes = notes,
-                selectedGroupId = validGroupId,
-                sortBy = sortBy,
-                sortAscending = sortAscending,
-                editorPrefs = editorPrefs,
+        }
+        val notesJson = root.optJSONArray("notes") ?: JSONArray()
+        val notes = buildList {
+            for (i in 0 until notesJson.length()) {
+                val obj = notesJson.getJSONObject(i)
+                add(
+                    NoteItem(
+                        id = obj.optString("id"),
+                        name = obj.optString("name"),
+                        groupId = obj.optString("groupId", NoteGroup.UNGROUPED_ID),
+                        content = obj.optString("content", ""),
+                        modifiedAtMs = obj.optLong("modifiedAtMs", System.currentTimeMillis()),
+                    ),
+                )
+            }
+        }
+        val selectedGroupId = root.optString("selectedGroupId", NoteGroup.ALL_ID)
+        val validGroupId = if (selectedGroupId == NoteGroup.ALL_ID || groups.any { it.id == selectedGroupId }) {
+            selectedGroupId
+        } else {
+            NoteGroup.ALL_ID
+        }
+        val rawSortOrder = root.optString("sortOrder", "")
+        val sortOrder = EntrySortOrder.entries.firstOrNull { it.name == rawSortOrder } ?: run {
+            val legacySortBy = NoteSortBy.entries.firstOrNull { it.name == root.optString("sortBy") }
+                ?: NoteSortBy.ModifiedTime
+            val legacyAsc = root.optBoolean("sortAscending", false)
+            when (legacySortBy) {
+                NoteSortBy.ModifiedTime -> if (legacyAsc) EntrySortOrder.OldestFirst else EntrySortOrder.NewestFirst
+                NoteSortBy.Name -> if (legacyAsc) EntrySortOrder.NameAsc else EntrySortOrder.NameDesc
+                NoteSortBy.Size -> if (legacyAsc) EntrySortOrder.SizeAsc else EntrySortOrder.SizeDesc
+            }
+        }
+        val prefsObj = root.optJSONObject("editorPrefs")
+        val editorPrefs = if (prefsObj != null) {
+            val prefsVer = prefsObj.optInt("prefsVersion", 1)
+            val fontSizeVal = if (prefsVer < 2) {
+                12f
+            } else {
+                prefsObj.optDouble("fontSizeSp", 12.0).toFloat().coerceIn(10f, 20f)
+            }
+            val lineHeightVal = if (prefsVer < 3) {
+                1.35f
+            } else {
+                prefsObj.optDouble("lineHeightMultiplier", 1.35).toFloat().coerceIn(1.15f, 2.2f)
+            }
+            EditorPreferences(
+                fontSizeSp = fontSizeVal,
+                lineHeightMultiplier = lineHeightVal,
+                tabSize = prefsObj.optInt("tabSize", 2).coerceIn(1, 8),
+                softTab = prefsObj.optBoolean("softTab", true),
+                showLineNumbers = prefsObj.optBoolean("showLineNumbers", true),
+                wordWrap = prefsObj.optBoolean("wordWrap", true),
+                autoIndent = prefsObj.optBoolean("autoIndent", true),
+                autoCloseBrackets = prefsObj.optBoolean("autoCloseBrackets", true),
+                autoCloseTags = prefsObj.optBoolean("autoCloseTags", true),
+                wordCompletion = prefsObj.optBoolean("wordCompletion", true),
+                codeFolding = prefsObj.optBoolean("codeFolding", true),
+                rainbowBrackets = prefsObj.optBoolean("rainbowBrackets", true),
+                autosaveDelayMs = prefsObj.optLong("autosaveDelayMs", 0L).coerceAtLeast(0L),
             )
-        }.getOrElse { NotesStoreState() }
+        } else {
+            EditorPreferences()
+        }
+        NotesStoreState(
+            groups = groups,
+            notes = notes,
+            selectedGroupId = validGroupId,
+            sortOrder = sortOrder,
+            editorPrefs = editorPrefs,
+        )
     }
 
     fun save(context: Context, state: NotesStoreState) {
         runCatching {
             val root = JSONObject().apply {
                 put("selectedGroupId", state.selectedGroupId)
-                put("sortBy", state.sortBy.name)
-                put("sortAscending", state.sortAscending)
+                put("sortOrder", state.sortOrder.name)
                 put(
                     "editorPrefs",
                     JSONObject().apply {

@@ -70,7 +70,6 @@ import com.termux.x.ui.components.FileToolScreen
 import com.termux.x.ui.components.KeyboardSettingsOverlay
 import com.termux.x.ui.components.MoveNotesGroupSheet
 import com.termux.x.ui.components.NotesGroupManagerSheet
-import com.termux.x.ui.components.NotesSortAndSettingsSheet
 import com.termux.x.ui.components.NotesToolScreen
 import com.termux.x.ui.components.RenameNoteSheet
 import com.termux.x.ui.components.SessionManagerOverlay
@@ -80,15 +79,19 @@ import com.termux.x.ui.components.TerminalBottomNavBar
 import com.termux.x.ui.components.TerminalOutputRow
 import com.termux.x.ui.components.VirtualKeyboardBar
 import com.termux.x.ui.editor.CodeEditorOverlay
+import com.termux.x.ui.editor.EditorLiveSettingsSheet
 import com.termux.x.ui.model.DirectoryPickerPurpose
 import com.termux.x.ui.model.FileEntryType
 import com.termux.x.ui.model.FileNode
 import com.termux.x.ui.model.FileOperation
 import com.termux.x.ui.model.FileToolMockData
 import com.termux.x.ui.model.FileToolSection
+import com.termux.x.ui.model.FileToolSortPrefs
+import com.termux.x.ui.model.FileTypeFilter
 import com.termux.x.ui.model.NoteGroup
 import com.termux.x.ui.model.NoteItem
 import com.termux.x.ui.model.NotesLocalStorage
+import com.termux.x.ui.model.RealFileStorage
 import com.termux.x.ui.model.TerminalLine
 import com.termux.x.ui.model.TerminalMockData
 import com.termux.x.ui.model.TerminalSessionState
@@ -97,7 +100,6 @@ import com.termux.x.ui.model.ToolsSubTool
 import com.termux.x.ui.model.VirtualKeyboardConfig
 import com.termux.x.ui.model.VirtualKeyboardPrefs
 import com.termux.x.ui.model.computeTermuxGridMetrics
-import com.termux.x.ui.model.formatFileSize
 import com.termux.x.ui.theme.LeafGreenDarkColors
 import com.termux.x.ui.theme.TermuxXTheme
 import kotlinx.coroutines.Dispatchers
@@ -229,9 +231,11 @@ private fun ImeHideGuard(
 fun TerminalScreen() {
     val context = LocalContext.current
 
-    // 多会话模拟状态：每个会话独立维护终端输出流、输入文本与名称
-    var sessions by remember {
-        mutableStateOf(listOf(TerminalSessionState(id = 1L)))
+    val realHomePath = remember(context) { RealFileStorage.homeDir(context).absolutePath }
+
+    // 多会话状态：每个会话独立维护终端输出流、输入文本与真实工作目录
+    var sessions by remember(realHomePath) {
+        mutableStateOf(listOf(TerminalSessionState(id = 1L, workingDir = realHomePath)))
     }
     var activeSessionId by remember { mutableLongStateOf(1L) }
     var nextSessionId by remember { mutableLongStateOf(2L) }
@@ -251,12 +255,21 @@ fun TerminalScreen() {
     var selectedTab by remember { mutableStateOf(BottomNavTab.Terminal) }
     var activeToolsSubTool by remember { mutableStateOf(ToolsSubTool.Files) }
     var fileToolSection by remember { mutableStateOf(FileToolSection.Directory) }
-    var homeTree by remember { mutableStateOf(FileToolMockData.initialHomeTree()) }
+    var homeTree by remember(context) { mutableStateOf(RealFileStorage.ensureInitializedAndScan(context)) }
     var directoryPath by remember { mutableStateOf<List<String>>(emptyList()) }
     var projectPath by remember { mutableStateOf<List<String>>(emptyList()) }
+    var directorySortOrder by remember(context) { mutableStateOf(FileToolSortPrefs.loadDirectorySort(context)) }
+    var projectSortOrder by remember(context) { mutableStateOf(FileToolSortPrefs.loadProjectSort(context)) }
+    var directoryTypeFilter by remember { mutableStateOf(FileTypeFilter.All) }
+    var projectTypeFilter by remember { mutableStateOf(FileTypeFilter.All) }
     var fileSelectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var createFileModalProjectOnly by remember { mutableStateOf<Boolean?>(null) }
-    var nextFileNodeId by remember { mutableLongStateOf(100L) }
+
+    LaunchedEffect(selectedTab, activeToolsSubTool) {
+        if (selectedTab == BottomNavTab.Tools && activeToolsSubTool == ToolsSubTool.Files) {
+            homeTree = withContext(Dispatchers.IO) { RealFileStorage.scanHomeTree(context) }
+        }
+    }
 
     // 便签工具状态（本地 JSON 轻量持久化）与共用编辑器状态
     var notesState by remember(context) { mutableStateOf(NotesLocalStorage.load(context)) }
@@ -674,11 +687,21 @@ fun TerminalScreen() {
                         }
                     }
                 } else if (activeToolsSubTool == ToolsSubTool.Files) {
+                    val activeFileSortOrder = when (fileToolSection) {
+                        FileToolSection.Directory -> directorySortOrder
+                        FileToolSection.Project -> projectSortOrder
+                    }
+                    val activeFileTypeFilter = when (fileToolSection) {
+                        FileToolSection.Directory -> directoryTypeFilter
+                        FileToolSection.Project -> projectTypeFilter
+                    }
                     FileToolScreen(
                         section = fileToolSection,
                         homeTree = homeTree,
                         directoryPath = directoryPath,
                         projectPath = projectPath,
+                        sortOrder = activeFileSortOrder,
+                        typeFilter = activeFileTypeFilter,
                         selectedIds = fileSelectedIds,
                         onDirectoryPathChange = {
                             directoryPath = it
@@ -686,6 +709,25 @@ fun TerminalScreen() {
                         },
                         onProjectPathChange = {
                             projectPath = it
+                            fileSelectedIds = emptySet()
+                        },
+                        onSortOrderChange = { newOrder ->
+                            when (fileToolSection) {
+                                FileToolSection.Directory -> {
+                                    directorySortOrder = newOrder
+                                    FileToolSortPrefs.saveDirectorySort(context, newOrder)
+                                }
+                                FileToolSection.Project -> {
+                                    projectSortOrder = newOrder
+                                    FileToolSortPrefs.saveProjectSort(context, newOrder)
+                                }
+                            }
+                        },
+                        onTypeFilterChange = { newFilter ->
+                            when (fileToolSection) {
+                                FileToolSection.Directory -> directoryTypeFilter = newFilter
+                                FileToolSection.Project -> projectTypeFilter = newFilter
+                            }
                             fileSelectedIds = emptySet()
                         },
                         onSelectedIdsChange = { fileSelectedIds = it },
@@ -701,7 +743,21 @@ fun TerminalScreen() {
                             if (ext in NON_TEXT_BINARY_EXTENSIONS) {
                                 showFileToast("暂不支持以文本编辑该格式文件", isError = true)
                             } else {
-                                activeEditorTarget = ActiveEditorTarget.FileDoc(parentHomeSegments, node)
+                                coroutineScope.launch {
+                                    val readResult = withContext(Dispatchers.IO) {
+                                        RealFileStorage.readTextFile(context, parentHomeSegments, node.name)
+                                    }
+                                    readResult
+                                        .onSuccess { text ->
+                                            activeEditorTarget = ActiveEditorTarget.FileDoc(
+                                                parentHomeSegments = parentHomeSegments,
+                                                node = node.copy(content = text),
+                                            )
+                                        }
+                                        .onFailure { err ->
+                                            showFileToast(err.message ?: "无法读取文件", isError = true)
+                                        }
+                                }
                             }
                         },
                         onRequestCreateEntry = { isProjectRootOnly ->
@@ -711,14 +767,16 @@ fun TerminalScreen() {
                             when (operation) {
                                 FileOperation.Path -> {
                                     val single = selectedNodes.singleOrNull() ?: return@FileToolScreen
-                                    filePathDialogTarget = FileToolMockData.toRealAbsolutePath(
+                                    filePathDialogTarget = RealFileStorage.toRealAbsolutePath(
+                                        context,
                                         parentHomeSegments,
                                         single.name,
                                     )
                                 }
                                 FileOperation.Properties -> {
                                     val single = selectedNodes.singleOrNull() ?: return@FileToolScreen
-                                    val absPath = FileToolMockData.toRealAbsolutePath(
+                                    val absPath = RealFileStorage.toRealAbsolutePath(
+                                        context,
                                         parentHomeSegments,
                                         single.name,
                                     )
@@ -764,7 +822,8 @@ fun TerminalScreen() {
                                     val singleDir = selectedNodes.singleOrNull()
                                         ?.takeIf { it.isDirectory }
                                         ?: return@FileToolScreen
-                                    val targetAbsPath = FileToolMockData.toRealAbsolutePath(
+                                    val targetAbsPath = RealFileStorage.toRealAbsolutePath(
+                                        context,
                                         parentHomeSegments,
                                         singleDir.name,
                                     )
@@ -814,6 +873,9 @@ fun TerminalScreen() {
                                 selectedNoteIds = emptySet()
                                 activeToolsSubTool = subTool
                             }
+                        },
+                        onChangeSortOrder = { newOrder ->
+                            notesState = notesState.copy(sortOrder = newOrder)
                         },
                         onOpenNote = { note ->
                             activeEditorTarget = ActiveEditorTarget.NoteDoc(note)
@@ -937,19 +999,19 @@ fun TerminalScreen() {
                     setImeLockedHidden()
                 },
                 onConfirm = { name, entryType ->
-                    val newNode = FileNode(
-                        id = "file_node_${nextFileNodeId++}",
-                        name = name,
-                        type = entryType,
-                        sizeBytes = 0L,
-                        sizeText = if (entryType == FileEntryType.File) "0 B" else "",
-                        modifiedTime = "刚刚",
-                    )
-                    homeTree = FileToolMockData.addNodeAtPath(
-                        homeRoot = homeTree,
+                    val createResult = RealFileStorage.createEntry(
+                        context = context,
                         targetHomeSegments = targetHomeSegments,
-                        newNode = newNode,
+                        name = name,
+                        isDirectory = entryType != FileEntryType.File,
                     )
+                    createResult
+                        .onSuccess {
+                            homeTree = RealFileStorage.scanHomeTree(context)
+                        }
+                        .onFailure { err ->
+                            showFileToast(err.message ?: "创建失败", isError = true)
+                        }
                     createFileModalProjectOnly = null
                     setImeLockedHidden()
                 },
@@ -997,35 +1059,44 @@ fun TerminalScreen() {
                     setImeLockedHidden()
                 },
                 onConfirm = { newName ->
-                    val oldAbsPath = FileToolMockData.toRealAbsolutePath(
+                    val oldAbsPath = RealFileStorage.toRealAbsolutePath(
+                        context,
                         activeRename.parentHomeSegments,
                         activeRename.node.name,
                     )
-                    val newAbsPath = FileToolMockData.toRealAbsolutePath(
+                    val newAbsPath = RealFileStorage.toRealAbsolutePath(
+                        context,
                         activeRename.parentHomeSegments,
                         newName,
                     )
-                    homeTree = FileToolMockData.renameNodeAtPath(
-                        homeRoot = homeTree,
+                    val renameResult = RealFileStorage.renameEntry(
+                        context = context,
                         parentHomeSegments = activeRename.parentHomeSegments,
-                        nodeId = activeRename.node.id,
+                        oldName = activeRename.node.name,
                         newName = newName,
                     )
-                    if (activeRename.node.isDirectory) {
-                        sessions = sessions.map { s ->
-                            when {
-                                s.workingDir == oldAbsPath -> s.copy(workingDir = newAbsPath)
-                                s.workingDir.startsWith("$oldAbsPath/") -> {
-                                    s.copy(workingDir = newAbsPath + s.workingDir.removePrefix(oldAbsPath))
+                    renameResult
+                        .onSuccess { newNodeId ->
+                            homeTree = RealFileStorage.scanHomeTree(context)
+                            if (activeRename.node.isDirectory) {
+                                sessions = sessions.map { s ->
+                                    when {
+                                        s.workingDir == oldAbsPath -> s.copy(workingDir = newAbsPath)
+                                        s.workingDir.startsWith("$oldAbsPath/") -> {
+                                            s.copy(workingDir = newAbsPath + s.workingDir.removePrefix(oldAbsPath))
+                                        }
+                                        else -> s
+                                    }
                                 }
-                                else -> s
                             }
+                            fileSelectedIds = setOf(newNodeId)
+                            showFileToast("已重命名")
                         }
-                    }
-                    fileSelectedIds = setOf(activeRename.node.id)
+                        .onFailure { err ->
+                            showFileToast(err.message ?: "重命名失败", isError = true)
+                        }
                     fileRenameTarget = null
                     setImeLockedHidden()
-                    showFileToast("已重命名")
                 },
             )
         }
@@ -1038,7 +1109,8 @@ fun TerminalScreen() {
                     if (!node.isDirectory) {
                         false
                     } else {
-                        val nodeAbsPath = FileToolMockData.toRealAbsolutePath(
+                        val nodeAbsPath = RealFileStorage.toRealAbsolutePath(
+                            context,
                             activeDelete.parentHomeSegments,
                             node.name,
                         )
@@ -1054,15 +1126,23 @@ fun TerminalScreen() {
                 blockedReason = blockedReason,
                 onDismiss = { fileDeleteTarget = null },
                 onConfirmDelete = {
-                    val deleteCount = activeDelete.nodes.size
-                    homeTree = FileToolMockData.deleteNodesAtPath(
-                        homeRoot = homeTree,
-                        parentHomeSegments = activeDelete.parentHomeSegments,
-                        nodeIds = activeDelete.nodes.map { it.id }.toSet(),
-                    )
-                    fileSelectedIds = emptySet()
+                    val names = activeDelete.nodes.map { it.name }
+                    val parentSegments = activeDelete.parentHomeSegments
                     fileDeleteTarget = null
-                    showFileToast("已删除 $deleteCount 项")
+                    coroutineScope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            RealFileStorage.deleteEntries(context, parentSegments, names)
+                        }
+                        homeTree = withContext(Dispatchers.IO) { RealFileStorage.scanHomeTree(context) }
+                        result
+                            .onSuccess { deleted ->
+                                fileSelectedIds = emptySet()
+                                showFileToast("已删除 $deleted 项")
+                            }
+                            .onFailure { err ->
+                                showFileToast(err.message ?: "删除失败", isError = true)
+                            }
+                    }
                 },
             )
         }
@@ -1076,75 +1156,65 @@ fun TerminalScreen() {
                 sourceParentSegments = activeTransfer.sourceParentSegments,
                 sourceNodes = activeTransfer.sourceNodes,
                 onCreateFolderAt = { targetSegments, folderName ->
-                    val folderNode = FileNode(
-                        id = "file_node_${nextFileNodeId++}",
-                        name = folderName,
-                        type = FileEntryType.Folder,
-                        modifiedTime = "刚刚",
-                    )
-                    homeTree = FileToolMockData.addNodeAtPath(
-                        homeRoot = homeTree,
+                    RealFileStorage.createEntry(
+                        context = context,
                         targetHomeSegments = targetSegments,
-                        newNode = folderNode,
-                    )
+                        name = folderName,
+                        isDirectory = true,
+                    ).onSuccess {
+                        homeTree = RealFileStorage.scanHomeTree(context)
+                    }.onFailure { err ->
+                        showFileToast(err.message ?: "新建文件夹失败", isError = true)
+                    }
                 },
                 onConfirmTarget = { targetSegments ->
-                    val count = activeTransfer.sourceNodes.size
-                    var updatedTree = homeTree
-                    if (activeTransfer.purpose == DirectoryPickerPurpose.Copy) {
-                        for (src in activeTransfer.sourceNodes) {
-                            val cloned = FileToolMockData.cloneNodeWithFreshIds(src) {
-                                "file_node_${nextFileNodeId++}"
+                    val sourceNodes = activeTransfer.sourceNodes
+                    val sourceParentSegments = activeTransfer.sourceParentSegments
+                    val names = sourceNodes.map { it.name }
+                    val isCopy = activeTransfer.purpose == DirectoryPickerPurpose.Copy
+                    fileTransferTarget = null
+                    coroutineScope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            if (isCopy) {
+                                RealFileStorage.copyEntries(context, sourceParentSegments, names, targetSegments)
+                            } else {
+                                RealFileStorage.moveEntries(context, sourceParentSegments, names, targetSegments)
                             }
-                            updatedTree = FileToolMockData.addNodeAtPath(
-                                homeRoot = updatedTree,
-                                targetHomeSegments = targetSegments,
-                                newNode = cloned,
-                            )
                         }
-                        homeTree = updatedTree
-                        fileSelectedIds = emptySet()
-                        fileTransferTarget = null
-                        showFileToast("已复制 $count 项")
-                    } else {
-                        for (src in activeTransfer.sourceNodes) {
-                            updatedTree = FileToolMockData.addNodeAtPath(
-                                homeRoot = updatedTree,
-                                targetHomeSegments = targetSegments,
-                                newNode = src,
-                            )
-                        }
-                        updatedTree = FileToolMockData.deleteNodesAtPath(
-                            homeRoot = updatedTree,
-                            parentHomeSegments = activeTransfer.sourceParentSegments,
-                            nodeIds = activeTransfer.sourceNodes.map { it.id }.toSet(),
-                        )
-                        // 同步已移动目录对应的会话工作目录
-                        sessions = sessions.map { s ->
-                            var updatedDir = s.workingDir
-                            for (src in activeTransfer.sourceNodes) {
-                                if (src.isDirectory) {
-                                    val oldAbs = FileToolMockData.toRealAbsolutePath(
-                                        activeTransfer.sourceParentSegments,
-                                        src.name,
-                                    )
-                                    val newAbs = FileToolMockData.toRealAbsolutePath(
-                                        targetSegments,
-                                        src.name,
-                                    )
-                                    if (updatedDir == oldAbs) {
-                                        updatedDir = newAbs
-                                    } else if (updatedDir.startsWith("$oldAbs/")) {
-                                        updatedDir = newAbs + updatedDir.removePrefix(oldAbs)
+                        homeTree = withContext(Dispatchers.IO) { RealFileStorage.scanHomeTree(context) }
+                        result
+                            .onSuccess { count ->
+                                if (!isCopy) {
+                                    sessions = sessions.map { s ->
+                                        var updatedDir = s.workingDir
+                                        for (src in sourceNodes) {
+                                            if (src.isDirectory) {
+                                                val oldAbs = RealFileStorage.toRealAbsolutePath(
+                                                    context,
+                                                    sourceParentSegments,
+                                                    src.name,
+                                                )
+                                                val newAbs = RealFileStorage.toRealAbsolutePath(
+                                                    context,
+                                                    targetSegments,
+                                                    src.name,
+                                                )
+                                                if (updatedDir == oldAbs) {
+                                                    updatedDir = newAbs
+                                                } else if (updatedDir.startsWith("$oldAbs/")) {
+                                                    updatedDir = newAbs + updatedDir.removePrefix(oldAbs)
+                                                }
+                                            }
+                                        }
+                                        if (updatedDir != s.workingDir) s.copy(workingDir = updatedDir) else s
                                     }
                                 }
+                                fileSelectedIds = emptySet()
+                                showFileToast(if (isCopy) "已复制 $count 项" else "已移动 $count 项")
                             }
-                            if (updatedDir != s.workingDir) s.copy(workingDir = updatedDir) else s
-                        }
-                        homeTree = updatedTree
-                        fileSelectedIds = emptySet()
-                        fileTransferTarget = null
-                        showFileToast("已移动 $count 项")
+                            .onFailure { err ->
+                                showFileToast(err.message ?: if (isCopy) "复制失败" else "移动失败", isError = true)
+                            }
                     }
                 },
                 onRequestShowImeWindowMode = setImeAllowShow,
@@ -1163,21 +1233,6 @@ fun TerminalScreen() {
                 trimmedDraft
             }
             val finalZipName = "$normalizedBase.zip"
-
-            fun createMockArchiveNode(zipFileName: String): FileNode {
-                val totalBytes = activeCompress.sourceNodes.sumOf {
-                    FileToolMockData.calculateRecursiveStats(it).first
-                }
-                val zipBytes = (totalBytes / 2L).coerceAtLeast(256L)
-                return FileNode(
-                    id = "file_node_${nextFileNodeId++}",
-                    name = zipFileName,
-                    type = FileEntryType.File,
-                    sizeBytes = zipBytes,
-                    sizeText = formatFileSize(zipBytes),
-                    modifiedTime = "刚刚",
-                )
-            }
 
             if (!activeCompress.pickingTargetDir) {
                 val currentDirError = remember(
@@ -1214,17 +1269,29 @@ fun TerminalScreen() {
                     },
                     onSaveInCurrentDirectory = { zipName ->
                         setImeLockedHidden()
+                        val sourceParentSegments = activeCompress.sourceParentSegments
+                        val names = activeCompress.sourceNodes.map { it.name }
                         fileCompressState = activeCompress.copy(isExecuting = true)
                         coroutineScope.launch {
-                            delay(160L)
-                            homeTree = FileToolMockData.addNodeAtPath(
-                                homeRoot = homeTree,
-                                targetHomeSegments = activeCompress.sourceParentSegments,
-                                newNode = createMockArchiveNode(zipName),
-                            )
-                            fileSelectedIds = emptySet()
+                            val result = withContext(Dispatchers.IO) {
+                                RealFileStorage.compressToZip(
+                                    context = context,
+                                    sourceParentSegments = sourceParentSegments,
+                                    names = names,
+                                    targetHomeSegments = sourceParentSegments,
+                                    zipFileName = zipName,
+                                )
+                            }
+                            homeTree = withContext(Dispatchers.IO) { RealFileStorage.scanHomeTree(context) }
                             fileCompressState = null
-                            showFileToast("已创建压缩包")
+                            result
+                                .onSuccess {
+                                    fileSelectedIds = emptySet()
+                                    showFileToast("已创建压缩包")
+                                }
+                                .onFailure { err ->
+                                    showFileToast(err.message ?: "压缩失败", isError = true)
+                                }
                         }
                     },
                     onDismiss = {
@@ -1240,27 +1307,41 @@ fun TerminalScreen() {
                     sourceNodes = activeCompress.sourceNodes,
                     archiveFileName = finalZipName,
                     onCreateFolderAt = { targetSegments, folderName ->
-                        val folderNode = FileNode(
-                            id = "file_node_${nextFileNodeId++}",
-                            name = folderName,
-                            type = FileEntryType.Folder,
-                            modifiedTime = "刚刚",
-                        )
-                        homeTree = FileToolMockData.addNodeAtPath(
-                            homeRoot = homeTree,
+                        RealFileStorage.createEntry(
+                            context = context,
                             targetHomeSegments = targetSegments,
-                            newNode = folderNode,
-                        )
+                            name = folderName,
+                            isDirectory = true,
+                        ).onSuccess {
+                            homeTree = RealFileStorage.scanHomeTree(context)
+                        }.onFailure { err ->
+                            showFileToast(err.message ?: "新建文件夹失败", isError = true)
+                        }
                     },
                     onConfirmTarget = { targetSegments ->
-                        homeTree = FileToolMockData.addNodeAtPath(
-                            homeRoot = homeTree,
-                            targetHomeSegments = targetSegments,
-                            newNode = createMockArchiveNode(finalZipName),
-                        )
-                        fileSelectedIds = emptySet()
+                        val sourceParentSegments = activeCompress.sourceParentSegments
+                        val names = activeCompress.sourceNodes.map { it.name }
                         fileCompressState = null
-                        showFileToast("已创建压缩包")
+                        coroutineScope.launch {
+                            val result = withContext(Dispatchers.IO) {
+                                RealFileStorage.compressToZip(
+                                    context = context,
+                                    sourceParentSegments = sourceParentSegments,
+                                    names = names,
+                                    targetHomeSegments = targetSegments,
+                                    zipFileName = finalZipName,
+                                )
+                            }
+                            homeTree = withContext(Dispatchers.IO) { RealFileStorage.scanHomeTree(context) }
+                            result
+                                .onSuccess {
+                                    fileSelectedIds = emptySet()
+                                    showFileToast("已创建压缩包")
+                                }
+                                .onFailure { err ->
+                                    showFileToast(err.message ?: "压缩失败", isError = true)
+                                }
+                        }
                     },
                     onRequestShowImeWindowMode = setImeAllowShow,
                     onLockImeHidden = setImeLockedHidden,
@@ -1329,16 +1410,11 @@ fun TerminalScreen() {
             )
         }
 
-        // 顶层：便签「排序与编辑选项」自适应底部面板
+        // 顶层：目录与便签文本编辑器共用设置面板（与编辑器右上角设置完全一致）
         if (showNotesSortSheet) {
-            NotesSortAndSettingsSheet(
-                sortBy = notesState.sortBy,
-                sortAscending = notesState.sortAscending,
-                editorPrefs = notesState.editorPrefs,
-                onChangeSort = { sortBy, asc ->
-                    notesState = notesState.copy(sortBy = sortBy, sortAscending = asc)
-                },
-                onChangeEditorPrefs = { prefs ->
+            EditorLiveSettingsSheet(
+                prefs = notesState.editorPrefs,
+                onUpdate = { prefs ->
                     notesState = notesState.copy(editorPrefs = prefs)
                 },
                 onDismiss = { showNotesSortSheet = false },
@@ -1451,7 +1527,7 @@ fun TerminalScreen() {
             )
         }
 
-        // 顶层：便签「导出至文件目录」（直接复用目标目录选择器并写入文件管理器）
+        // 顶层：便签「导出至文件目录」（直接复用目标目录选择器并真实写入磁盘）
         val activeExportNotes = exportingNotesTarget
         if (activeExportNotes != null) {
             val exportNodes = remember(activeExportNotes) {
@@ -1462,7 +1538,7 @@ fun TerminalScreen() {
                         type = FileEntryType.File,
                         sizeBytes = n.sizeBytes,
                         sizeText = n.sizeText,
-                        modifiedTime = "刚刚",
+                        modifiedAtMs = n.modifiedAtMs,
                         content = n.content,
                     )
                 }
@@ -1473,24 +1549,34 @@ fun TerminalScreen() {
                 sourceParentSegments = listOf("__notes_virtual__"),
                 sourceNodes = exportNodes,
                 onCreateFolderAt = { targetSegments, folderName ->
-                    val folderNode = FileNode(
-                        id = "file_node_${nextFileNodeId++}",
+                    RealFileStorage.createEntry(
+                        context = context,
+                        targetHomeSegments = targetSegments,
                         name = folderName,
-                        type = FileEntryType.Folder,
-                        modifiedTime = "刚刚",
-                    )
-                    homeTree = FileToolMockData.addNodeAtPath(homeTree, targetSegments, folderNode)
+                        isDirectory = true,
+                    ).onSuccess {
+                        homeTree = RealFileStorage.scanHomeTree(context)
+                    }.onFailure { err ->
+                        showFileToast(err.message ?: "新建文件夹失败", isError = true)
+                    }
                 },
                 onConfirmTarget = { targetSegments ->
-                    var updatedTree = homeTree
-                    for (node in exportNodes) {
-                        val freshNode = node.copy(id = "file_node_${nextFileNodeId++}")
-                        updatedTree = FileToolMockData.addNodeAtPath(updatedTree, targetSegments, freshNode)
-                    }
-                    homeTree = updatedTree
-                    selectedNoteIds = emptySet()
+                    val items = activeExportNotes.map { it.name to it.content }
                     exportingNotesTarget = null
-                    showFileToast("已导出 ${exportNodes.size} 篇便签")
+                    coroutineScope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            RealFileStorage.exportFilesToDirectory(context, items, targetSegments)
+                        }
+                        homeTree = withContext(Dispatchers.IO) { RealFileStorage.scanHomeTree(context) }
+                        result
+                            .onSuccess { count ->
+                                selectedNoteIds = emptySet()
+                                showFileToast("已导出 $count 篇便签")
+                            }
+                            .onFailure { err ->
+                                showFileToast(err.message ?: "导出失败", isError = true)
+                            }
+                    }
                 },
                 onRequestShowImeWindowMode = setImeAllowShow,
                 onLockImeHidden = setImeLockedHidden,
@@ -1514,12 +1600,16 @@ fun TerminalScreen() {
                         onRequestShowImeWindowMode = setImeAllowShow,
                         onLockImeHidden = setImeLockedHidden,
                         onSave = { updatedContent ->
-                            homeTree = FileToolMockData.updateFileContentAtPath(
-                                homeRoot = homeTree,
+                            RealFileStorage.writeTextFile(
+                                context = context,
                                 parentHomeSegments = editorTarget.parentHomeSegments,
-                                nodeId = editorTarget.node.id,
-                                newContent = updatedContent,
-                            )
+                                fileName = editorTarget.node.name,
+                                content = updatedContent,
+                            ).onSuccess {
+                                homeTree = RealFileStorage.scanHomeTree(context)
+                            }.onFailure { err ->
+                                showFileToast(err.message ?: "保存文件失败", isError = true)
+                            }
                         },
                         onClose = { activeEditorTarget = null },
                     )
@@ -1536,7 +1626,7 @@ fun TerminalScreen() {
                         onRequestShowImeWindowMode = setImeAllowShow,
                         onLockImeHidden = setImeLockedHidden,
                         onSave = { updatedContent ->
-                            notesState = notesState.copy(
+                            val updatedState = notesState.copy(
                                 notes = notesState.notes.map { n ->
                                     if (n.id == editorTarget.note.id) {
                                         n.copy(
@@ -1548,6 +1638,8 @@ fun TerminalScreen() {
                                     }
                                 },
                             )
+                            notesState = updatedState
+                            NotesLocalStorage.save(context, updatedState)
                         },
                         onClose = { activeEditorTarget = null },
                     )

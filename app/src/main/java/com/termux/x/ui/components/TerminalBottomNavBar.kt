@@ -50,6 +50,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.termux.x.ui.editor.EditorGearIcon
 import com.termux.x.ui.model.FileToolSection
 import com.termux.x.ui.model.ToolsSubTool
 import com.termux.x.ui.theme.LeafGreenDarkColors
@@ -260,18 +261,18 @@ fun TerminalBottomNavBar(
                 )
             }
         } else {
-            // 工具·便签页右侧：排序与编辑选项胶囊（天青蓝排序徽章）
+            // 工具·便签页右侧：目录与便签共用文本编辑器设置胶囊
             FileSectionModeCapsule(
-                label = "排序",
+                label = "设置",
                 isSelected = true,
-                accentColor = LeafGreenDarkColors.AccentCyan,
+                accentColor = LeafGreenDarkColors.AccentBlue,
                 badgeOnEnd = false,
                 onClick = onNoteSortClick,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight(),
             ) { iconColor ->
-                NotesSortIcon(
+                EditorGearIcon(
                     color = iconColor,
                     modifier = Modifier.size(18.dp),
                 )

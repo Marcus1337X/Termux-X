@@ -1,6 +1,21 @@
 package com.termux.x.ui.model
 
+import android.content.Context
 import androidx.compose.runtime.Immutable
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermission
+import java.nio.file.attribute.PosixFilePermissions
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 enum class FileToolSection(
     val title: String,
@@ -13,6 +28,119 @@ enum class FileToolSection(
 enum class FileViewMode {
     List,
     Grid,
+}
+
+/**
+ * 目录 / 项目 / 便签统一排序方式（三端各自独立持久化，默认最新优先）。
+ */
+enum class EntrySortOrder(val label: String) {
+    NewestFirst("最新优先"),
+    OldestFirst("最早优先"),
+    NameAsc("名称升序"),
+    NameDesc("名称降序"),
+    SizeDesc("从大到小"),
+    SizeAsc("从小到大"),
+}
+
+/**
+ * 目录 / 项目文件类型筛选模式（默认全部）。
+ */
+enum class FileTypeFilter(val label: String) {
+    All("全部"),
+    Image("图片"),
+    Video("视频"),
+    Audio("音频"),
+    Document("文档"),
+    Archive("压缩包"),
+    Other("其他");
+
+    fun matches(node: FileNode): Boolean {
+        if (this == All) return true
+        if (node.isDirectory) return false
+        val ext = extractExtension(node.name)
+        return when (this) {
+            All -> true
+            Image -> ext in IMAGE_EXTENSIONS
+            Video -> ext in VIDEO_EXTENSIONS
+            Audio -> ext in AUDIO_EXTENSIONS
+            Document -> ext in DOCUMENT_EXTENSIONS
+            Archive -> ext in ARCHIVE_EXTENSIONS
+            Other -> ext !in IMAGE_EXTENSIONS &&
+                ext !in VIDEO_EXTENSIONS &&
+                ext !in AUDIO_EXTENSIONS &&
+                ext !in DOCUMENT_EXTENSIONS &&
+                ext !in ARCHIVE_EXTENSIONS
+        }
+    }
+
+    companion object {
+        private val IMAGE_EXTENSIONS = setOf(
+            "jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "heif",
+            "svg", "ico", "avif", "tiff", "tif", "raw", "dng",
+        )
+        private val VIDEO_EXTENSIONS = setOf(
+            "mp4", "mkv", "mov", "avi", "webm", "flv", "wmv", "m4v",
+            "3gp", "ts", "m2ts", "mpg", "mpeg",
+        )
+        private val AUDIO_EXTENSIONS = setOf(
+            "mp3", "wav", "flac", "aac", "ogg", "m4a", "opus", "wma",
+            "amr", "mid", "midi", "aiff",
+        )
+        private val DOCUMENT_EXTENSIONS = setOf(
+            "md", "markdown", "txt", "pdf", "doc", "docx", "xls", "xlsx",
+            "ppt", "pptx", "csv", "rtf", "odt", "ods", "odp", "wps",
+            "et", "dps", "epub", "log",
+        )
+        private val ARCHIVE_EXTENSIONS = setOf(
+            "zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "tbz2",
+            "xz", "txz", "zst", "lz4", "cab", "iso",
+        )
+
+        private fun extractExtension(fileName: String): String {
+            val dot = fileName.lastIndexOf('.')
+            return if (dot > 0 && dot < fileName.lastIndex) {
+                fileName.substring(dot + 1).lowercase(Locale.ROOT)
+            } else {
+                ""
+            }
+        }
+    }
+}
+
+object FileToolSortPrefs {
+    private const val PREFS_NAME = "termux_x_file_sort_prefs"
+    private const val KEY_DIRECTORY_SORT = "directory_sort_order"
+    private const val KEY_PROJECT_SORT = "project_sort_order"
+
+    fun loadDirectorySort(context: Context): EntrySortOrder =
+        loadKey(context, KEY_DIRECTORY_SORT)
+
+    fun saveDirectorySort(context: Context, order: EntrySortOrder) {
+        saveKey(context, KEY_DIRECTORY_SORT, order)
+    }
+
+    fun loadProjectSort(context: Context): EntrySortOrder =
+        loadKey(context, KEY_PROJECT_SORT)
+
+    fun saveProjectSort(context: Context, order: EntrySortOrder) {
+        saveKey(context, KEY_PROJECT_SORT, order)
+    }
+
+    private fun loadKey(context: Context, key: String): EntrySortOrder {
+        val raw = runCatching {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString(key, null)
+        }.getOrNull()
+        return EntrySortOrder.entries.firstOrNull { it.name == raw } ?: EntrySortOrder.NewestFirst
+    }
+
+    private fun saveKey(context: Context, key: String, order: EntrySortOrder) {
+        runCatching {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(key, order.name)
+                .apply()
+        }
+    }
 }
 
 enum class FileEntryType {
@@ -57,7 +185,8 @@ data class FileNode(
     val type: FileEntryType,
     val sizeBytes: Long = 0L,
     val sizeText: String = "",
-    val modifiedTime: String = "2026-12-05 21:47",
+    val modifiedTime: String = "",
+    val modifiedAtMs: Long = 0L,
     val permissions: String = if (type == FileEntryType.File) "rw-r--r-- (0644)" else "rwxr-xr-x (0755)",
     val content: String = "",
     val children: List<FileNode> = emptyList(),
@@ -71,6 +200,21 @@ data class FileNode(
             FileEntryType.ProjectFolder -> "项目目录"
             FileEntryType.File -> sizeText.ifEmpty { formatFileSize(sizeBytes) }
         }
+
+    val displayTime: String
+        get() = formatSmartEntryTimestamp(resolveTimestampMs())
+
+    val displaySize: String
+        get() = if (isDirectory) {
+            "${children.size} 项"
+        } else {
+            sizeText.ifEmpty { formatFileSize(sizeBytes) }
+        }
+
+    private fun resolveTimestampMs(): Long {
+        if (modifiedAtMs > 0L) return modifiedAtMs
+        return parseFullEntryTimestamp(modifiedTime) ?: System.currentTimeMillis()
+    }
 
     val typeLabel: String
         get() = when (type) {
@@ -87,274 +231,449 @@ data class FileNode(
         }
 }
 
+private val todayTimeFormatter = SimpleDateFormat("HH:mm", Locale.US)
+private val sameYearDateFormatter = SimpleDateFormat("M/dd", Locale.US)
+private val crossYearDateFormatter = SimpleDateFormat("yyyy/M/dd", Locale.US)
+private val fullDateTimeFormatter = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+
+/**
+ * 统一时间显示规则：
+ * - 当天操作：具体时间（如 11:55、01:12）
+ * - 当年且超过当天：月不补零、日补两位（如 1/05、12/01）
+ * - 跨年：开头加年份（如 2025/1/09）
+ */
+fun formatSmartEntryTimestamp(millis: Long, nowMillis: Long = System.currentTimeMillis()): String {
+    val nowCal = Calendar.getInstance().apply { timeInMillis = nowMillis }
+    val targetCal = Calendar.getInstance().apply { timeInMillis = millis }
+    val isSameYear = nowCal.get(Calendar.YEAR) == targetCal.get(Calendar.YEAR)
+    val isSameDay = isSameYear && nowCal.get(Calendar.DAY_OF_YEAR) == targetCal.get(Calendar.DAY_OF_YEAR)
+    val date = Date(millis)
+    return when {
+        isSameDay -> synchronized(todayTimeFormatter) { todayTimeFormatter.format(date) }
+        isSameYear -> synchronized(sameYearDateFormatter) { sameYearDateFormatter.format(date) }
+        else -> synchronized(crossYearDateFormatter) { crossYearDateFormatter.format(date) }
+    }
+}
+
+/**
+ * 生成超过当天的演示文件修改时间戳（3 天前 14:30）。
+ */
+fun computeDemoPastTimestampMs(nowMillis: Long = System.currentTimeMillis()): Long =
+    Calendar.getInstance().apply {
+        timeInMillis = nowMillis
+        add(Calendar.DAY_OF_YEAR, -3)
+        set(Calendar.HOUR_OF_DAY, 14)
+        set(Calendar.MINUTE, 30)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+
+fun formatFullEntryTimestamp(millis: Long): String = synchronized(fullDateTimeFormatter) {
+    fullDateTimeFormatter.format(Date(millis))
+}
+
+fun parseFullEntryTimestamp(raw: String): Long? {
+    if (raw.isBlank() || raw == "刚刚") return null
+    return synchronized(fullDateTimeFormatter) {
+        runCatching { fullDateTimeFormatter.parse(raw)?.time }.getOrNull()
+    }
+}
+
 fun formatFileSize(bytes: Long): String = when {
     bytes < 1024L -> "$bytes B"
-    bytes < 1024L * 1024L -> String.format("%.1f KB", bytes / 1024.0)
-    else -> String.format("%.2f MB", bytes / (1024.0 * 1024.0))
+    bytes < 1024L * 1024L -> String.format(Locale.US, "%.1f KB", bytes / 1024.0)
+    else -> String.format(Locale.US, "%.2f MB", bytes / (1024.0 * 1024.0))
+}
+
+/**
+ * 真实本地文件系统存储层：
+ * - 根目录位于应用私有存储 files/home（~/home）
+ * - 项目存储目录位于 files/home/project-storage（~/project-storage）
+ * - 首次初始化仅保留唯一演示文件 Test.md（时间戳早于当天），所有增删改查/复制/移动/压缩均真实落盘。
+ */
+object RealFileStorage {
+    private const val HOME_DIR_NAME = "home"
+    private const val INIT_MARKER_NAME = ".home_initialized_v1"
+    private const val MAX_SCAN_DEPTH = 24
+    private const val MAX_EDITOR_FILE_BYTES = 4L * 1024L * 1024L
+
+    const val DEMO_TEST_FILE_NAME = "Test.md"
+    val DEMO_TEST_FILE_CONTENT = """
+# Test
+
+这是一个用于验证目录、编辑器与时间显示规则的测试文件。
+    """.trimIndent()
+
+    fun homeDir(context: Context): File = File(context.filesDir, HOME_DIR_NAME)
+
+    fun projectStorageDir(context: Context): File =
+        File(homeDir(context), FileToolMockData.PROJECT_STORAGE_DIR_NAME)
+
+    fun resolveFile(context: Context, homeSegments: List<String>, name: String? = null): File {
+        val root = homeDir(context)
+        var target = root
+        for (segment in homeSegments) {
+            target = File(target, segment)
+        }
+        if (name != null) {
+            target = File(target, name)
+        }
+        val rootCanonical = root.canonicalPath
+        val targetCanonical = target.canonicalPath
+        require(targetCanonical == rootCanonical || targetCanonical.startsWith("$rootCanonical${File.separator}")) {
+            "非法路径访问"
+        }
+        return target
+    }
+
+    fun toRealAbsolutePath(context: Context, homeSegments: List<String>, nodeName: String? = null): String =
+        resolveFile(context, homeSegments, nodeName).absolutePath
+
+    fun ensureInitializedAndScan(context: Context): List<FileNode> {
+        val home = homeDir(context)
+        if (!home.exists()) home.mkdirs()
+        val projectRoot = projectStorageDir(context)
+        if (!projectRoot.exists()) projectRoot.mkdirs()
+
+        val marker = File(context.filesDir, INIT_MARKER_NAME)
+        if (!marker.exists()) {
+            val demoFile = File(home, DEMO_TEST_FILE_NAME)
+            if (!demoFile.exists()) {
+                runCatching {
+                    demoFile.writeText(DEMO_TEST_FILE_CONTENT, Charsets.UTF_8)
+                    demoFile.setLastModified(computeDemoPastTimestampMs())
+                }
+            }
+            runCatching { marker.createNewFile() }
+        }
+        return scanHomeTree(context)
+    }
+
+    fun scanHomeTree(context: Context): List<FileNode> {
+        val home = homeDir(context)
+        if (!home.exists()) home.mkdirs()
+        val projectRoot = projectStorageDir(context)
+        if (!projectRoot.exists()) projectRoot.mkdirs()
+        return scanChildren(home, emptyList(), depth = 0)
+    }
+
+    private fun scanChildren(dir: File, parentSegments: List<String>, depth: Int): List<FileNode> {
+        if (depth >= MAX_SCAN_DEPTH) return emptyList()
+        val rawFiles = dir.listFiles() ?: return emptyList()
+        val isUnderProjectRoot =
+            parentSegments.size == 1 && parentSegments[0] == FileToolMockData.PROJECT_STORAGE_DIR_NAME
+        val nodes = rawFiles.map { file ->
+            val relSegments = parentSegments + file.name
+            val relId = relSegments.joinToString("/")
+            val isDir = file.isDirectory
+            val isSymlink = runCatching { Files.isSymbolicLink(file.toPath()) }.getOrDefault(false)
+            val entryType = when {
+                !isDir -> FileEntryType.File
+                isUnderProjectRoot -> FileEntryType.ProjectFolder
+                else -> FileEntryType.Folder
+            }
+            val sizeBytes = if (isDir) 0L else file.length().coerceAtLeast(0L)
+            val modMs = file.lastModified().takeIf { it > 0L } ?: System.currentTimeMillis()
+            val children = if (isDir && !isSymlink) {
+                scanChildren(file, relSegments, depth + 1)
+            } else {
+                emptyList()
+            }
+            FileNode(
+                id = relId,
+                name = file.name,
+                type = entryType,
+                sizeBytes = sizeBytes,
+                sizeText = if (isDir) "" else formatFileSize(sizeBytes),
+                modifiedTime = formatFullEntryTimestamp(modMs),
+                modifiedAtMs = modMs,
+                permissions = readPosixPermissions(file),
+                content = "",
+                children = children,
+            )
+        }
+        return FileToolMockData.sortNodes(nodes)
+    }
+
+    private fun readPosixPermissions(file: File): String = runCatching {
+        val perms = Files.getPosixFilePermissions(file.toPath())
+        val rwx = PosixFilePermissions.toString(perms)
+        var mode = 0
+        if (PosixFilePermission.OWNER_READ in perms) mode = mode or 0b100_000_000
+        if (PosixFilePermission.OWNER_WRITE in perms) mode = mode or 0b010_000_000
+        if (PosixFilePermission.OWNER_EXECUTE in perms) mode = mode or 0b001_000_000
+        if (PosixFilePermission.GROUP_READ in perms) mode = mode or 0b000_100_000
+        if (PosixFilePermission.GROUP_WRITE in perms) mode = mode or 0b000_010_000
+        if (PosixFilePermission.GROUP_EXECUTE in perms) mode = mode or 0b000_001_000
+        if (PosixFilePermission.OTHERS_READ in perms) mode = mode or 0b000_000_100
+        if (PosixFilePermission.OTHERS_WRITE in perms) mode = mode or 0b000_000_010
+        if (PosixFilePermission.OTHERS_EXECUTE in perms) mode = mode or 0b000_000_001
+        String.format(Locale.US, "%s (%04o)", rwx, mode)
+    }.getOrElse {
+        if (file.isDirectory) "rwxr-xr-x (0755)" else "rw-r--r-- (0644)"
+    }
+
+    fun createEntry(
+        context: Context,
+        targetHomeSegments: List<String>,
+        name: String,
+        isDirectory: Boolean,
+    ): Result<String> = runCatching {
+        val target = resolveFile(context, targetHomeSegments, name)
+        check(!target.exists()) { "目标已存在同名项" }
+        val ok = if (isDirectory) {
+            target.mkdirs()
+        } else {
+            target.parentFile?.mkdirs()
+            target.createNewFile()
+        }
+        check(ok) { if (isDirectory) "创建文件夹失败" else "创建文件失败" }
+        (targetHomeSegments + name).joinToString("/")
+    }
+
+    fun renameEntry(
+        context: Context,
+        parentHomeSegments: List<String>,
+        oldName: String,
+        newName: String,
+    ): Result<String> = runCatching {
+        val src = resolveFile(context, parentHomeSegments, oldName)
+        val dst = resolveFile(context, parentHomeSegments, newName)
+        check(src.exists()) { "原对象不存在" }
+        check(!dst.exists()) { "目标名称已存在" }
+        val moved = src.renameTo(dst)
+        if (!moved) {
+            Files.move(src.toPath(), dst.toPath())
+        }
+        dst.setLastModified(System.currentTimeMillis())
+        (parentHomeSegments + newName).joinToString("/")
+    }
+
+    fun deleteEntries(
+        context: Context,
+        parentHomeSegments: List<String>,
+        names: List<String>,
+    ): Result<Int> = runCatching {
+        var count = 0
+        for (name in names) {
+            val target = resolveFile(context, parentHomeSegments, name)
+            if (target.exists()) {
+                check(target.deleteRecursively()) { "删除失败：$name" }
+                count++
+            }
+        }
+        count
+    }
+
+    fun copyEntries(
+        context: Context,
+        sourceParentSegments: List<String>,
+        names: List<String>,
+        targetHomeSegments: List<String>,
+    ): Result<Int> = runCatching {
+        val now = System.currentTimeMillis()
+        var count = 0
+        for (name in names) {
+            val src = resolveFile(context, sourceParentSegments, name)
+            val dst = resolveFile(context, targetHomeSegments, name)
+            check(src.exists()) { "源对象不存在：$name" }
+            check(!dst.exists()) { "目标已存在同名项：$name" }
+            dst.parentFile?.mkdirs()
+            check(src.copyRecursively(dst, overwrite = false)) { "复制失败：$name" }
+            dst.setLastModified(now)
+            count++
+        }
+        count
+    }
+
+    fun moveEntries(
+        context: Context,
+        sourceParentSegments: List<String>,
+        names: List<String>,
+        targetHomeSegments: List<String>,
+    ): Result<Int> = runCatching {
+        val now = System.currentTimeMillis()
+        var count = 0
+        for (name in names) {
+            val src = resolveFile(context, sourceParentSegments, name)
+            val dst = resolveFile(context, targetHomeSegments, name)
+            check(src.exists()) { "源对象不存在：$name" }
+            check(!dst.exists()) { "目标已存在同名项：$name" }
+            dst.parentFile?.mkdirs()
+            val renamed = src.renameTo(dst)
+            if (!renamed) {
+                check(src.copyRecursively(dst, overwrite = false)) { "移动失败：$name" }
+                check(src.deleteRecursively()) { "清理源文件失败：$name" }
+            }
+            dst.setLastModified(now)
+            count++
+        }
+        count
+    }
+
+    fun compressToZip(
+        context: Context,
+        sourceParentSegments: List<String>,
+        names: List<String>,
+        targetHomeSegments: List<String>,
+        zipFileName: String,
+    ): Result<File> = runCatching {
+        val zipFile = resolveFile(context, targetHomeSegments, zipFileName)
+        check(!zipFile.exists()) { "目标目录存在同名文件" }
+        zipFile.parentFile?.mkdirs()
+        val buffer = ByteArray(16 * 1024)
+        try {
+            ZipOutputStream(BufferedOutputStream(FileOutputStream(zipFile))).use { zos ->
+                fun writeEntry(file: File, entryPath: String) {
+                    if (file.isDirectory) {
+                        val children = file.listFiles().orEmpty()
+                        if (children.isEmpty()) {
+                            zos.putNextEntry(ZipEntry("$entryPath/"))
+                            zos.closeEntry()
+                        } else {
+                            for (child in children) {
+                                writeEntry(child, "$entryPath/${child.name}")
+                            }
+                        }
+                    } else {
+                        zos.putNextEntry(ZipEntry(entryPath))
+                        BufferedInputStream(FileInputStream(file)).use { bis ->
+                            while (true) {
+                                val read = bis.read(buffer)
+                                if (read <= 0) break
+                                zos.write(buffer, 0, read)
+                            }
+                        }
+                        zos.closeEntry()
+                    }
+                }
+                for (name in names) {
+                    val src = resolveFile(context, sourceParentSegments, name)
+                    check(src.exists()) { "待压缩对象不存在：$name" }
+                    writeEntry(src, src.name)
+                }
+            }
+            zipFile
+        } catch (t: Throwable) {
+            runCatching { zipFile.delete() }
+            throw t
+        }
+    }
+
+    fun readTextFile(
+        context: Context,
+        parentHomeSegments: List<String>,
+        fileName: String,
+    ): Result<String> = runCatching {
+        val file = resolveFile(context, parentHomeSegments, fileName)
+        check(file.exists() && file.isFile) { "文件不存在" }
+        check(file.length() <= MAX_EDITOR_FILE_BYTES) { "文件过大，暂不支持文本编辑" }
+        file.readText(Charsets.UTF_8)
+    }
+
+    fun writeTextFile(
+        context: Context,
+        parentHomeSegments: List<String>,
+        fileName: String,
+        content: String,
+    ): Result<Unit> = runCatching {
+        val file = resolveFile(context, parentHomeSegments, fileName)
+        file.parentFile?.mkdirs()
+        file.writeText(content, Charsets.UTF_8)
+        file.setLastModified(System.currentTimeMillis())
+    }
+
+    fun exportFilesToDirectory(
+        context: Context,
+        items: List<Pair<String, String>>,
+        targetHomeSegments: List<String>,
+    ): Result<Int> = runCatching {
+        val now = System.currentTimeMillis()
+        var count = 0
+        for ((fileName, content) in items) {
+            val target = resolveFile(context, targetHomeSegments, fileName)
+            check(!target.exists()) { "目标目录存在同名文件：$fileName" }
+            target.parentFile?.mkdirs()
+            target.writeText(content, Charsets.UTF_8)
+            target.setLastModified(now)
+            count++
+        }
+        count
+    }
 }
 
 object FileToolMockData {
-    const val REAL_HOME_PATH = "/data/data/com.termux/files/home"
+    const val REAL_HOME_PATH = "/data/data/com.termux.x/files/home"
     const val PROJECT_STORAGE_DIR_NAME = "project-storage"
     const val REAL_PROJECT_STORAGE_PATH = "$REAL_HOME_PATH/$PROJECT_STORAGE_DIR_NAME"
 
-    private fun mockTextFile(
-        id: String,
-        name: String,
-        modifiedTime: String,
-        content: String,
-    ): FileNode {
-        val bytes = content.toByteArray(Charsets.UTF_8).size.toLong()
-        return FileNode(
-            id = id,
-            name = name,
-            type = FileEntryType.File,
-            sizeBytes = bytes,
-            sizeText = formatFileSize(bytes),
-            modifiedTime = modifiedTime,
-            content = content,
+    /**
+     * 无 Context 兜底树（实际运行时由 RealFileStorage.ensureInitializedAndScan 从真实本地磁盘加载）。
+     */
+    fun initialHomeTree(): List<FileNode> {
+        val pastMs = computeDemoPastTimestampMs()
+        val demoBytes = RealFileStorage.DEMO_TEST_FILE_CONTENT.toByteArray(Charsets.UTF_8).size.toLong()
+        return sortNodes(
+            listOf(
+                FileNode(
+                    id = PROJECT_STORAGE_DIR_NAME,
+                    name = PROJECT_STORAGE_DIR_NAME,
+                    type = FileEntryType.Folder,
+                    modifiedAtMs = pastMs,
+                    modifiedTime = formatFullEntryTimestamp(pastMs),
+                    children = emptyList(),
+                ),
+                FileNode(
+                    id = RealFileStorage.DEMO_TEST_FILE_NAME,
+                    name = RealFileStorage.DEMO_TEST_FILE_NAME,
+                    type = FileEntryType.File,
+                    sizeBytes = demoBytes,
+                    sizeText = formatFileSize(demoBytes),
+                    modifiedAtMs = pastMs,
+                    modifiedTime = formatFullEntryTimestamp(pastMs),
+                    content = RealFileStorage.DEMO_TEST_FILE_CONTENT,
+                ),
+            ),
         )
     }
 
     /**
-     * 统一虚拟 HOME 目录树：
-     * - ~/home 对应 REAL_HOME_PATH；
-     * - ~/project-storage 实际位于 HOME 下的 project-storage 目录，目录与项目视图共享同一棵树。
+     * 文件夹始终优先、文件在后；同类型内按指定排序规则排列（按大小排序时文件夹按子项数量排列），同值按名称升序稳定兜底。
      */
-    fun initialHomeTree(): List<FileNode> = sortNodes(
-        listOf(
-            FileNode(
-                id = "sys_project_storage",
-                name = PROJECT_STORAGE_DIR_NAME,
-                type = FileEntryType.Folder,
-                modifiedTime = "2026-12-05 20:10",
-                children = listOf(
-                    FileNode(
-                        id = "proj_dev",
-                        name = "开发",
-                        type = FileEntryType.ProjectFolder,
-                        modifiedTime = "2026-12-05 21:30",
-                        children = listOf(
-                            FileNode("proj_dev_docs", "docs", FileEntryType.Folder, modifiedTime = "2026-12-05 21:12"),
-                            FileNode(
-                                id = "proj_dev_src",
-                                name = "src",
-                                type = FileEntryType.Folder,
-                                modifiedTime = "2026-12-05 21:25",
-                                children = listOf(
-                                    mockTextFile(
-                                        id = "proj_dev_main",
-                                        name = "Main.kt",
-                                        modifiedTime = "2026-12-05 21:25",
-                                        content = """
-package com.termux.demo
-
-fun main() {
-    val greeting = "Hello from Termux-X!"
-    println(greeting)
-}
-                                        """.trimIndent(),
-                                    ),
-                                ),
-                            ),
-                            mockTextFile(
-                                id = "proj_dev_readme",
-                                name = "README.md",
-                                modifiedTime = "2026-12-05 21:20",
-                                content = """
-# 开发项目
-
-用于存放日常脚本与源码模块。
-
-- [x] 目录与项目双模式隔离
-- [x] 内置原生代码编辑器与预览
-                                """.trimIndent(),
-                            ),
-                            mockTextFile(
-                                id = "proj_dev_gradle",
-                                name = "build.gradle.kts",
-                                modifiedTime = "2026-12-05 21:15",
-                                content = """
-plugins {
-    kotlin("jvm") version "2.1.0"
-}
-
-repositories {
-    mavenCentral()
-}
-                                """.trimIndent(),
-                            ),
-                        ),
-                    ),
-                    FileNode(
-                        id = "proj_test",
-                        name = "测试",
-                        type = FileEntryType.ProjectFolder,
-                        modifiedTime = "2026-12-05 20:45",
-                        children = listOf(
-                            FileNode("proj_test_cases", "cases", FileEntryType.Folder, modifiedTime = "2026-12-05 20:40"),
-                            mockTextFile(
-                                id = "proj_test_report",
-                                name = "report.txt",
-                                modifiedTime = "2026-12-05 20:45",
-                                content = "Test suite passed: 18/18\nDuration: 0.42s\nStatus: OK",
-                            ),
-                        ),
-                    ),
-                    FileNode(
-                        id = "proj_design",
-                        name = "设计",
-                        type = FileEntryType.ProjectFolder,
-                        modifiedTime = "2026-12-05 20:20",
-                        children = listOf(
-                            mockTextFile(
-                                id = "proj_design_tokens",
-                                name = "tokens.md",
-                                modifiedTime = "2026-12-05 20:18",
-                                content = "# Tokyo Slate Theme\n\n- Canvas: `#1A1E26`\n- Editor: `#262B35`\n- Accent Blue: `#7AA2F7`\n- Terminal Green: `#9ECE6A`",
-                            ),
-                            mockTextFile(
-                                id = "proj_design_spec",
-                                name = "layout.md",
-                                modifiedTime = "2026-12-05 20:20",
-                                content = "# 布局规范\n\n1. 全屏边缘沉浸，适配 Android 16 圆角与安全区\n2. 统一底部弹窗家族与单手操作热区",
-                            ),
-                        ),
-                    ),
-                    FileNode(
-                        id = "proj_docs",
-                        name = "文档",
-                        type = FileEntryType.ProjectFolder,
-                        modifiedTime = "2026-12-05 20:15",
-                        children = listOf(
-                            mockTextFile(
-                                id = "proj_docs_guide",
-                                name = "guide.md",
-                                modifiedTime = "2026-12-05 20:14",
-                                content = "# 使用指南\n\n点击任意文件即可直接进入原生编辑器，长按进入批量管理模式。",
-                            ),
-                            mockTextFile(
-                                id = "proj_docs_notes",
-                                name = "notes.md",
-                                modifiedTime = "2026-12-05 20:15",
-                                content = "# 随手记\n\n> 保持界面克制、响应丝滑。",
-                            ),
-                        ),
-                    ),
-                ),
-            ),
-            FileNode(
-                id = "dir_src",
-                name = "src",
-                type = FileEntryType.Folder,
-                modifiedTime = "2026-12-05 21:40",
-                children = listOf(
-                    FileNode(
-                        id = "dir_src_ui",
-                        name = "ui",
-                        type = FileEntryType.Folder,
-                        modifiedTime = "2026-12-05 21:38",
-                        children = listOf(
-                            mockTextFile(
-                                id = "file_theme",
-                                name = "Theme.kt",
-                                modifiedTime = "2026-12-05 21:35",
-                                content = "object Palette {\n    const val BG = 0xFF141614\n    const val GREEN = 0xFF8CB53F\n}",
-                            ),
-                            mockTextFile(
-                                id = "file_screen",
-                                name = "Screen.kt",
-                                modifiedTime = "2026-12-05 21:38",
-                                content = "// Termux-X Screen Entry\nfun renderScreen() {\n    println(\"Ready\")\n}",
-                            ),
-                        ),
-                    ),
-                    mockTextFile(
-                        id = "file_app_kt",
-                        name = "App.kt",
-                        modifiedTime = "2026-12-05 21:39",
-                        content = "class App {\n    fun start() = println(\"Termux-X\")\n}",
-                    ),
-                    mockTextFile(
-                        id = "file_utils_kt",
-                        name = "Utils.kt",
-                        modifiedTime = "2026-12-05 21:40",
-                        content = "fun clamp(v: Int, min: Int, max: Int): Int = v.coerceIn(min, max)",
-                    ),
-                ),
-            ),
-            FileNode(
-                id = "dir_storage",
-                name = "storage",
-                type = FileEntryType.Folder,
-                modifiedTime = "2026-12-05 19:50",
-                children = listOf(
-                    FileNode("dir_downloads", "downloads", FileEntryType.Folder, modifiedTime = "2026-12-05 19:45"),
-                    FileNode("dir_shared", "shared", FileEntryType.Folder, modifiedTime = "2026-12-05 19:48"),
-                    mockTextFile(
-                        id = "file_storage_note",
-                        name = "mount.info",
-                        modifiedTime = "2026-12-05 19:50",
-                        content = "shared=/storage/emulated/0\ndownloads=/storage/emulated/0/Download",
-                    ),
-                ),
-            ),
-            mockTextFile(
-                id = "file_readme",
-                name = "README.md",
-                modifiedTime = "2026-12-05 21:47",
-                content = """
-# Termux-X
-
-面向 Android 16 的现代化极简终端与工具工作台。
-
-## 特性
-- **终端仿真**：严格 80 列等宽网格、可定制虚拟按键条与多会话管理
-- **文件工具**：目录/项目双视图、批量管理与内置代码编辑器
-- **轻量便签**：分组管理、多语言高亮、Markdown / HTML / JS 实时预览
-
-```python
-print("Welcome to Termux-X")
-```
-                """.trimIndent(),
-            ),
-            mockTextFile(
-                id = "file_main_py",
-                name = "main.py",
-                modifiedTime = "2026-12-05 21:46",
-                content = """
-#!/usr/bin/env python3
-\"\"\"Termux-X 示例脚本\"\"\"
-
-import os
-from datetime import datetime
-
-
-def summarize_home(path: str) -> dict:
-    entries = sorted(os.listdir(path)) if os.path.exists(path) else []
-    return {
-        "cwd": path,
-        "count": len(entries),
-        "timestamp": datetime.now().isoformat(timespec="seconds"),
+    fun sortNodes(
+        nodes: List<FileNode>,
+        sortOrder: EntrySortOrder = EntrySortOrder.NewestFirst,
+    ): List<FileNode> {
+        val comparator: Comparator<FileNode> = when (sortOrder) {
+            EntrySortOrder.NewestFirst -> compareBy<FileNode>(
+                { if (it.isDirectory) 0 else 1 },
+                { -it.modifiedAtMs },
+                { it.name.lowercase(Locale.ROOT) },
+            )
+            EntrySortOrder.OldestFirst -> compareBy<FileNode>(
+                { if (it.isDirectory) 0 else 1 },
+                { it.modifiedAtMs },
+                { it.name.lowercase(Locale.ROOT) },
+            )
+            EntrySortOrder.NameAsc -> compareBy<FileNode>(
+                { if (it.isDirectory) 0 else 1 },
+                { it.name.lowercase(Locale.ROOT) },
+            )
+            EntrySortOrder.NameDesc -> compareBy<FileNode> { if (it.isDirectory) 0 else 1 }
+                .thenByDescending { it.name.lowercase(Locale.ROOT) }
+            EntrySortOrder.SizeDesc -> compareBy<FileNode>(
+                { if (it.isDirectory) 0 else 1 },
+                { -(if (it.isDirectory) it.children.size.toLong() else it.sizeBytes) },
+                { it.name.lowercase(Locale.ROOT) },
+            )
+            EntrySortOrder.SizeAsc -> compareBy<FileNode>(
+                { if (it.isDirectory) 0 else 1 },
+                { if (it.isDirectory) it.children.size.toLong() else it.sizeBytes },
+                { it.name.lowercase(Locale.ROOT) },
+            )
+        }
+        return nodes.sortedWith(comparator)
     }
-
-
-if __name__ == "__main__":
-    info = summarize_home("/data/data/com.termux/files/home")
-    for k, v in info.items():
-        print(f"{k}: {v}")
-                """.trimIndent(),
-            ),
-        ),
-    )
-
-    /**
-     * 文件夹优先，文件在后；同类型内保持稳定顺序。列表、网格与目录选择器共用此排序器。
-     */
-    fun sortNodes(nodes: List<FileNode>): List<FileNode> =
-        nodes.sortedWith(
-            compareBy<FileNode> { if (it.isDirectory) 0 else 1 },
-        )
 
     /**
      * 将界面当前模式路径映射为相对于 HOME 的真实分段路径。
@@ -444,6 +763,8 @@ if __name__ == "__main__":
         homeSegments: List<String>,
         directoriesOnly: Boolean = false,
         excludeProjectStorageAtRoot: Boolean = false,
+        sortOrder: EntrySortOrder = EntrySortOrder.NewestFirst,
+        typeFilter: FileTypeFilter = FileTypeFilter.All,
     ): List<FileNode> {
         var current = homeRoot
         for (segment in homeSegments) {
@@ -453,9 +774,10 @@ if __name__ == "__main__":
         }
         val filtered = current.filter { node ->
             (!directoriesOnly || node.isDirectory) &&
-                !(excludeProjectStorageAtRoot && homeSegments.isEmpty() && node.name == PROJECT_STORAGE_DIR_NAME)
+                !(excludeProjectStorageAtRoot && homeSegments.isEmpty() && node.name == PROJECT_STORAGE_DIR_NAME) &&
+                typeFilter.matches(node)
         }
-        return sortNodes(filtered)
+        return sortNodes(filtered, sortOrder)
     }
 
     fun calculateRecursiveStats(node: FileNode): Pair<Long, Int> {
@@ -587,12 +909,20 @@ if __name__ == "__main__":
         parentHomeSegments: List<String>,
         nodeId: String,
         newName: String,
-    ): List<FileNode> = transformDirectoryChildren(homeRoot, parentHomeSegments) { children ->
-        sortNodes(
-            children.map { child ->
-                if (child.id == nodeId) child.copy(name = newName) else child
-            },
-        )
+    ): List<FileNode> {
+        val now = System.currentTimeMillis()
+        val fullTime = formatFullEntryTimestamp(now)
+        return transformDirectoryChildren(homeRoot, parentHomeSegments) { children ->
+            sortNodes(
+                children.map { child ->
+                    if (child.id == nodeId) {
+                        child.copy(name = newName, modifiedAtMs = now, modifiedTime = fullTime)
+                    } else {
+                        child
+                    }
+                },
+            )
+        }
     }
 
     fun updateFileContentAtPath(
@@ -602,6 +932,8 @@ if __name__ == "__main__":
         newContent: String,
     ): List<FileNode> {
         val bytes = newContent.toByteArray(Charsets.UTF_8).size.toLong()
+        val now = System.currentTimeMillis()
+        val fullTime = formatFullEntryTimestamp(now)
         return transformDirectoryChildren(homeRoot, parentHomeSegments) { children ->
             children.map { child ->
                 if (child.id == nodeId && !child.isDirectory) {
@@ -609,7 +941,8 @@ if __name__ == "__main__":
                         content = newContent,
                         sizeBytes = bytes,
                         sizeText = formatFileSize(bytes),
-                        modifiedTime = "刚刚",
+                        modifiedAtMs = now,
+                        modifiedTime = fullTime,
                     )
                 } else {
                     child
@@ -626,11 +959,16 @@ if __name__ == "__main__":
         children.filterNot { it.id in nodeIds }
     }
 
-    fun cloneNodeWithFreshIds(node: FileNode, idGenerator: () -> String): FileNode =
-        node.copy(
+    fun cloneNodeWithFreshIds(node: FileNode, idGenerator: () -> String): FileNode {
+        val now = System.currentTimeMillis()
+        val fullTime = formatFullEntryTimestamp(now)
+        return node.copy(
             id = idGenerator(),
+            modifiedAtMs = now,
+            modifiedTime = fullTime,
             children = node.children.map { cloneNodeWithFreshIds(it, idGenerator) },
         )
+    }
 
     private fun transformDirectoryChildren(
         nodes: List<FileNode>,

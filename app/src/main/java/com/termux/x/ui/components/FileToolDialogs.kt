@@ -89,7 +89,6 @@ import com.termux.x.ui.model.FileEntryType
 import com.termux.x.ui.model.FileNode
 import com.termux.x.ui.model.FileToolMockData
 import com.termux.x.ui.model.FileToolSection
-import com.termux.x.ui.model.formatFileSize
 import com.termux.x.ui.theme.LeafGreenDarkColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -315,18 +314,8 @@ fun FilePropertiesSheet(
     val offsetY = remember { Animatable(with(density) { unifiedHeight.toPx() }) }
     var isClosing by remember { mutableStateOf(false) }
 
-    var sizeDisplay by remember(node.id) {
-        mutableStateOf(if (node.isDirectory) "计算中…" else node.subtitle)
-    }
-    LaunchedEffect(node.id, node.children) {
-        if (node.isDirectory) {
-            sizeDisplay = "计算中…"
-            delay(220L)
-            val (bytes, count) = FileToolMockData.calculateRecursiveStats(node)
-            sizeDisplay = "${formatFileSize(bytes)} ($count 项)"
-        } else {
-            sizeDisplay = node.subtitle
-        }
+    val sizeDisplay = remember(node.id, node.children.size, node.sizeBytes, node.sizeText) {
+        node.displaySize
     }
 
     LaunchedEffect(Unit) {
@@ -490,7 +479,7 @@ fun FilePropertiesSheet(
             ) {
                 PropertyKeyValueRow("类型", node.typeLabel)
                 PropertyDivider()
-                PropertyKeyValueRow("大小", sizeDisplay)
+                PropertyKeyValueRow(if (node.isDirectory) "包含" else "大小", sizeDisplay)
                 PropertyDivider()
                 PropertyKeyValueRow("修改时间", node.modifiedTime)
                 PropertyDivider()

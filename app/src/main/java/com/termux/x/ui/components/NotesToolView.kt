@@ -83,11 +83,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.termux.x.ui.model.EditorPreferences
+import com.termux.x.ui.model.EntrySortOrder
 import com.termux.x.ui.model.FileToolMockData
 import com.termux.x.ui.model.NoteGroup
 import com.termux.x.ui.model.NoteItem
-import com.termux.x.ui.model.NoteSortBy
 import com.termux.x.ui.model.NotesStoreState
 import com.termux.x.ui.model.ToolsSubTool
 import com.termux.x.ui.theme.LeafGreenDarkColors
@@ -199,6 +198,7 @@ fun NotesToolScreen(
     selectedNoteIds: Set<String>,
     onSelectedNoteIdsChange: (Set<String>) -> Unit,
     onSelectSubTool: (ToolsSubTool) -> Unit,
+    onChangeSortOrder: (EntrySortOrder) -> Unit,
     onOpenNote: (NoteItem) -> Unit,
     onRequestCreateNote: () -> Unit,
     onRequestOpenGroups: () -> Unit,
@@ -215,8 +215,7 @@ fun NotesToolScreen(
     val displayedNotes = remember(
         storeState.notes,
         storeState.selectedGroupId,
-        storeState.sortBy,
-        storeState.sortAscending,
+        storeState.sortOrder,
         searchQuery,
     ) {
         storeState.filteredAndSortedNotes(searchQuery)
@@ -300,6 +299,11 @@ fun NotesToolScreen(
                     fontSize = 13.sp,
                     platformStyle = PlatformTextStyle(includeFontPadding = false),
                 ),
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            EntrySortDropdownButton(
+                selectedOrder = storeState.sortOrder,
+                onSelectOrder = onChangeSortOrder,
             )
         }
 
@@ -422,13 +426,6 @@ fun NotesToolScreen(
                                 } else {
                                     null
                                 }
-                                val previewSnippet = remember(note.content) {
-                                    note.content
-                                        .lineSequence()
-                                        .map { it.trim().trimStart('#', '>', '-', '*', ' ') }
-                                        .firstOrNull { it.isNotEmpty() }
-                                        ?: "空白便签"
-                                }
                                 val itemInteraction = remember { MutableInteractionSource() }
 
                                 if (index > 0) {
@@ -444,6 +441,7 @@ fun NotesToolScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .height(60.dp)
                                         .background(
                                             if (isSelected) {
                                                 LeafGreenDarkColors.AccentBlue.copy(alpha = 0.14f)
@@ -470,7 +468,7 @@ fun NotesToolScreen(
                                                 }
                                             },
                                         )
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        .padding(horizontal = 14.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     SquircleIconBadge(
@@ -486,7 +484,10 @@ fun NotesToolScreen(
 
                                     Spacer(modifier = Modifier.width(12.dp))
 
-                                    Column(modifier = Modifier.weight(1f)) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(7.dp),
@@ -525,29 +526,32 @@ fun NotesToolScreen(
                                                 }
                                             }
                                         }
-                                        Spacer(modifier = Modifier.height(3.dp))
-                                        Text(
-                                            text = previewSnippet,
-                                            style = TextStyle(
-                                                color = LeafGreenDarkColors.TextSecondary,
-                                                fontFamily = LeafGreenDarkColors.UiFontFamily,
-                                                fontSize = 12.5.sp,
-                                                platformStyle = PlatformTextStyle(includeFontPadding = false),
-                                            ),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        Spacer(modifier = Modifier.height(3.dp))
-                                        Text(
-                                            text = "${note.modifiedTimeText} · ${note.sizeText}",
-                                            style = TextStyle(
-                                                color = LeafGreenDarkColors.TextMuted,
-                                                fontFamily = LeafGreenDarkColors.UiFontFamily,
-                                                fontSize = 11.sp,
-                                                platformStyle = PlatformTextStyle(includeFontPadding = false),
-                                            ),
-                                            maxLines = 1,
-                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Text(
+                                                text = note.modifiedTimeText,
+                                                style = TextStyle(
+                                                    color = LeafGreenDarkColors.TextMuted,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    fontSize = 11.5.sp,
+                                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                                ),
+                                                maxLines = 1,
+                                            )
+                                            Text(
+                                                text = note.sizeText,
+                                                style = TextStyle(
+                                                    color = LeafGreenDarkColors.TextMuted,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    fontSize = 11.5.sp,
+                                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                                ),
+                                                maxLines = 1,
+                                            )
+                                        }
                                     }
 
                                     Spacer(modifier = Modifier.width(8.dp))
@@ -1258,196 +1262,7 @@ private fun NoteGroupNameSheet(
 
 // ==================== 排序与编辑器设置自适应底部面板 ====================
 
-@Composable
-fun NotesSortAndSettingsSheet(
-    sortBy: NoteSortBy,
-    sortAscending: Boolean,
-    editorPrefs: EditorPreferences,
-    onChangeSort: (NoteSortBy, Boolean) -> Unit,
-    onChangeEditorPrefs: (EditorPreferences) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    AdaptiveBottomSheet(onDismiss = onDismiss) { requestDismiss ->
-        SheetTitleHeader(title = "排序与编辑选项")
-        Spacer(modifier = Modifier.height(14.dp))
 
-        Text(
-            text = "排序方式",
-            style = TextStyle(
-                color = LeafGreenDarkColors.TextSecondary,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 12.sp,
-                platformStyle = PlatformTextStyle(includeFontPadding = false),
-            ),
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            for (option in NoteSortBy.entries) {
-                val selected = sortBy == option
-                val interaction = remember { MutableInteractionSource() }
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(38.dp)
-                        .clip(CircleShape)
-                        .background(if (selected) LeafGreenDarkColors.SurfaceContainer else UnifiedSheetTokens.InnerCardBg)
-                        .border(
-                            1.dp,
-                            if (selected) LeafGreenDarkColors.PrimaryGreen else UnifiedSheetTokens.SubtleBorder,
-                            CircleShape,
-                        )
-                        .clickable(interaction, null) { onChangeSort(option, sortAscending) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = option.label,
-                        style = TextStyle(
-                            color = if (selected) LeafGreenDarkColors.CommandHighlight else LeafGreenDarkColors.TextSecondary,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.5.sp,
-                            platformStyle = PlatformTextStyle(includeFontPadding = false),
-                        ),
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            OrderChip("最新 / 降序", selected = !sortAscending, modifier = Modifier.weight(1f)) {
-                onChangeSort(sortBy, false)
-            }
-            OrderChip("最早 / 升序", selected = sortAscending, modifier = Modifier.weight(1f)) {
-                onChangeSort(sortBy, true)
-            }
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        Text(
-            text = "编辑器辅助",
-            style = TextStyle(
-                color = LeafGreenDarkColors.TextSecondary,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 12.sp,
-                platformStyle = PlatformTextStyle(includeFontPadding = false),
-            ),
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-
-        EditorPrefToggleRow("显示行号", editorPrefs.showLineNumbers) {
-            onChangeEditorPrefs(editorPrefs.copy(showLineNumbers = it))
-        }
-        Spacer(modifier = Modifier.height(6.dp))
-        EditorPrefToggleRow("自动换行", editorPrefs.wordWrap) {
-            onChangeEditorPrefs(editorPrefs.copy(wordWrap = it))
-        }
-        Spacer(modifier = Modifier.height(6.dp))
-        EditorPrefToggleRow("自动缩进与括号闭合", editorPrefs.autoIndent && editorPrefs.autoCloseBrackets) { enabled ->
-            onChangeEditorPrefs(editorPrefs.copy(autoIndent = enabled, autoCloseBrackets = enabled))
-        }
-        Spacer(modifier = Modifier.height(6.dp))
-        EditorPrefToggleRow("当前文档词汇补全", editorPrefs.wordCompletion) {
-            onChangeEditorPrefs(editorPrefs.copy(wordCompletion = it))
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        SheetSingleActionButton(
-            label = "完成",
-            onClick = requestDismiss,
-        )
-    }
-}
-
-@Composable
-private fun OrderChip(
-    label: String,
-    selected: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    val interaction = remember { MutableInteractionSource() }
-    Box(
-        modifier = modifier
-            .height(36.dp)
-            .clip(CircleShape)
-            .background(if (selected) LeafGreenDarkColors.SurfaceContainer else UnifiedSheetTokens.InnerCardBg)
-            .border(
-                1.dp,
-                if (selected) LeafGreenDarkColors.PrimaryGreen else UnifiedSheetTokens.SubtleBorder,
-                CircleShape,
-            )
-            .clickable(interaction, null, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label,
-            style = TextStyle(
-                color = if (selected) LeafGreenDarkColors.CommandHighlight else LeafGreenDarkColors.TextSecondary,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 12.sp,
-                platformStyle = PlatformTextStyle(includeFontPadding = false),
-            ),
-        )
-    }
-}
-
-@Composable
-private fun EditorPrefToggleRow(
-    label: String,
-    checked: Boolean,
-    onToggle: (Boolean) -> Unit,
-) {
-    val interaction = remember { MutableInteractionSource() }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(42.dp)
-            .clip(UnifiedSheetTokens.CardShape)
-            .background(UnifiedSheetTokens.InnerCardBg)
-            .border(1.dp, UnifiedSheetTokens.SubtleBorder, UnifiedSheetTokens.CardShape)
-            .clickable(interaction, null) { onToggle(!checked) }
-            .padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text(
-            text = label,
-            style = TextStyle(
-                color = LeafGreenDarkColors.TextPrimary,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 13.sp,
-                platformStyle = PlatformTextStyle(includeFontPadding = false),
-            ),
-        )
-        Box(
-            modifier = Modifier
-                .width(40.dp)
-                .height(22.dp)
-                .clip(CircleShape)
-                .background(if (checked) LeafGreenDarkColors.PrimaryGreen else LeafGreenDarkColors.SurfaceContainer)
-                .border(1.dp, if (checked) LeafGreenDarkColors.PrimaryGreen else UnifiedSheetTokens.SubtleBorder, CircleShape)
-                .padding(3.dp),
-            contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(16.dp)
-                    .clip(CircleShape)
-                    .background(if (checked) LeafGreenDarkColors.TerminalBackground else LeafGreenDarkColors.TextSecondary),
-            )
-        }
-    }
-}
 
 // ==================== 新建 / 重命名 / 移动分组 / 删除便签弹窗 ====================
 

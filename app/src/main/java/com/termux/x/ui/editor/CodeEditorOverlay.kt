@@ -677,7 +677,6 @@ fun CodeEditorOverlay(
                 totalLines = totalRealLineCount,
                 isDirty = isDirty,
                 onBackClick = ::requestClose,
-                onInsertTab = { insertAtCursor(editorPrefs.indentString()) },
                 onSettingsClick = {
                     focusManager.clearFocus(force = true)
                     keyboardController?.hide()
@@ -1172,11 +1171,9 @@ private fun EditorTopHeader(
     totalLines: Int,
     isDirty: Boolean,
     onBackClick: () -> Unit,
-    onInsertTab: () -> Unit,
     onSettingsClick: () -> Unit,
 ) {
     val backInteraction = remember { MutableInteractionSource() }
-    val tabInteraction = remember { MutableInteractionSource() }
     val settingsInteraction = remember { MutableInteractionSource() }
 
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -1240,29 +1237,7 @@ private fun EditorTopHeader(
                 )
             }
 
-            Spacer(modifier = Modifier.width(6.dp))
-
-            Box(
-                modifier = Modifier
-                    .height(30.dp)
-                    .tactileSurface(shape = CircleShape, elevation = 2.dp)
-                    .clickable(tabInteraction, null, onClick = onInsertTab)
-                    .padding(horizontal = 10.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = "TAB",
-                    style = TextStyle(
-                        color = LeafGreenDarkColors.TextSecondary,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                    ),
-                )
-            }
-
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.width(8.dp))
 
             Box(
                 modifier = Modifier
@@ -1701,7 +1676,7 @@ private fun EditorToolButton(
 }
 
 @Composable
-private fun EditorLiveSettingsSheet(
+fun EditorLiveSettingsSheet(
     prefs: EditorPreferences,
     onUpdate: (EditorPreferences) -> Unit,
     onDismiss: () -> Unit,
@@ -1961,7 +1936,7 @@ private fun EditorBooleanToggleRow(
 }
 
 @Composable
-private fun EditorGearIcon(color: Color, modifier: Modifier = Modifier) {
+fun EditorGearIcon(color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
         val stroke = 1.6.dp.toPx()
         val cx = size.width * 0.5f
