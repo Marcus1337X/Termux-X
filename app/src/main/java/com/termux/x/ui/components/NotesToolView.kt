@@ -266,9 +266,19 @@ fun NotesToolScreen(
     modifier: Modifier = Modifier,
 ) {
     var searchQuery by remember { mutableStateOf("") }
+    var isSearchFocused by remember { mutableStateOf(false) }
     var searchScope by remember { mutableStateOf(EditSearchScope.InGroup) }
     var viewMode by remember { mutableStateOf(FileViewMode.List) }
     val haptic = LocalHapticFeedback.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    fun resetSearchState() {
+        searchQuery = ""
+        isSearchFocused = false
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+    }
 
     val displayedNotes = remember(
         storeState.notes,
@@ -295,17 +305,30 @@ fun NotesToolScreen(
         onSelectedNoteIdsChange(next)
     }
 
-    BackHandler(enabled = isSelectionMode || searchQuery.isNotEmpty()) {
+    BackHandler(enabled = isSelectionMode || searchQuery.isNotEmpty() || isSearchFocused) {
         when {
             isSelectionMode -> onSelectedNoteIdsChange(emptySet())
-            searchQuery.isNotEmpty() -> searchQuery = ""
+            searchQuery.isNotEmpty() || isSearchFocused -> resetSearchState()
         }
     }
 
+    val rootBlankInteraction = remember { MutableInteractionSource() }
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(LeafGreenDarkColors.TerminalBackground)
+            .clickable(
+                interactionSource = rootBlankInteraction,
+                indication = null,
+                enabled = isSelectionMode || searchQuery.isNotEmpty() || isSearchFocused,
+                onClick = {
+                    if (isSelectionMode) {
+                        onSelectedNoteIdsChange(emptySet())
+                    } else {
+                        resetSearchState()
+                    }
+                },
+            )
             .padding(top = statusBarTopPadding + 8.dp),
     ) {
         // 顶部 iOS 大标题行：编辑 + 分组胶囊 + 显示模式/排序/后缀筛选
@@ -414,12 +437,14 @@ fun NotesToolScreen(
         Spacer(modifier = Modifier.height(10.dp))
 
         // 文档搜索栏：与下方列表共享 14dp 左内边距 + 34dp Squircle 图标轴线
+        val searchBarConsumeInteraction = remember { MutableInteractionSource() }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp)
                 .height(50.dp)
                 .recessedWell(shape = RoundedCornerShape(15.dp))
+                .clickable(searchBarConsumeInteraction, null, onClick = {})
                 .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -454,7 +479,10 @@ fun NotesToolScreen(
                     onValueChange = { searchQuery = it },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .onFocusChanged { if (it.isFocused) onRequestShowImeWindowMode() },
+                        .onFocusChanged {
+                            isSearchFocused = it.isFocused
+                            if (it.isFocused) onRequestShowImeWindowMode()
+                        },
                     singleLine = true,
                     textStyle = TextStyle(
                         color = LeafGreenDarkColors.TextPrimary,
@@ -513,15 +541,24 @@ fun NotesToolScreen(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // 中部文档区（支持 iOS Inset Grouped 列表与 2 列 Bento 网格）
+        // 中部文档区（点击空白处退出选择模式或重置搜索状态）
         val blankInteraction = remember { MutableInteractionSource() }
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .clickable(blankInteraction, null, enabled = isSelectionMode) {
-                    onSelectedNoteIdsChange(emptySet())
-                },
+                .clickable(
+                    interactionSource = blankInteraction,
+                    indication = null,
+                    enabled = isSelectionMode || searchQuery.isNotEmpty() || isSearchFocused,
+                    onClick = {
+                        if (isSelectionMode) {
+                            onSelectedNoteIdsChange(emptySet())
+                        } else {
+                            resetSearchState()
+                        }
+                    },
+                ),
         ) {
             if (displayedNotes.isEmpty()) {
                 Box(
@@ -584,7 +621,7 @@ fun NotesToolScreen(
             } else if (viewMode == FileViewMode.List) {
                 val groupShape = remember { RoundedCornerShape(18.dp) }
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxWidth(),
                     contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = 14.dp),
                 ) {
                     item(key = "ios_grouped_notes_card") {
@@ -792,7 +829,7 @@ fun NotesToolScreen(
                 val rows = remember(displayedNotes) { displayedNotes.chunked(2) }
                 val cellShape = remember { RoundedCornerShape(16.dp) }
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxWidth(),
                     contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {

@@ -125,8 +125,18 @@ fun FileToolScreen(
 ) {
     var viewMode by remember { mutableStateOf(FileViewMode.List) }
     var searchQuery by remember { mutableStateOf("") }
+    var isSearchFocused by remember { mutableStateOf(false) }
     var searchExcludeMode by remember { mutableStateOf(FileSearchExcludeMode.None) }
     val haptic = LocalHapticFeedback.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    fun resetSearchState() {
+        searchQuery = ""
+        isSearchFocused = false
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+    }
 
     val isSearching = searchQuery.isNotBlank()
     val currentSectionSegments = when (section) {
@@ -207,7 +217,7 @@ fun FileToolScreen(
     }
 
     fun navigateToRoot() {
-        searchQuery = ""
+        resetSearchState()
         when (section) {
             FileToolSection.Directory -> if (directoryPath.isNotEmpty()) {
                 onDirectoryPathChange(emptyList())
@@ -219,7 +229,7 @@ fun FileToolScreen(
     }
 
     fun navigateUp() {
-        searchQuery = ""
+        resetSearchState()
         when (section) {
             FileToolSection.Directory -> if (directoryPath.isNotEmpty()) {
                 onDirectoryPathChange(directoryPath.dropLast(1))
@@ -248,7 +258,7 @@ fun FileToolScreen(
         } else if (isSearching) {
             val hit = searchHitById[node.id] ?: return
             if (node.isDirectory) {
-                searchQuery = ""
+                resetSearchState()
                 onSelectedIdsChange(emptySet())
                 onNavigateToHomeDirectory(hit.parentHomeSegments + node.name)
             } else {
@@ -261,19 +271,32 @@ fun FileToolScreen(
         }
     }
 
-    // 返回键逻辑：优先退出选择模式 -> 清空搜索 -> 返回上一级目录
-    BackHandler(enabled = isSelectionMode || isSearching || currentSectionSegments.isNotEmpty()) {
+    // 返回键逻辑：优先退出选择模式 -> 重置搜索 -> 返回上一级目录
+    BackHandler(enabled = isSelectionMode || isSearching || isSearchFocused || currentSectionSegments.isNotEmpty()) {
         when {
             isSelectionMode -> onSelectedIdsChange(emptySet())
-            isSearching -> searchQuery = ""
+            isSearching || isSearchFocused -> resetSearchState()
             currentSectionSegments.isNotEmpty() -> navigateUp()
         }
     }
 
+    val rootBlankInteraction = remember { MutableInteractionSource() }
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(LeafGreenDarkColors.TerminalBackground)
+            .clickable(
+                interactionSource = rootBlankInteraction,
+                indication = null,
+                enabled = isSelectionMode || isSearching || isSearchFocused,
+                onClick = {
+                    if (isSelectionMode) {
+                        onSelectedIdsChange(emptySet())
+                    } else {
+                        resetSearchState()
+                    }
+                },
+            )
             .padding(top = statusBarTopPadding + 8.dp),
     ) {
         // 顶部标题栏：文件 ○ 目录 / 文件 ○ 项目 + 右上角列表/网格切换 + 排序 + 筛选
@@ -313,12 +336,14 @@ fun FileToolScreen(
         Spacer(modifier = Modifier.height(10.dp))
 
         // 搜索栏：与路径栏、下方列表及编辑页搜索框共享 14dp 左内边距 + 34dp Squircle 图标轴线
+        val searchBarConsumeInteraction = remember { MutableInteractionSource() }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp)
                 .height(50.dp)
                 .recessedWell(shape = RoundedCornerShape(15.dp))
+                .clickable(searchBarConsumeInteraction, null, onClick = {})
                 .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -358,7 +383,10 @@ fun FileToolScreen(
                     },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .onFocusChanged { if (it.isFocused) onRequestShowImeWindowMode() },
+                        .onFocusChanged {
+                            isSearchFocused = it.isFocused
+                            if (it.isFocused) onRequestShowImeWindowMode()
+                        },
                     singleLine = true,
                     textStyle = TextStyle(
                         color = LeafGreenDarkColors.TextPrimary,
@@ -438,7 +466,7 @@ fun FileToolScreen(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // 中部文件浏览区（点击列表/网格空白处立即退出选择模式）
+        // 中部文件浏览区（点击列表/网格空白处退出选择模式或重置搜索状态）
         val blankAreaInteraction = remember { MutableInteractionSource() }
         Box(
             modifier = Modifier
@@ -447,8 +475,14 @@ fun FileToolScreen(
                 .clickable(
                     interactionSource = blankAreaInteraction,
                     indication = null,
-                    enabled = isSelectionMode,
-                    onClick = { onSelectedIdsChange(emptySet()) },
+                    enabled = isSelectionMode || isSearching || isSearchFocused,
+                    onClick = {
+                        if (isSelectionMode) {
+                            onSelectedIdsChange(emptySet())
+                        } else {
+                            resetSearchState()
+                        }
+                    },
                 ),
         ) {
             if (displayedEntries.isEmpty()) {
