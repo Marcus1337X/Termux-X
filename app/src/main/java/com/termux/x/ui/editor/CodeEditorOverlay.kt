@@ -676,7 +676,6 @@ fun CodeEditorOverlay(
         ) {
             EditorTopHeader(
                 fileName = fileName,
-                languageName = language.displayName,
                 currentLine = activeRealLineNumber,
                 currentCol = activeColumnNumber,
                 totalLines = totalRealLineCount,
@@ -1167,7 +1166,6 @@ fun CodeEditorOverlay(
 @Composable
 private fun EditorTopHeader(
     fileName: String,
-    languageName: String,
     currentLine: Int,
     currentCol: Int,
     totalLines: Int,
@@ -1226,7 +1224,7 @@ private fun EditorTopHeader(
                 }
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "$languageName · 行 $currentLine/$totalLines 列 $currentCol",
+                    text = "行 $currentLine/$totalLines 列 $currentCol",
                     style = TextStyle(
                         color = LeafGreenDarkColors.TextMuted,
                         fontFamily = LeafGreenDarkColors.UiFontFamily,

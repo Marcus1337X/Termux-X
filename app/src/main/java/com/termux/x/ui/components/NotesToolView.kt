@@ -395,7 +395,7 @@ fun NotesToolScreen(
             ) {
                 if (searchQuery.isEmpty()) {
                     Text(
-                        text = "搜索文档名称或正文",
+                        text = "搜索文件名称或正文内容",
                         style = TextStyle(
                             color = LeafGreenDarkColors.TextMuted,
                             fontFamily = LeafGreenDarkColors.UiFontFamily,
@@ -465,7 +465,7 @@ fun NotesToolScreen(
                             !extensionFilter.isAll ->
                                 "当前筛选下暂无「${extensionFilter.displayLabel}」文档"
                             else ->
-                                "暂无文档，点右下角 + 开始新建"
+                                "暂无文件，点击右下角新建"
                         }
                         Text(
                             text = emptyText,
