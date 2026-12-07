@@ -1132,11 +1132,12 @@ fun TargetDirectoryPickerSheet(
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                // 路径栏：直接复用目录主界面的 FilePathBar（图标、样式、点击返回上一级完全统一）
+                // 路径栏：直接复用目录主界面的 FilePathBar（与下方目录项共享 14dp + 34dp 图标垂直基准轴）
                 FilePathBar(
                     section = pathBarSection,
                     displayPath = displayPath,
                     canNavigateUp = inSubDirectory,
+                    inElevatedSurface = true,
                     onClick = {
                         if (!isExecuting && inSubDirectory) {
                             currentSegments = currentSegments.dropLast(1)
@@ -1179,9 +1180,9 @@ fun TargetDirectoryPickerSheet(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(48.dp)
+                                        .height(54.dp)
                                         .clip(UnifiedSheetTokens.CardShape)
-                                        .background(LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.65f))
+                                        .background(LeafGreenDarkColors.SurfaceTopHighlight.copy(alpha = 0.72f))
                                         .border(
                                             width = 1.dp,
                                             color = LeafGreenDarkColors.AccentPurple.copy(alpha = 0.55f),
@@ -1193,18 +1194,24 @@ fun TargetDirectoryPickerSheet(
                                         .padding(horizontal = 14.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    ProjectFolderIcon(
-                                        color = LeafGreenDarkColors.AccentPurple,
-                                        modifier = Modifier.size(20.dp),
-                                    )
+                                    SquircleIconBadge(
+                                        tintColor = LeafGreenDarkColors.AccentPurple,
+                                        size = 34.dp,
+                                        cornerRadius = 10.dp,
+                                    ) {
+                                        ProjectFolderIcon(
+                                            color = LeafGreenDarkColors.AccentPurple,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Text(
                                         text = "项目存储",
                                         modifier = Modifier.weight(1f),
                                         style = TextStyle(
                                             color = LeafGreenDarkColors.TextPrimary,
-                                            fontFamily = FontFamily.Monospace,
-                                            fontSize = 14.sp,
+                                            fontFamily = LeafGreenDarkColors.UiFontFamily,
+                                            fontSize = 14.5.sp,
                                             fontWeight = FontWeight.Medium,
                                             platformStyle = PlatformTextStyle(includeFontPadding = false),
                                         ),
@@ -1213,7 +1220,7 @@ fun TargetDirectoryPickerSheet(
                                     )
                                     ChevronRightSmallIcon(
                                         color = LeafGreenDarkColors.AccentPurple,
-                                        modifier = Modifier.size(15.dp),
+                                        modifier = Modifier.size(14.dp),
                                     )
                                 }
                             }
@@ -1223,29 +1230,40 @@ fun TargetDirectoryPickerSheet(
                             key = { it.id },
                         ) { dirNode ->
                             val rowInteraction = remember { MutableInteractionSource() }
+                            val dirBadgeTint = if (dirNode.type == FileEntryType.ProjectFolder) {
+                                LeafGreenDarkColors.AccentPurple
+                            } else {
+                                LeafGreenDarkColors.AccentAmber
+                            }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(48.dp)
+                                    .height(54.dp)
                                     .clip(UnifiedSheetTokens.CardShape)
-                                    .background(UnifiedSheetTokens.InnerCardBg)
-                                    .border(1.dp, UnifiedSheetTokens.SubtleBorder, UnifiedSheetTokens.CardShape)
+                                    .background(LeafGreenDarkColors.SurfaceTopHighlight.copy(alpha = 0.55f))
+                                    .border(0.85.dp, UnifiedSheetTokens.SubtleBorder, UnifiedSheetTokens.CardShape)
                                     .clickable(rowInteraction, null, enabled = !isExecuting) {
                                         currentSegments = currentSegments + dirNode.name
                                     }
                                     .padding(horizontal = 14.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                if (dirNode.type == FileEntryType.ProjectFolder) {
-                                    ProjectFolderIcon(
-                                        color = LeafGreenDarkColors.AccentPurple,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                } else {
-                                    FileFolderIcon(
-                                        color = LeafGreenDarkColors.AccentAmber,
-                                        modifier = Modifier.size(20.dp),
-                                    )
+                                SquircleIconBadge(
+                                    tintColor = dirBadgeTint,
+                                    size = 34.dp,
+                                    cornerRadius = 10.dp,
+                                ) {
+                                    if (dirNode.type == FileEntryType.ProjectFolder) {
+                                        ProjectFolderIcon(
+                                            color = LeafGreenDarkColors.AccentPurple,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    } else {
+                                        FileFolderIcon(
+                                            color = LeafGreenDarkColors.AccentAmber,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
                                 }
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Text(
@@ -1253,16 +1271,17 @@ fun TargetDirectoryPickerSheet(
                                     modifier = Modifier.weight(1f),
                                     style = TextStyle(
                                         color = LeafGreenDarkColors.TextPrimary,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 14.sp,
+                                        fontFamily = LeafGreenDarkColors.UiFontFamily,
+                                        fontSize = 14.5.sp,
+                                        fontWeight = FontWeight.Medium,
                                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                                     ),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 ChevronRightSmallIcon(
-                                    color = LeafGreenDarkColors.TextSecondary,
-                                    modifier = Modifier.size(15.dp),
+                                    color = LeafGreenDarkColors.TextMuted,
+                                    modifier = Modifier.size(14.dp),
                                 )
                             }
                         }

@@ -134,8 +134,8 @@ fun ToolsShortcutDock(
                 selected = activeSubTool == ToolsSubTool.Notes,
                 onClick = { onSelectSubTool(ToolsSubTool.Notes) },
             ) { selected ->
-                NotesPadIcon(
-                    color = if (selected) LeafGreenDarkColors.AccentAmber else LeafGreenDarkColors.TextSecondary,
+                FileDocumentIcon(
+                    color = if (selected) LeafGreenDarkColors.AccentCyan else LeafGreenDarkColors.TextSecondary,
                     modifier = Modifier.size(18.dp),
                 )
             }
@@ -305,21 +305,27 @@ fun NotesToolScreen(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // 凹陷 iOS 搜索槽
+        // 便签搜索栏：与下方列表共享 14dp 左内边距 + 34dp Squircle 图标轴线，并升级为通透柔面容器
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp)
-                .height(40.dp)
-                .recessedWell(shape = RoundedCornerShape(13.dp))
-                .padding(horizontal = 12.dp),
+                .height(50.dp)
+                .recessedWell(shape = RoundedCornerShape(15.dp))
+                .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            NotesSearchIcon(
-                color = LeafGreenDarkColors.TextMuted,
-                modifier = Modifier.size(16.dp),
-            )
-            Spacer(modifier = Modifier.width(8.dp))
+            SquircleIconBadge(
+                tintColor = LeafGreenDarkColors.AccentBlue,
+                size = 34.dp,
+                cornerRadius = 10.dp,
+            ) {
+                NotesSearchIcon(
+                    color = LeafGreenDarkColors.AccentBlue,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
             Box(
                 modifier = Modifier.weight(1f),
                 contentAlignment = Alignment.CenterStart,
@@ -429,7 +435,7 @@ fun NotesToolScreen(
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(start = 64.dp)
+                                            .padding(start = 60.dp)
                                             .height(0.6.dp)
                                             .background(LeafGreenDarkColors.HairlineSeparator),
                                     )
@@ -468,17 +474,17 @@ fun NotesToolScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     SquircleIconBadge(
-                                        tintColor = LeafGreenDarkColors.AccentAmber,
-                                        size = 36.dp,
+                                        tintColor = LeafGreenDarkColors.AccentCyan,
+                                        size = 34.dp,
                                         cornerRadius = 10.dp,
                                     ) {
-                                        NotesPadIcon(
-                                            color = LeafGreenDarkColors.AccentAmber,
+                                        FileDocumentIcon(
+                                            color = LeafGreenDarkColors.AccentCyan,
                                             modifier = Modifier.size(20.dp),
                                         )
                                     }
 
-                                    Spacer(modifier = Modifier.width(14.dp))
+                                    Spacer(modifier = Modifier.width(12.dp))
 
                                     Column(modifier = Modifier.weight(1f)) {
                                         Row(
@@ -1790,44 +1796,6 @@ fun DeleteNotesConfirmSheet(
 }
 
 // ==================== 便签工具矢量图标 ====================
-
-/**
- * Apple 备忘录风双色立体便签本图标（暖金顶眉 + 银白柔光纸身 + 精致文本线）。
- */
-@Composable
-fun NotesPadIcon(color: Color, modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val cr = CornerRadius(w * 0.14f, w * 0.14f)
-        // 纸张本体（柔银白）
-        drawRoundRect(
-            color = LeafGreenDarkColors.AccentSilver,
-            topLeft = Offset(w * 0.15f, h * 0.12f),
-            size = Size(w * 0.70f, h * 0.78f),
-            cornerRadius = cr,
-        )
-        // 顶部暖金便签横眉
-        drawRoundRect(
-            color = color,
-            topLeft = Offset(w * 0.15f, h * 0.12f),
-            size = Size(w * 0.70f, h * 0.24f),
-            cornerRadius = cr,
-        )
-        // 补平横眉下缘
-        drawRect(
-            color = color,
-            topLeft = Offset(w * 0.15f, h * 0.24f),
-            size = Size(w * 0.70f, h * 0.12f),
-        )
-        // 细横线
-        val lineColor = LeafGreenDarkColors.TerminalBackground.copy(alpha = 0.56f)
-        val stroke = (w * 0.065f).coerceIn(1.1.dp.toPx(), 1.5.dp.toPx())
-        drawLine(lineColor, Offset(w * 0.27f, h * 0.52f), Offset(w * 0.73f, h * 0.52f), stroke, StrokeCap.Round)
-        drawLine(lineColor, Offset(w * 0.27f, h * 0.65f), Offset(w * 0.73f, h * 0.65f), stroke, StrokeCap.Round)
-        drawLine(lineColor, Offset(w * 0.27f, h * 0.78f), Offset(w * 0.56f, h * 0.78f), stroke, StrokeCap.Round)
-    }
-}
 
 @Composable
 fun NotesSortIcon(color: Color, modifier: Modifier = Modifier) {

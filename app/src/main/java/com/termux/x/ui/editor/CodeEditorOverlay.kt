@@ -1339,7 +1339,7 @@ private fun EditorSearchAndReplaceBar(
                     modifier = Modifier
                         .weight(1f)
                         .height(34.dp)
-                        .recessedWell(RoundedCornerShape(9.dp))
+                        .recessedWell(RoundedCornerShape(9.dp), inElevatedSurface = true)
                         .padding(horizontal = 10.dp),
                     contentAlignment = Alignment.CenterStart,
                 ) {
@@ -1404,7 +1404,7 @@ private fun EditorSearchAndReplaceBar(
                     modifier = Modifier
                         .weight(1f)
                         .height(34.dp)
-                        .recessedWell(RoundedCornerShape(9.dp))
+                        .recessedWell(RoundedCornerShape(9.dp), inElevatedSurface = true)
                         .padding(horizontal = 10.dp),
                     contentAlignment = Alignment.CenterStart,
                 ) {

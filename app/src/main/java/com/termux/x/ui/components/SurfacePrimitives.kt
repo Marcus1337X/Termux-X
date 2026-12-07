@@ -13,6 +13,7 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
@@ -45,27 +46,31 @@ fun Modifier.tactileSurface(
     }
 
 /**
- * 高性能凹陷搜索槽 / 输入槽修饰符（drawWithCache 零重组分配）。
+ * 通透干净的 iOS 次级柔面容器（替代原本顶黑底白的硬凹陷坑）：
+ * - 在主画布 (#1A1B26) 上：呈现轻盈的次级底面 (#24283B) + 均匀细柔边框 (#414868 65%)；
+ * - 在弹窗/浮层 (#24283B) 内：呈现温和内敛的深半档柔面 + 均匀细边框，清爽耐看、零黑洞感。
  */
 fun Modifier.recessedWell(
     shape: Shape,
-    backgroundColor: Color = LeafGreenDarkColors.InputBackground,
-): Modifier = this
-    .clip(shape)
-    .drawWithCache {
-        val rimBrush = Brush.verticalGradient(
-            listOf(
-                Color.Black.copy(alpha = 0.34f),
-                LeafGreenDarkColors.SurfaceBorder.copy(alpha = 0.80f),
-            ),
-        )
-        val outline = shape.createOutline(size, layoutDirection, this)
-        val stroke = Stroke(width = 0.9.dp.toPx())
-        onDrawBehind {
-            drawOutline(outline = outline, color = backgroundColor)
-            drawOutline(outline = outline, brush = rimBrush, style = stroke)
-        }
+    inElevatedSurface: Boolean = false,
+    backgroundColor: Color? = null,
+): Modifier {
+    val fill = backgroundColor ?: if (inElevatedSurface) {
+        LeafGreenDarkColors.TerminalBackground.copy(alpha = 0.45f)
+            .compositeOver(LeafGreenDarkColors.SurfaceContainer)
+    } else {
+        LeafGreenDarkColors.SurfaceContainer
     }
+    val borderColor = if (inElevatedSurface) {
+        LeafGreenDarkColors.SurfaceBorder.copy(alpha = 0.85f)
+    } else {
+        LeafGreenDarkColors.SurfaceBorder.copy(alpha = 0.65f)
+    }
+    return this
+        .clip(shape)
+        .background(fill)
+        .border(width = 0.85.dp, color = borderColor, shape = shape)
+}
 
 /**
  * 高性能 iOS Squircle 图标底托（单色半透明底 + 细描边，滚动列表零 Shader 分配）。
