@@ -122,6 +122,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.termux.x.R
 import com.termux.x.ui.components.AdaptiveBottomSheet
+import com.termux.x.ui.components.EditorGearIcon
 import com.termux.x.ui.components.FileActionToastPill
 import com.termux.x.ui.components.SheetDualActionButtons
 import com.termux.x.ui.components.SheetSingleActionButton
@@ -422,11 +423,12 @@ fun CodeEditorOverlay(
 
     fun scrollToOffsetExact(offset: Int) {
         val layout = textLayoutResult ?: return
-        val safe = offset.coerceIn(0, fieldValue.text.length)
-        val rect = layout.getCursorRect(safe)
+        if (layout.lineCount <= 0) return
+        val safe = offset.coerceIn(0, layout.layoutInput.text.length)
+        val rect = runCatching { layout.getCursorRect(safe) }.getOrNull() ?: return
         coroutineScope.launch {
             val targetPx = (rect.top - with(density) { 48.dp.toPx() }).roundToInt().coerceAtLeast(0)
-            verticalScroll.animateScrollTo(targetPx.coerceAtMost(verticalScroll.maxValue))
+            verticalScroll.animateScrollTo(targetPx.coerceAtMost(verticalScroll.maxValue.coerceAtLeast(0)))
         }
     }
 
@@ -540,9 +542,12 @@ fun CodeEditorOverlay(
 
     // 严格复用原版 Lightnote RobotoMono.ttf 字体 + CSS 12px (=12dp) + 2.0× 行高，每行字符数与原版完全一致
     val context = LocalContext.current
-    val editorFontFamily = remember { FontFamily(Font(R.font.roboto_mono)) }
+    val editorFontFamily = remember {
+        runCatching { FontFamily(Font(R.font.roboto_mono)) }.getOrElse { FontFamily.Monospace }
+    }
     val gutterTypeface = remember(context) {
-        ResourcesCompat.getFont(context, R.font.roboto_mono) ?: AndroidTypeface.MONOSPACE
+        runCatching { ResourcesCompat.getFont(context, R.font.roboto_mono) }.getOrNull()
+            ?: AndroidTypeface.MONOSPACE
     }
     val fontSizeDp = editorPrefs.fontSizeSp.coerceIn(10f, 20f)
     val lineHeightMultiplier = editorPrefs.lineHeightMultiplier.coerceIn(1.15f, 2.2f)
@@ -638,22 +643,24 @@ fun CodeEditorOverlay(
         // 等待 1 帧让最新的 scrollPastEndDp 同步更新 verticalScroll.maxValue，确保长文本末行不被截断
         delay(16L)
         val layout = textLayoutResult ?: return@LaunchedEffect
+        if (layout.lineCount <= 0) return@LaunchedEffect
         val viewportH = bodyHeightPx.toFloat()
         if (viewportH <= 0f) return@LaunchedEffect
         val usableVisibleH = (viewportH - settledImeOcclusionPx - bottomOverlayHeightPx).coerceAtLeast(88f)
 
-        val safePos = fieldValue.selection.start.coerceIn(0, fieldValue.text.length)
-        val rect = layout.getCursorRect(safePos)
+        val safePos = fieldValue.selection.start.coerceIn(0, layout.layoutInput.text.length)
+        val rect = runCatching { layout.getCursorRect(safePos) }.getOrNull() ?: return@LaunchedEffect
         val caretTop = rect.top + topPaddingPx
         val caretBottom = rect.bottom + topPaddingPx
         val visibleTop = verticalScroll.value + topMarginPx
         val visibleBottom = verticalScroll.value + usableVisibleH - bottomMarginPx
+        val maxScroll = verticalScroll.maxValue.coerceAtLeast(0)
         if (caretTop < visibleTop) {
             val dest = (caretTop - topMarginPx).roundToInt().coerceAtLeast(0)
-            verticalScroll.animateScrollTo(dest.coerceAtMost(verticalScroll.maxValue))
+            verticalScroll.animateScrollTo(dest.coerceAtMost(maxScroll))
         } else if (caretBottom > visibleBottom) {
             val dest = (verticalScroll.value + (caretBottom - visibleBottom)).roundToInt()
-            verticalScroll.animateScrollTo(dest.coerceIn(0, verticalScroll.maxValue))
+            verticalScroll.animateScrollTo(dest.coerceIn(0, maxScroll))
         }
     }
 
@@ -758,9 +765,11 @@ fun CodeEditorOverlay(
                                 ) {
                                     detectTapGestures { tapOffset ->
                                         val layout = textLayoutResult ?: return@detectTapGestures
+                                        if (layout.lineCount <= 0) return@detectTapGestures
                                         val yInText = tapOffset.y - topPaddingPx
                                         if (yInText < 0f) return@detectTapGestures
                                         val tappedVisual = layout.getLineForVerticalPosition(yInText)
+                                            .coerceIn(0, layout.lineCount - 1)
                                         val tappedOffset = layout.getLineStart(tappedVisual)
                                         var lo = 0
                                         var hi = logicalLineStarts.lastIndex
@@ -785,10 +794,12 @@ fun CodeEditorOverlay(
                                 },
                         ) {
                             val layout = textLayoutResult ?: return@Canvas
+                            if (layout.lineCount <= 0) return@Canvas
                             val scrollTop = verticalScroll.value.toFloat()
                             val visTop = scrollTop - 80f
                             val visBottom = scrollTop + viewportHeightPx + 80f
-                            val textLen = fieldValue.text.length
+                            val textLen = layout.layoutInput.text.length
+                            val maxVisualLine = layout.lineCount - 1
 
                             if (activeDisplayedLineIdx in logicalLineStarts.indices) {
                                 val startOff = logicalLineStarts[activeDisplayedLineIdx].coerceIn(0, textLen)
@@ -797,8 +808,8 @@ fun CodeEditorOverlay(
                                 } else {
                                     textLen
                                 }
-                                val vStart = layout.getLineForOffset(startOff)
-                                val vEnd = layout.getLineForOffset(endOff)
+                                val vStart = layout.getLineForOffset(startOff).coerceIn(0, maxVisualLine)
+                                val vEnd = layout.getLineForOffset(endOff).coerceIn(vStart, maxVisualLine)
                                 val bandTop = layout.getLineTop(vStart) + topPaddingPx
                                 val bandBottom = layout.getLineBottom(vEnd) + topPaddingPx
                                 drawRect(
@@ -810,7 +821,7 @@ fun CodeEditorOverlay(
 
                             for (i in logicalLineStarts.indices) {
                                 val startOff = logicalLineStarts[i].coerceIn(0, textLen)
-                                val vLine = layout.getLineForOffset(startOff)
+                                val vLine = layout.getLineForOffset(startOff).coerceIn(0, maxVisualLine)
                                 val lineTop = layout.getLineTop(vLine) + topPaddingPx
                                 val lineBottom = layout.getLineBottom(vLine) + topPaddingPx
                                 if (lineBottom < visTop) continue
@@ -852,16 +863,18 @@ fun CodeEditorOverlay(
                             .defaultMinSize(minWidth = codeAreaWidthDp, minHeight = totalScrollableHeightDp)
                             .drawBehind {
                                 val layout = textLayoutResult ?: return@drawBehind
+                                if (layout.lineCount <= 0) return@drawBehind
                                 if (activeDisplayedLineIdx !in logicalLineStarts.indices) return@drawBehind
-                                val textLen = fieldValue.text.length
+                                val textLen = layout.layoutInput.text.length
+                                val maxVisualLine = layout.lineCount - 1
                                 val startOff = logicalLineStarts[activeDisplayedLineIdx].coerceIn(0, textLen)
                                 val endOff = if (activeDisplayedLineIdx + 1 < logicalLineStarts.size) {
                                     (logicalLineStarts[activeDisplayedLineIdx + 1] - 1).coerceIn(startOff, textLen)
                                 } else {
                                     textLen
                                 }
-                                val vStart = layout.getLineForOffset(startOff)
-                                val vEnd = layout.getLineForOffset(endOff)
+                                val vStart = layout.getLineForOffset(startOff).coerceIn(0, maxVisualLine)
+                                val vEnd = layout.getLineForOffset(endOff).coerceIn(vStart, maxVisualLine)
                                 val bandTop = layout.getLineTop(vStart) + topPaddingPx
                                 val bandBottom = layout.getLineBottom(vEnd) + topPaddingPx
                                 drawRect(
@@ -922,9 +935,13 @@ fun CodeEditorOverlay(
                                         drawContent()
                                         if (caretVisible && editorFocused && fieldValue.selection.collapsed) {
                                             val layout = textLayoutResult ?: return@drawWithContent
-                                            val pos = fieldValue.selection.start.coerceIn(0, fieldValue.text.length)
-                                            val rect = layout.getCursorRect(pos)
-                                            val caretH = (fontSizePx * 1.18f).coerceAtMost(rect.height)
+                                            if (layout.lineCount <= 0) return@drawWithContent
+                                            val pos = fieldValue.selection.start.coerceIn(0, layout.layoutInput.text.length)
+                                            val rect = runCatching { layout.getCursorRect(pos) }.getOrNull()
+                                                ?: return@drawWithContent
+                                            val caretH = (fontSizePx * 1.18f)
+                                                .coerceAtMost(rect.height.coerceAtLeast(1f))
+                                                .coerceAtLeast(1f)
                                             val caretTop = rect.top + (rect.height - caretH) * 0.5f
                                             drawRect(
                                                 color = LeafGreenDarkColors.InputCursor,
@@ -1935,31 +1952,6 @@ private fun EditorBooleanToggleRow(
     }
 }
 
-@Composable
-fun EditorGearIcon(color: Color, modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier) {
-        val stroke = 1.6.dp.toPx()
-        val cx = size.width * 0.5f
-        val cy = size.height * 0.5f
-        val innerR = size.minDimension * 0.19f
-        val outerR = size.minDimension * 0.34f
-        val toothOuter = size.minDimension * 0.45f
-        drawCircle(color = color, radius = innerR, center = Offset(cx, cy), style = Stroke(stroke))
-        drawCircle(color = color, radius = outerR, center = Offset(cx, cy), style = Stroke(stroke))
-        for (i in 0 until 6) {
-            val angle = Math.toRadians(i * 60.0)
-            val cos = kotlin.math.cos(angle).toFloat()
-            val sin = kotlin.math.sin(angle).toFloat()
-            drawLine(
-                color = color,
-                start = Offset(cx + outerR * cos, cy + outerR * sin),
-                end = Offset(cx + toothOuter * cos, cy + toothOuter * sin),
-                strokeWidth = stroke,
-                cap = StrokeCap.Round,
-            )
-        }
-    }
-}
 
 private data class ConsoleLogEntry(
     val level: String,

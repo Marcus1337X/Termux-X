@@ -50,7 +50,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.termux.x.ui.editor.EditorGearIcon
 import com.termux.x.ui.model.FileToolSection
 import com.termux.x.ui.model.ToolsSubTool
 import com.termux.x.ui.theme.LeafGreenDarkColors

@@ -267,7 +267,11 @@ fun TerminalScreen() {
 
     LaunchedEffect(selectedTab, activeToolsSubTool) {
         if (selectedTab == BottomNavTab.Tools && activeToolsSubTool == ToolsSubTool.Files) {
-            homeTree = withContext(Dispatchers.IO) { RealFileStorage.scanHomeTree(context) }
+            runCatching {
+                withContext(Dispatchers.IO) { RealFileStorage.scanHomeTree(context) }
+            }.onSuccess { scanned ->
+                homeTree = scanned
+            }
         }
     }
 

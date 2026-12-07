@@ -589,3 +589,29 @@ fun OpDeleteTrashIcon(color: Color, modifier: Modifier = Modifier) {
         drawLine(color, Offset(w * 0.58f, h * 0.42f), Offset(w * 0.56f, h * 0.70f), strokePx * 0.9f, StrokeCap.Round)
     }
 }
+
+@Composable
+fun EditorGearIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val stroke = 1.6.dp.toPx()
+        val cx = size.width * 0.5f
+        val cy = size.height * 0.5f
+        val innerR = size.minDimension * 0.19f
+        val outerR = size.minDimension * 0.34f
+        val toothOuter = size.minDimension * 0.45f
+        drawCircle(color = color, radius = innerR, center = Offset(cx, cy), style = Stroke(stroke))
+        drawCircle(color = color, radius = outerR, center = Offset(cx, cy), style = Stroke(stroke))
+        for (i in 0 until 6) {
+            val angle = Math.toRadians(i * 60.0)
+            val cos = kotlin.math.cos(angle).toFloat()
+            val sin = kotlin.math.sin(angle).toFloat()
+            drawLine(
+                color = color,
+                start = Offset(cx + outerR * cos, cy + outerR * sin),
+                end = Offset(cx + toothOuter * cos, cy + toothOuter * sin),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round,
+            )
+        }
+    }
+}

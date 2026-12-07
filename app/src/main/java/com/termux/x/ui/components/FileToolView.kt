@@ -32,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -1237,112 +1238,124 @@ private fun FileListContent(
                     ),
             ) {
                 entries.forEachIndexed { index, node ->
-                    val isSelected = node.id in selectedIds
-                    val interactionSource = remember { MutableInteractionSource() }
-                    val badgeTint = when (node.type) {
-                        FileEntryType.Folder -> LeafGreenDarkColors.AccentAmber
-                        FileEntryType.ProjectFolder -> LeafGreenDarkColors.AccentPurple
-                        FileEntryType.File -> LeafGreenDarkColors.AccentCyan
-                    }
+                    key(node.id) {
+                        val isSelected = node.id in selectedIds
+                        val interactionSource = remember { MutableInteractionSource() }
+                        val badgeTint = when (node.type) {
+                            FileEntryType.Folder -> LeafGreenDarkColors.AccentAmber
+                            FileEntryType.ProjectFolder -> LeafGreenDarkColors.AccentPurple
+                            FileEntryType.File -> LeafGreenDarkColors.AccentCyan
+                        }
 
-                    if (index > 0) {
-                        Box(
+                        if (index > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 60.dp)
+                                    .height(0.6.dp)
+                                    .background(LeafGreenDarkColors.HairlineSeparator),
+                            )
+                        }
+
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 60.dp)
-                                .height(0.6.dp)
-                                .background(LeafGreenDarkColors.HairlineSeparator),
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(60.dp)
-                            .background(
-                                if (isSelected) {
-                                    LeafGreenDarkColors.AccentBlue.copy(alpha = 0.14f)
-                                } else {
-                                    Color.Transparent
-                                },
-                            )
-                            .combinedClickable(
-                                interactionSource = interactionSource,
-                                indication = null,
-                                onClick = { onItemClick(node) },
-                                onLongClick = { onItemLongClick(node) },
-                            )
-                            .padding(horizontal = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        SquircleIconBadge(tintColor = badgeTint, size = 34.dp, cornerRadius = 10.dp) {
-                            FileNodeGlyph(
-                                type = node.type,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.width(12.dp))
-
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Text(
-                                text = node.name,
-                                style = TextStyle(
-                                    color = LeafGreenDarkColors.TextPrimary,
-                                    fontFamily = LeafGreenDarkColors.UiFontFamily,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
-                                ),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text(
-                                    text = node.displayTime,
-                                    style = TextStyle(
-                                        color = LeafGreenDarkColors.TextMuted,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 11.5.sp,
-                                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                                    ),
-                                    maxLines = 1,
+                                .height(60.dp)
+                                .background(
+                                    if (isSelected) {
+                                        LeafGreenDarkColors.AccentBlue.copy(alpha = 0.14f)
+                                    } else {
+                                        Color.Transparent
+                                    },
                                 )
-                                Text(
-                                    text = node.displaySize,
-                                    style = TextStyle(
-                                        color = LeafGreenDarkColors.TextMuted,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 11.5.sp,
-                                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                                    ),
-                                    maxLines = 1,
+                                .combinedClickable(
+                                    interactionSource = interactionSource,
+                                    indication = null,
+                                    onClick = { onItemClick(node) },
+                                    onLongClick = { onItemLongClick(node) },
+                                )
+                                .padding(horizontal = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            SquircleIconBadge(tintColor = badgeTint, size = 34.dp, cornerRadius = 10.dp) {
+                                FileNodeGlyph(
+                                    type = node.type,
+                                    modifier = Modifier.size(20.dp),
                                 )
                             }
-                        }
 
-                        Spacer(modifier = Modifier.width(8.dp))
+                            Spacer(modifier = Modifier.width(12.dp))
 
-                        if (isSelectionMode) {
-                            SelectionCircleIndicator(
-                                isSelected = isSelected,
-                                selectedFill = LeafGreenDarkColors.AccentBlue,
-                                selectedCheckColor = Color.White,
-                                unselectedFill = FileSelectionUncheckedDot,
-                                modifier = Modifier.size(21.dp),
-                            )
-                        } else {
-                            ChevronRightSmallIcon(
-                                color = LeafGreenDarkColors.TextMuted,
-                                modifier = Modifier.size(14.dp),
-                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = node.name,
+                                    style = TextStyle(
+                                        color = LeafGreenDarkColors.TextPrimary,
+                                        fontFamily = LeafGreenDarkColors.UiFontFamily,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = node.displayTime,
+                                        style = TextStyle(
+                                            color = LeafGreenDarkColors.TextMuted,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 11.5.sp,
+                                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                        ),
+                                        maxLines = 1,
+                                    )
+                                    Text(
+                                        text = "|",
+                                        style = TextStyle(
+                                            color = LeafGreenDarkColors.SurfaceBorder,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 11.sp,
+                                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                        ),
+                                        maxLines = 1,
+                                    )
+                                    Text(
+                                        text = node.displaySize,
+                                        style = TextStyle(
+                                            color = LeafGreenDarkColors.TextMuted,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 11.5.sp,
+                                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.width(8.dp))
+
+                            if (isSelectionMode) {
+                                SelectionCircleIndicator(
+                                    isSelected = isSelected,
+                                    selectedFill = LeafGreenDarkColors.AccentBlue,
+                                    selectedCheckColor = Color.White,
+                                    unselectedFill = FileSelectionUncheckedDot,
+                                    modifier = Modifier.size(21.dp),
+                                )
+                            } else {
+                                ChevronRightSmallIcon(
+                                    color = LeafGreenDarkColors.TextMuted,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -1378,105 +1391,117 @@ private fun FileGridContent(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 for (node in rowNodes) {
-                    val isSelected = node.id in selectedIds
-                    val interactionSource = remember { MutableInteractionSource() }
-                    val badgeTint = when (node.type) {
-                        FileEntryType.Folder -> LeafGreenDarkColors.AccentAmber
-                        FileEntryType.ProjectFolder -> LeafGreenDarkColors.AccentPurple
-                        FileEntryType.File -> LeafGreenDarkColors.AccentCyan
-                    }
-
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(104.dp)
-                            .tactileSurface(
-                                shape = cellShape,
-                                topColor = if (isSelected) LeafGreenDarkColors.SelectedCardTop else LeafGreenDarkColors.CardTopHighlight,
-                                bottomColor = if (isSelected) LeafGreenDarkColors.SelectedCardBottom else LeafGreenDarkColors.CardBottom,
-                                rimTopColor = if (isSelected) {
-                                    LeafGreenDarkColors.AccentBlue.copy(alpha = 0.65f)
-                                } else {
-                                    LeafGreenDarkColors.SpecularTopRim
-                                },
-                            )
-                            .combinedClickable(
-                                interactionSource = interactionSource,
-                                indication = null,
-                                onClick = { onItemClick(node) },
-                                onLongClick = { onItemLongClick(node) },
-                            )
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            SquircleIconBadge(tintColor = badgeTint, size = 34.dp, cornerRadius = 10.dp) {
-                                FileNodeGlyph(
-                                    type = node.type,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                            if (isSelectionMode) {
-                                SelectionCircleIndicator(
-                                    isSelected = isSelected,
-                                    selectedFill = LeafGreenDarkColors.AccentBlue,
-                                    selectedCheckColor = Color.White,
-                                    unselectedFill = FileSelectionUncheckedDot,
-                                    modifier = Modifier.size(19.dp),
-                                )
-                            } else {
-                                ChevronRightSmallIcon(
-                                    color = LeafGreenDarkColors.TextMuted,
-                                    modifier = Modifier.size(13.dp),
-                                )
-                            }
+                    key(node.id) {
+                        val isSelected = node.id in selectedIds
+                        val interactionSource = remember { MutableInteractionSource() }
+                        val badgeTint = when (node.type) {
+                            FileEntryType.Folder -> LeafGreenDarkColors.AccentAmber
+                            FileEntryType.ProjectFolder -> LeafGreenDarkColors.AccentPurple
+                            FileEntryType.File -> LeafGreenDarkColors.AccentCyan
                         }
 
                         Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(104.dp)
+                                .tactileSurface(
+                                    shape = cellShape,
+                                    topColor = if (isSelected) LeafGreenDarkColors.SelectedCardTop else LeafGreenDarkColors.CardTopHighlight,
+                                    bottomColor = if (isSelected) LeafGreenDarkColors.SelectedCardBottom else LeafGreenDarkColors.CardBottom,
+                                    rimTopColor = if (isSelected) {
+                                        LeafGreenDarkColors.AccentBlue.copy(alpha = 0.65f)
+                                    } else {
+                                        LeafGreenDarkColors.SpecularTopRim
+                                    },
+                                )
+                                .combinedClickable(
+                                    interactionSource = interactionSource,
+                                    indication = null,
+                                    onClick = { onItemClick(node) },
+                                    onLongClick = { onItemLongClick(node) },
+                                )
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Text(
-                                text = node.name,
-                                style = TextStyle(
-                                    color = LeafGreenDarkColors.TextPrimary,
-                                    fontFamily = LeafGreenDarkColors.UiFontFamily,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
-                                ),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                Text(
-                                    text = node.displayTime,
-                                    style = TextStyle(
+                                SquircleIconBadge(tintColor = badgeTint, size = 34.dp, cornerRadius = 10.dp) {
+                                    FileNodeGlyph(
+                                        type = node.type,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                                if (isSelectionMode) {
+                                    SelectionCircleIndicator(
+                                        isSelected = isSelected,
+                                        selectedFill = LeafGreenDarkColors.AccentBlue,
+                                        selectedCheckColor = Color.White,
+                                        unselectedFill = FileSelectionUncheckedDot,
+                                        modifier = Modifier.size(19.dp),
+                                    )
+                                } else {
+                                    ChevronRightSmallIcon(
                                         color = LeafGreenDarkColors.TextMuted,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 11.sp,
+                                        modifier = Modifier.size(13.dp),
+                                    )
+                                }
+                            }
+
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = node.name,
+                                    style = TextStyle(
+                                        color = LeafGreenDarkColors.TextPrimary,
+                                        fontFamily = LeafGreenDarkColors.UiFontFamily,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium,
                                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                                     ),
                                     maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
-                                Text(
-                                    text = node.displaySize,
-                                    style = TextStyle(
-                                        color = LeafGreenDarkColors.TextMuted,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 11.sp,
-                                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                                    ),
-                                    maxLines = 1,
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    Text(
+                                        text = node.displayTime,
+                                        style = TextStyle(
+                                            color = LeafGreenDarkColors.TextMuted,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 11.sp,
+                                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                        ),
+                                        maxLines = 1,
+                                    )
+                                    Text(
+                                        text = "|",
+                                        style = TextStyle(
+                                            color = LeafGreenDarkColors.SurfaceBorder,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 10.5.sp,
+                                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                        ),
+                                        maxLines = 1,
+                                    )
+                                    Text(
+                                        text = node.displaySize,
+                                        style = TextStyle(
+                                            color = LeafGreenDarkColors.TextMuted,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 11.sp,
+                                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                         }
                     }

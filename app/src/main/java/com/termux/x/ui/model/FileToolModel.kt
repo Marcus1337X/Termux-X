@@ -327,7 +327,11 @@ object RealFileStorage {
     }
 
     fun toRealAbsolutePath(context: Context, homeSegments: List<String>, nodeName: String? = null): String =
-        resolveFile(context, homeSegments, nodeName).absolutePath
+        runCatching { resolveFile(context, homeSegments, nodeName).absolutePath }.getOrElse {
+            val all = if (nodeName != null) homeSegments + nodeName else homeSegments
+            val base = homeDir(context).absolutePath
+            if (all.isEmpty()) base else "$base/${all.joinToString("/")}"
+        }
 
     fun ensureInitializedAndScan(context: Context): List<FileNode> {
         val home = homeDir(context)
