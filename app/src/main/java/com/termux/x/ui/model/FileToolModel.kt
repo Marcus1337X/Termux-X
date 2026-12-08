@@ -5,8 +5,6 @@ import android.os.Build
 import android.system.Os
 import android.system.OsConstants
 import androidx.compose.runtime.Immutable
-import com.termux.x.BuildConfig
-import com.termux.x.backend.SharedTermuxEnvironment
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.File
@@ -426,7 +424,7 @@ object RealFileStorage {
     """.trimIndent()
 
     fun homeDir(context: Context): File =
-        if (BuildConfig.COEXIST_BUILD) SharedTermuxEnvironment.home else File(context.filesDir, HOME_DIR_NAME)
+        File(context.filesDir, HOME_DIR_NAME)
 
     fun projectStorageDir(context: Context): File =
         File(homeDir(context), FileToolMockData.PROJECT_STORAGE_DIR_NAME)
@@ -469,10 +467,7 @@ object RealFileStorage {
                 }
             }
         }
-        if (!BuildConfig.COEXIST_BUILD) {
-            localHome.mkdirs()
-            projectStorageDir(context).mkdirs()
-        }
+        projectStorageDir(context).mkdirs()
     }
 
     fun scanHomeTree(context: Context): List<FileNode> =

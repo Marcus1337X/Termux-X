@@ -7,7 +7,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.res.ResourcesCompat
-import com.termux.x.R
+import com.termux.R
 import java.io.File
 import kotlin.math.ceil
 import kotlin.math.max

@@ -69,7 +69,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.termux.x.backend.LiveTerminalSurface
-import com.termux.x.backend.SharedTerminalService
+import com.termux.x.backend.TerminalSessions
 import com.termux.x.ui.components.BottomNavTab
 import com.termux.x.ui.components.CreateFileEntryModal
 import com.termux.x.ui.components.CreateNoteSheet
@@ -267,7 +267,7 @@ private fun ImeHideGuard(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun TerminalScreen(backend: SharedTerminalService? = null) {
+internal fun TerminalScreen(backend: TerminalSessions? = null) {
     val liveState = backend?.state?.collectAsState()?.value
     if (backend != null && liveState?.sessions.isNullOrEmpty()) {
         TerminalStartStatus(liveState?.error ?: "没有运行中的终端会话", backend::createSession)

@@ -8,7 +8,8 @@ import android.view.View
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import androidx.compose.ui.graphics.toArgb
-import com.termux.shared.terminal.TermuxTerminalViewClientBase
+import android.view.ViewGroup
+import com.termux.view.TerminalViewClient
 import com.termux.terminal.KeyHandler
 import com.termux.terminal.TerminalColors
 import com.termux.terminal.TerminalEmulator
@@ -25,11 +26,11 @@ import java.util.Properties
 
 internal class LiveTerminalSurface(
     context: Context,
-    private val service: SharedTerminalService,
+    private val service: TerminalSessions,
     initialTextSizePx: Int? = null,
     initialColorPreset: TerminalColorPreset = TerminalColorPreset.DEFAULT,
 ) : FrameLayout(context) {
-    private val terminal = TerminalView(context, null)
+    private val terminal = service.activity.terminalView
     private var terminalTypeface = TerminalFontResolver.resolve(context)
     private val minTextSizePx = TermuxGridDefaults.MIN_TEXT_SIZE_PX
     private val maxTextSizePx = computeMaxTermuxTextSizePx(resources.displayMetrics.density)
@@ -51,69 +52,25 @@ internal class LiveTerminalSurface(
     init {
         terminal.isFocusable = true
         terminal.isFocusableInTouchMode = true
-        terminal.setTerminalViewClient(object : TermuxTerminalViewClientBase() {
-            override fun isTerminalViewSelected() = terminal.hasFocus()
-            override fun shouldEnforceCharBasedInput() = true
-            override fun onSingleTapUp(e: MotionEvent) = showKeyboard()
-            override fun onScale(scale: Float): Float {
-                if (scale < 0.9f || scale > 1.1f) {
-                    val delta = if (scale > 1.0f) 1 else -1
-                    val nextSize = (terminalTextSize + delta).coerceIn(minTextSizePx, maxTextSizePx)
-                    if (nextSize != terminalTextSize) {
-                        terminalTextSize = nextSize
-                        terminal.setTextSize(nextSize)
-                        onUserTextSizeChanged?.invoke(nextSize)
-                        dispatchMetrics()
-                    }
-                    return 1.0f
-                }
-                return scale
-            }
-            override fun readControlKey() = "CTRL" in modifiers
-            override fun readAltKey() = "ALT" in modifiers
-            override fun readShiftKey() = "SHIFT" in modifiers
-            override fun readFnKey() = "FN" in modifiers
-
-            override fun onKeyDown(keyCode: Int, e: KeyEvent, session: TerminalSession): Boolean {
-                if (!e.isSystem && !KeyEvent.isModifierKey(keyCode)) {
-                    val enter = keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
-                    service.markInput(sessionId, enter)
-                }
-                return false
-            }
-
-            override fun onKeyUp(keyCode: Int, e: KeyEvent): Boolean {
-                if (!KeyEvent.isModifierKey(keyCode)) consumeModifiers()
-                return false
-            }
-
+        (terminal.parent as? ViewGroup)?.removeView(terminal)
+        val original = service.activity.termuxTerminalViewClient
+        terminal.setTerminalViewClient(object : TerminalViewClient by original {
+            override fun readControlKey() = "CTRL" in modifiers || original.readControlKey()
+            override fun readAltKey() = "ALT" in modifiers || original.readAltKey()
+            override fun readShiftKey() = "SHIFT" in modifiers || original.readShiftKey()
+            override fun readFnKey() = "FN" in modifiers || original.readFnKey()
             override fun onCodePoint(codePoint: Int, ctrlDown: Boolean, session: TerminalSession): Boolean {
-                val boundary = codePoint == '\n'.code || codePoint == '\r'.code ||
-                    (ctrlDown && Character.toLowerCase(codePoint) in 'c'.code..'d'.code)
-                service.markInput(sessionId, boundary)
-                if (readShiftKey() && Character.isLowerCase(codePoint)) {
-                    terminal.inputCodePoint(Character.toUpperCase(codePoint), ctrlDown, readAltKey())
-                    return true
-                }
-                if (readFnKey() && FN_KEYS[codePoint]?.let { terminal.handleKeyCode(it, 0) } == true) {
+                if ("FN" in modifiers && FN_KEYS[codePoint]?.let { terminal.handleKeyCode(it, 0) } == true) {
                     consumeModifiers()
                     return true
                 }
-                // TerminalView has already read Ctrl and Alt for this character.
+                val handled = original.onCodePoint(codePoint, ctrlDown, session)
                 consumeModifiers()
-                return false
-            }
-
-            override fun onEmulatorSet() {
-                applyTerminalColorScheme()
-                terminal.mEmulator?.mColors?.reset()
-                updateCursorBlink()
-                dispatchMetrics()
+                return handled
             }
         })
         terminal.setTextSize(terminalTextSize)
         terminal.setTypeface(terminalTypeface)
-        terminal.setTerminalCursorBlinkerRate(500)
         terminal.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
             if ((right - left) != (oldRight - oldLeft) || (bottom - top) != (oldBottom - oldTop)) {
                 dispatchMetrics()
@@ -182,7 +139,6 @@ internal class LiveTerminalSurface(
                 terminal.invalidate()
             }
             else -> {
-                service.markInput(sessionId, key == "ENTER")
                 val keyCode = KEY_CODES[key]
                 if (keyCode != null) {
                     var keyMod = 0
@@ -192,7 +148,7 @@ internal class LiveTerminalSurface(
                     terminal.handleKeyCode(keyCode, keyMod)
                 } else {
                     val character = if ("SHIFT" in modifiers) key.uppercase() else key
-                    character.codePoints().forEach { terminal.inputCodePoint(it, false, false) }
+                    character.codePoints().forEach { terminal.inputCodePoint(android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, it, false, false) }
                 }
             }
         }
@@ -201,7 +157,6 @@ internal class LiveTerminalSurface(
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        service.attach(this)
         updateCursorBlink()
     }
 
@@ -211,7 +166,6 @@ internal class LiveTerminalSurface(
     }
 
     override fun onDetachedFromWindow() {
-        service.detach(this)
         terminal.setTerminalCursorBlinkerState(false, true)
         blinkingEmulator = null
         super.onDetachedFromWindow()

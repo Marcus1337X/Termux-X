@@ -19,10 +19,13 @@ dependencyResolutionManagement {
         mavenCentral()
         exclusiveContent {
             forRepository { maven("https://jitpack.io") }
-            filter { includeGroup("com.termux.termux-app") }
+            filter { includeGroup("com.termux") }
         }
     }
 }
 
 rootProject.name = "Termux-X"
-include(":app")
+for (module in listOf("app", "terminal-view", "terminal-emulator", "termux-shared")) {
+    include(":$module")
+    project(":$module").projectDir = file("upstream/termux-app/$module")
+}

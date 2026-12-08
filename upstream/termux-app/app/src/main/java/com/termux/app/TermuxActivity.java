@@ -855,7 +855,16 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     }
 
 
+    private com.termux.x.TermuxXContent termuxXContent;
+
+    public void refreshTermuxX() {
+        if (getCurrentSession() == null || isFinishing() || isDestroyed()) return;
+        if (termuxXContent == null) termuxXContent = new com.termux.x.TermuxXContent(this);
+        termuxXContent.refresh();
+    }
+
     public void termuxSessionListNotifyUpdated() {
+        refreshTermuxX();
         mTermuxSessionListViewController.notifyDataSetChanged();
     }
 

@@ -302,6 +302,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         // be stale, like current session not selected or scrolled to.
         checkAndScrollToSession(session);
         updateBackgroundColor();
+        mActivity.refreshTermuxX();
     }
 
     void notifyOfSessionChange() {
@@ -350,7 +351,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         }, -1, null, -1, null, null);
     }
 
-    private void renameSession(TerminalSession sessionToRename, String text) {
+    public void renameSession(TerminalSession sessionToRename, String text) {
         if (sessionToRename == null) return;
         sessionToRename.mSessionName = text;
         TermuxService service = mActivity.getTermuxService();
@@ -359,6 +360,15 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             if (termuxSession != null)
                 termuxSession.getExecutionCommand().shellName = text;
         }
+    }
+
+    public boolean addSessionInDirectory(String directory) {
+        TermuxService service = mActivity.getTermuxService();
+        if (service == null || service.getTermuxSessionsSize() >= MAX_SESSIONS) return false;
+        TermuxSession session = service.createTermuxSession(null, null, null, directory, false, null);
+        if (session == null) return false;
+        setCurrentSession(session.getTerminalSession());
+        return true;
     }
 
     public void addNewSession(boolean isFailSafe, String sessionName) {
