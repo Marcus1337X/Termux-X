@@ -21,12 +21,30 @@ for attempt in {1..35}; do
 done
 adb shell run-as com.termux test -x files/usr/bin/login
 adb shell cat /sdcard/termux-ui.xml | grep -q '终端'
-adb shell input tap 200 240
-adb shell input text 'touch%s~/termux-x-shell-test'
+adb shell cat /sdcard/termux-ui.xml > "$RUNNER_TEMP/termux-ui.xml"
+coords=$(python3 - "$RUNNER_TEMP/termux-ui.xml" <<'PYCODE'
+import re, sys
+from xml.etree import ElementTree
+nodes = ElementTree.parse(sys.argv[1]).iter("node")
+terminal = next(n for n in nodes if n.get("resource-id") == "com.termux:id/terminal_view" or n.get("class") == "com.termux.view.TerminalView")
+x, y, right, bottom = map(int, re.findall(r"\d+", terminal.get("bounds")))
+print((x + right) // 2, (y + bottom) // 2)
+PYCODE
+)
+read -r x y <<< "$coords"
+adb shell input tap "$x" "$y"
+sleep 1
+adb shell dumpsys input_method | grep -m1 mServedView || true
+# Send physical key events separately: shell metacharacters and IME escaping cannot alter the command.
+adb shell input keyevent KEYCODE_T KEYCODE_O KEYCODE_U KEYCODE_C KEYCODE_H KEYCODE_SPACE KEYCODE_A KEYCODE_L KEYCODE_I KEYCODE_V KEYCODE_E
 adb shell input keyevent KEYCODE_ENTER
 for attempt in {1..10}; do
-    if adb shell run-as com.termux test -f files/home/termux-x-shell-test; then exit 0; fi
+    if adb shell run-as com.termux test -f files/home/alive; then exit 0; fi
     sleep 1
 done
-adb logcat -d -b crash
+adb shell run-as com.termux ls -la files/home
+adb shell ps -A | grep -E 'com.termux|bash|login' || true
+adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' || true
+adb shell uiautomator dump /sdcard/termux-ui.xml >/dev/null || true
+diagnose
 exit 1
