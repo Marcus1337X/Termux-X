@@ -28,17 +28,20 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -2114,40 +2117,81 @@ fun MoveNotesGroupSheet(
     onSelectTargetGroup: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val defaultInteraction = remember { MutableInteractionSource() }
+    val groupsScrollState = rememberScrollState()
+
     AdaptiveBottomSheet(onDismiss = onDismiss) { requestDismiss ->
         SheetTitleHeader(title = "移动到分组", trailingText = "已选 $selectedCount 项")
         Spacer(modifier = Modifier.height(12.dp))
 
-        val options = remember(groups) {
-            listOf(NoteGroup(NoteGroup.UNGROUPED_ID, "未分组（根目录）", deletable = false)) + groups
+        // 始终置顶：全部（默认分组），使用橙色边框标注
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(46.dp)
+                .clip(UnifiedSheetTokens.CardShape)
+                .background(LeafGreenDarkColors.SurfaceTopHighlight.copy(alpha = 0.72f))
+                .border(1.dp, LeafGreenDarkColors.AccentAmber.copy(alpha = 0.85f), UnifiedSheetTokens.CardShape)
+                .clickable(defaultInteraction, null) { onSelectTargetGroup(NoteGroup.UNGROUPED_ID) }
+                .padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FileFolderIcon(LeafGreenDarkColors.AccentAmber, Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(
+                text = "全部（默认分组）",
+                modifier = Modifier.weight(1f),
+                style = TextStyle(
+                    color = LeafGreenDarkColors.TextPrimary,
+                    fontFamily = LeafGreenDarkColors.UiFontFamily,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            ChevronRightSmallIcon(LeafGreenDarkColors.AccentAmber, Modifier.size(14.dp))
         }
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (group in options) {
-                val interaction = remember { MutableInteractionSource() }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(46.dp)
-                        .clip(UnifiedSheetTokens.CardShape)
-                        .background(UnifiedSheetTokens.InnerCardBg)
-                        .border(1.dp, UnifiedSheetTokens.SubtleBorder, UnifiedSheetTokens.CardShape)
-                        .clickable(interaction, null) { onSelectTargetGroup(group.id) }
-                        .padding(horizontal = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    FileFolderIcon(LeafGreenDarkColors.AccentAmber, Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text(
-                        text = group.name,
-                        modifier = Modifier.weight(1f),
-                        style = TextStyle(
-                            color = LeafGreenDarkColors.TextPrimary,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 14.sp,
-                            platformStyle = PlatformTextStyle(includeFontPadding = false),
-                        ),
-                    )
-                    ChevronRightSmallIcon(LeafGreenDarkColors.TextSecondary, Modifier.size(14.dp))
+
+        if (groups.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 260.dp)
+                    .verticalScroll(groupsScrollState),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                for (group in groups) {
+                    val interaction = remember(group.id) { MutableInteractionSource() }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(46.dp)
+                            .clip(UnifiedSheetTokens.CardShape)
+                            .background(UnifiedSheetTokens.InnerCardBg)
+                            .border(1.dp, UnifiedSheetTokens.SubtleBorder, UnifiedSheetTokens.CardShape)
+                            .clickable(interaction, null) { onSelectTargetGroup(group.id) }
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        FileFolderIcon(LeafGreenDarkColors.AccentAmber, Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = group.name,
+                            modifier = Modifier.weight(1f),
+                            style = TextStyle(
+                                color = LeafGreenDarkColors.TextPrimary,
+                                fontFamily = LeafGreenDarkColors.UiFontFamily,
+                                fontSize = 14.sp,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        ChevronRightSmallIcon(LeafGreenDarkColors.TextSecondary, Modifier.size(14.dp))
+                    }
                 }
             }
         }

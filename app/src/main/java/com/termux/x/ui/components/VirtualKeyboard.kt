@@ -120,6 +120,7 @@ fun MechanicalKeyCap(
 
     val effectiveFontSize = remember(label, fontSize) {
         when {
+            label.length >= 8 && fontSize.value >= 12f -> 8.sp
             label.length >= 6 && fontSize.value >= 12f -> 9.5.sp
             label.length == 5 && fontSize.value >= 12f -> 10.5.sp
             else -> fontSize

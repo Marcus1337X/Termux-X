@@ -3,8 +3,10 @@ package com.termux.x.ui
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.graphics.Typeface
 import android.util.LruCache
 import android.view.WindowManager
+import androidx.core.content.res.ResourcesCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -64,6 +66,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.termux.x.R
 import com.termux.x.backend.LiveTerminalSurface
 import com.termux.x.backend.SharedTerminalService
 import com.termux.x.ui.components.BottomNavTab
@@ -77,7 +80,7 @@ import com.termux.x.ui.components.FileExtractDialog
 import com.termux.x.ui.components.FilePropertiesSheet
 import com.termux.x.ui.components.FileRenameDialog
 import com.termux.x.ui.components.FileToolScreen
-import com.termux.x.ui.components.KeyboardSettingsOverlay
+import com.termux.x.ui.components.TerminalSettingsOverlay
 import com.termux.x.ui.components.MoveNotesGroupSheet
 import com.termux.x.ui.components.NotesGroupManagerSheet
 import com.termux.x.ui.components.NotesToolScreen
@@ -104,6 +107,7 @@ import com.termux.x.ui.model.NoteItem
 import com.termux.x.ui.model.NotesSession
 import androidx.compose.runtime.produceState
 import com.termux.x.ui.model.RealFileStorage
+import com.termux.x.ui.model.TerminalDisplayPrefs
 import com.termux.x.ui.model.TerminalLine
 import com.termux.x.ui.model.TerminalMockData
 import com.termux.x.ui.model.TerminalSessionState
@@ -111,6 +115,8 @@ import com.termux.x.ui.model.TermuxGridDefaults
 import com.termux.x.ui.model.ToolsSubTool
 import com.termux.x.ui.model.VirtualKeyboardConfig
 import com.termux.x.ui.model.VirtualKeyboardPrefs
+import com.termux.x.ui.model.computeDefaultTermuxTextSizePx
+import com.termux.x.ui.model.computeTerminalWidthSteps
 import com.termux.x.ui.model.computeTermuxGridMetrics
 import com.termux.x.ui.theme.LeafGreenDarkColors
 import com.termux.x.ui.theme.TermuxXTheme
@@ -434,8 +440,13 @@ internal fun TerminalScreen(backend: SharedTerminalService? = null) {
     var keyboardConfig by remember(context) {
         mutableStateOf(VirtualKeyboardPrefs.load(context))
     }
+    var savedTerminalTextSizePx by remember(context) {
+        mutableStateOf(TerminalDisplayPrefs.loadTextSizePx(context))
+    }
+    var liveTerminalCols by remember { mutableIntStateOf(0) }
+    var liveTerminalRows by remember { mutableIntStateOf(0) }
     var activeModifiers by remember { mutableStateOf(emptySet<String>()) }
-    var showKeyboardSettings by remember { mutableStateOf(false) }
+    var showTerminalSettings by remember { mutableStateOf(false) }
     var showSessionManager by remember { mutableStateOf(false) }
     val initialAutoFocusDoneRef = remember { booleanArrayOf(false) }
 
@@ -507,11 +518,29 @@ internal fun TerminalScreen(backend: SharedTerminalService? = null) {
         (viewportWidthPx - (textHorizontalMargin * 2).toPx()).coerceAtLeast(160f)
     }
 
-    // 严格遵循 Termux 默认宽度度量（12dp 偶数像素字号 + 3dp 水平边距 -> 自然计算默认列宽）
-    val metrics = remember(contentWidthPx, density.density) {
+    val terminalTypeface = remember(context) {
+        ResourcesCompat.getFont(context, R.font.roboto_mono) ?: Typeface.MONOSPACE
+    }
+    val defaultTermuxTextSizePx = remember(density.density) {
+        computeDefaultTermuxTextSizePx(density.density)
+    }
+    val effectiveTerminalTextSizePx = savedTerminalTextSizePx ?: defaultTermuxTextSizePx
+
+    val terminalWidthSteps = remember(contentWidthPx, density.density, terminalTypeface) {
+        computeTerminalWidthSteps(
+            viewWidthPx = contentWidthPx,
+            density = density.density,
+            typeface = terminalTypeface,
+        )
+    }
+
+    // 严格遵循 Termux 宽度度量（默认 12dp 偶数像素字号 + 3dp 水平边距，或使用用户自定义列宽字号）
+    val metrics = remember(contentWidthPx, density.density, savedTerminalTextSizePx, terminalTypeface) {
         computeTermuxGridMetrics(
             viewWidthPx = contentWidthPx,
             density = density.density,
+            overrideTextSizePx = savedTerminalTextSizePx,
+            typeface = terminalTypeface,
         )
     }
 
@@ -606,8 +635,41 @@ internal fun TerminalScreen(backend: SharedTerminalService? = null) {
         }
     }
 
+    val isImeVisible = WindowInsets.isImeVisible
+
     val handleVirtualKeyPress: (String) -> Unit = { key ->
-        if (backend != null && key !in VirtualKeyboardConfig.MODIFIER_KEYS) {
+        if (key == "KEYBOARD") {
+            if (activeModifiers.isNotEmpty()) {
+                activeModifiers = emptySet()
+            }
+            if (isImeVisible) {
+                focusManager.clearFocus(force = true)
+                keyboardController?.hide()
+                setImeLockedHidden()
+                liveSurface?.hideKeyboard()
+            } else {
+                setImeAllowShow()
+                if (backend != null) {
+                    liveSurface?.showKeyboard()
+                } else {
+                    focusTrigger++
+                    keyboardController?.show()
+                }
+            }
+        } else if (key == "DRAWER") {
+            if (activeModifiers.isNotEmpty()) {
+                activeModifiers = emptySet()
+            }
+            if (showSessionManager) {
+                showSessionManager = false
+            } else {
+                focusManager.clearFocus(force = true)
+                keyboardController?.hide()
+                setImeLockedHidden()
+                liveSurface?.hideKeyboard()
+                showSessionManager = true
+            }
+        } else if (backend != null && key !in VirtualKeyboardConfig.MODIFIER_KEYS) {
             liveSurface?.sendVirtualKey(key)
             activeModifiers = emptySet()
         } else if (key in VirtualKeyboardConfig.MODIFIER_KEYS) {
@@ -649,7 +711,6 @@ internal fun TerminalScreen(backend: SharedTerminalService? = null) {
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val imeInsets = WindowInsets.ime
     val navInsets = WindowInsets.navigationBars
-    val isImeVisible = WindowInsets.isImeVisible
     val isEditorOpen = activeEditorTarget != null
 
     var virtualKeyboardHeightPx by remember { mutableIntStateOf(0) }
@@ -725,11 +786,11 @@ internal fun TerminalScreen(backend: SharedTerminalService? = null) {
                         setImeLockedHidden()
                     }
                 },
-                onKeyboardSettingsClick = {
+                onTerminalSettingsClick = {
                     focusManager.clearFocus(force = true)
                     keyboardController?.hide()
                     setImeLockedHidden()
-                    showKeyboardSettings = true
+                    showTerminalSettings = true
                 },
                 onSelectFileSection = { section ->
                     if (fileToolSection != section) {
@@ -793,11 +854,24 @@ internal fun TerminalScreen(backend: SharedTerminalService? = null) {
                         start = 3.dp,
                         end = 3.dp,
                     ),
-                    factory = { LiveTerminalSurface(it, backend).also { surface -> liveSurface = surface } },
+                    factory = {
+                        LiveTerminalSurface(it, backend, effectiveTerminalTextSizePx).also { surface ->
+                            liveSurface = surface
+                        }
+                    },
                     update = { surface ->
                         surface.modifiers = activeModifiers
                         surface.onModifiersConsumed = { activeModifiers = emptySet() }
                         surface.onRequestIme = setImeAllowShow
+                        surface.onTerminalMetricsChanged = { cols, rows, _ ->
+                            liveTerminalCols = cols
+                            liveTerminalRows = rows
+                        }
+                        surface.onUserTextSizeChanged = { px ->
+                            savedTerminalTextSizePx = px
+                            TerminalDisplayPrefs.saveTextSizePx(context, px)
+                        }
+                        surface.setTerminalTextSizePx(effectiveTerminalTextSizePx)
                         surface.bind(activeSession.id)
                         surface.setSurfaceActive(isTerminalVisible)
                     },
@@ -1135,18 +1209,33 @@ internal fun TerminalScreen(backend: SharedTerminalService? = null) {
             }
         }
 
-        // 顶层：主窗口内半屏「键盘设置」弹窗
-        if (showKeyboardSettings) {
-            KeyboardSettingsOverlay(
+        // 顶层：主窗口内半屏「终端设置」弹窗（顶部按钮排切换「终端 / 键盘」）
+        if (showTerminalSettings) {
+            val displayCols = liveTerminalCols.takeIf { it > 0 } ?: metrics.columns
+            val displayRows = liveTerminalRows.takeIf { it > 0 }
+                ?: metrics.computeRows(viewportHeightRef[0].toFloat())
+            TerminalSettingsOverlay(
                 currentConfig = keyboardConfig,
-                onDismiss = { showKeyboardSettings = false },
-                onSave = { updatedConfig ->
+                liveCols = displayCols,
+                liveRows = displayRows,
+                currentTextSizePx = effectiveTerminalTextSizePx,
+                isUsingDefaultWidth = savedTerminalTextSizePx == null,
+                widthSteps = terminalWidthSteps,
+                onPreviewTextSizePx = { px ->
+                    savedTerminalTextSizePx = px
+                },
+                onCommitTextSizePx = { px ->
+                    savedTerminalTextSizePx = px
+                    TerminalDisplayPrefs.saveTextSizePx(context, px)
+                },
+                onDismiss = { showTerminalSettings = false },
+                onSaveKeyboard = { updatedConfig ->
                     keyboardConfig = updatedConfig
                     if (!updatedConfig.layoutMode.isVisible) {
                         activeModifiers = emptySet()
                     }
                     VirtualKeyboardPrefs.save(context, updatedConfig)
-                    showKeyboardSettings = false
+                    showTerminalSettings = false
                 },
             )
         }

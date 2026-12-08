@@ -57,7 +57,7 @@ enum class KeyCategory(val title: String, val keys: List<String>) {
     Action(
         title = "操作",
         keys = listOf(
-            "PASTE", "SCROLL",
+            "PASTE", "SCROLL", "KEYBOARD", "DRAWER",
         ),
     ),
 }

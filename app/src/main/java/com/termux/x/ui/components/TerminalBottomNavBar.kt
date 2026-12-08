@@ -54,10 +54,7 @@ import androidx.compose.ui.unit.sp
 import com.termux.x.ui.model.FileToolSection
 import com.termux.x.ui.model.ToolsSubTool
 import com.termux.x.ui.theme.LeafGreenDarkColors
-import kotlin.math.PI
-import kotlin.math.cos
 import kotlin.math.max
-import kotlin.math.sin
 import kotlin.math.sqrt
 
 enum class BottomNavTab {
@@ -161,7 +158,7 @@ fun TerminalBottomNavBar(
     noteGroupLabel: String,
     onSessionClick: () -> Unit,
     onSelectTab: (BottomNavTab) -> Unit,
-    onKeyboardSettingsClick: () -> Unit,
+    onTerminalSettingsClick: () -> Unit,
     onSelectFileSection: (FileToolSection) -> Unit,
     onNoteGroupClick: () -> Unit,
     onNoteSortClick: () -> Unit,
@@ -237,9 +234,9 @@ fun TerminalBottomNavBar(
         Spacer(modifier = Modifier.width(6.dp))
 
         if (selectedTab == BottomNavTab.Terminal) {
-            // 终端页右侧：键盘设置胶囊
-            KeyboardSettingsCapsule(
-                onClick = onKeyboardSettingsClick,
+            // 终端页右侧：终端设置胶囊
+            TerminalSettingsCapsule(
+                onClick = onTerminalSettingsClick,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight(),
@@ -487,13 +484,26 @@ private fun SessionCapsule(
 }
 
 @Composable
-private fun KeyboardSettingsCapsule(
+private fun TerminalSettingsCapsule(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val density = LocalDensity.current
     val interactionSource = remember { MutableInteractionSource() }
+    var textSlotWidthPx by remember { mutableIntStateOf(0) }
 
-    Box(
+    val preferredTextPx = with(density) { 13.dp.toPx() }
+    val minTextPx = with(density) { 9.dp.toPx() }
+    val labelFontSp = remember(textSlotWidthPx, preferredTextPx, minTextPx, density) {
+        val fitPx = computeFourCjkFitFontSizePx(
+            availableWidthPx = textSlotWidthPx.toFloat(),
+            preferredSizePx = preferredTextPx,
+            minSizePx = minTextPx,
+        )
+        with(density) { fitPx.toSp() }
+    }
+
+    Row(
         modifier = modifier
             .tactileSurface(
                 shape = CircleShape,
@@ -505,14 +515,50 @@ private fun KeyboardSettingsCapsule(
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = onClick,
-            ),
-        contentAlignment = Alignment.Center,
+            )
+            .padding(3.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        KeyboardSettingsIcon(
-            color = LeafGreenDarkColors.TextPrimary.copy(alpha = 0.90f),
-            cutoutBg = LeafGreenDarkColors.SurfaceContainer,
-            modifier = Modifier.size(width = 26.dp, height = 20.dp),
-        )
+        Box(
+            modifier = Modifier
+                .fillMaxHeight()
+                .width(36.dp)
+                .clip(CircleShape)
+                .background(LeafGreenDarkColors.AccentBlue.copy(alpha = 0.18f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            EditorGearIcon(
+                color = LeafGreenDarkColors.AccentBlue,
+                modifier = Modifier.size(17.dp),
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .padding(start = 4.dp, end = 8.dp)
+                .onSizeChanged { size ->
+                    if (size.width > 0 && size.width != textSlotWidthPx) {
+                        textSlotWidthPx = size.width
+                    }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "终端设置",
+                style = TextStyle(
+                    color = LeafGreenDarkColors.TextPrimary,
+                    fontFamily = LeafGreenDarkColors.UiFontFamily,
+                    fontSize = labelFontSp,
+                    fontWeight = FontWeight.Medium,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
@@ -664,88 +710,6 @@ private fun ToolsGridIcon(
         drawRoundRect(color = color, topLeft = Offset(second, start), size = cellSize, cornerRadius = radius, style = stroke)
         drawRoundRect(color = color, topLeft = Offset(start, second), size = cellSize, cornerRadius = radius, style = stroke)
         drawRoundRect(color = color, topLeft = Offset(second, second), size = cellSize, cornerRadius = radius, style = stroke)
-    }
-}
-
-/**
- * 带右下角齿轮的键盘设置图标（复刻 IMG_20261205_181208.jpg 右侧胶囊图标）。
- */
-@Composable
-private fun KeyboardSettingsIcon(
-    color: Color,
-    cutoutBg: Color,
-    modifier: Modifier = Modifier,
-) {
-    Canvas(modifier = modifier) {
-        val strokePx = 1.5.dp.toPx()
-        val kbWidth = size.width * 0.84f
-        val kbHeight = size.height * 0.72f
-        val kbLeft = size.width * 0.04f
-        val kbTop = size.height * 0.08f
-        val kbCorner = CornerRadius(2.5.dp.toPx())
-
-        drawRoundRect(
-            color = color,
-            topLeft = Offset(kbLeft, kbTop),
-            size = Size(kbWidth, kbHeight),
-            cornerRadius = kbCorner,
-            style = Stroke(width = strokePx),
-        )
-
-        val dotRadius = 1.05.dp.toPx()
-        val row1Y = kbTop + kbHeight * 0.34f
-        val row2Y = kbTop + kbHeight * 0.66f
-        for (i in 0..3) {
-            val cx = kbLeft + kbWidth * (0.20f + i * 0.20f)
-            drawCircle(color = color, radius = dotRadius, center = Offset(cx, row1Y))
-        }
-        drawCircle(color = color, radius = dotRadius, center = Offset(kbLeft + kbWidth * 0.20f, row2Y))
-        drawLine(
-            color = color,
-            start = Offset(kbLeft + kbWidth * 0.36f, row2Y),
-            end = Offset(kbLeft + kbWidth * 0.64f, row2Y),
-            strokeWidth = strokePx,
-            cap = StrokeCap.Round,
-        )
-
-        val gearCenter = Offset(size.width * 0.77f, size.height * 0.69f)
-        val gearOuterR = size.height * 0.27f
-        val gearInnerR = gearOuterR * 0.44f
-        drawCircle(
-            color = cutoutBg,
-            radius = gearOuterR + 1.6.dp.toPx(),
-            center = gearCenter,
-        )
-
-        drawCircle(
-            color = color,
-            radius = gearOuterR * 0.76f,
-            center = gearCenter,
-            style = Stroke(width = strokePx * 0.9f),
-        )
-        drawCircle(
-            color = color,
-            radius = gearInnerR * 0.55f,
-            center = gearCenter,
-        )
-        for (i in 0 until 6) {
-            val angle = (i * 60.0) * PI / 180.0
-            val cosA = cos(angle).toFloat()
-            val sinA = sin(angle).toFloat()
-            drawLine(
-                color = color,
-                start = Offset(
-                    gearCenter.x + cosA * (gearOuterR * 0.68f),
-                    gearCenter.y + sinA * (gearOuterR * 0.68f),
-                ),
-                end = Offset(
-                    gearCenter.x + cosA * (gearOuterR * 1.05f),
-                    gearCenter.y + sinA * (gearOuterR * 1.05f),
-                ),
-                strokeWidth = strokePx * 0.95f,
-                cap = StrokeCap.Round,
-            )
-        }
     }
 }
 

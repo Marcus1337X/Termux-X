@@ -16,23 +16,33 @@ import com.termux.terminal.TerminalEmulator
 import com.termux.terminal.TerminalSession
 import com.termux.view.TerminalView
 import com.termux.x.R
+import com.termux.x.ui.model.TermuxGridDefaults
+import com.termux.x.ui.model.computeDefaultTermuxTextSizePx
+import com.termux.x.ui.model.computeMaxTermuxTextSizePx
 import com.termux.x.ui.theme.LeafGreenDarkColors
 
 internal class LiveTerminalSurface(
     context: Context,
     private val service: SharedTerminalService,
+    initialTextSizePx: Int? = null,
 ) : FrameLayout(context) {
     private val terminal = TerminalView(context, null)
     private val terminalTypeface = ResourcesCompat.getFont(context, R.font.roboto_mono) ?: Typeface.MONOSPACE
-    private val minTextSizePx = (9f * resources.displayMetrics.scaledDensity).toInt().coerceAtLeast(1)
-    private val maxTextSizePx = (24f * resources.displayMetrics.scaledDensity).toInt().coerceAtLeast(minTextSizePx)
-    private var terminalTextSize = (12f * resources.displayMetrics.scaledDensity).toInt().coerceIn(minTextSizePx, maxTextSizePx)
+    private val minTextSizePx = TermuxGridDefaults.MIN_TEXT_SIZE_PX
+    private val maxTextSizePx = computeMaxTermuxTextSizePx(resources.displayMetrics.density)
+    private var terminalTextSize = (initialTextSizePx ?: computeDefaultTermuxTextSizePx(resources.displayMetrics.density))
+        .coerceIn(minTextSizePx, maxTextSizePx)
     private var blinkingEmulator: TerminalEmulator? = null
     private var surfaceActive = true
     private var sessionId = 0L
+    private var lastReportedCols = 0
+    private var lastReportedRows = 0
+    private var lastReportedTextSizePx = 0
     var modifiers: Set<String> = emptySet()
     var onModifiersConsumed: () -> Unit = {}
     var onRequestIme: () -> Unit = {}
+    var onTerminalMetricsChanged: ((cols: Int, rows: Int, textSizePx: Int) -> Unit)? = null
+    var onUserTextSizeChanged: ((Int) -> Unit)? = null
 
     init {
         terminal.isFocusable = true
@@ -48,6 +58,8 @@ internal class LiveTerminalSurface(
                     if (nextSize != terminalTextSize) {
                         terminalTextSize = nextSize
                         terminal.setTextSize(nextSize)
+                        onUserTextSizeChanged?.invoke(nextSize)
+                        dispatchMetrics()
                     }
                     return 1.0f
                 }
@@ -98,12 +110,26 @@ internal class LiveTerminalSurface(
                     this[TextStyle.COLOR_INDEX_CURSOR] = LeafGreenDarkColors.InputCursor.toArgb()
                 }
                 updateCursorBlink()
+                dispatchMetrics()
             }
         })
         terminal.setTextSize(terminalTextSize)
         terminal.setTypeface(terminalTypeface)
         terminal.setTerminalCursorBlinkerRate(500)
+        terminal.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            if ((right - left) != (oldRight - oldLeft) || (bottom - top) != (oldBottom - oldTop)) {
+                dispatchMetrics()
+            }
+        }
         addView(terminal, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+    }
+
+    fun setTerminalTextSizePx(px: Int) {
+        val clamped = px.coerceIn(minTextSizePx, maxTextSizePx)
+        if (clamped == terminalTextSize) return
+        terminalTextSize = clamped
+        terminal.setTextSize(clamped)
+        dispatchMetrics()
     }
 
     fun bind(id: Long) {
@@ -111,6 +137,7 @@ internal class LiveTerminalSurface(
         if (sessionId == id && terminal.currentSession === session) return
         sessionId = id
         terminal.attachSession(session)
+        dispatchMetrics()
     }
 
     fun setSurfaceActive(active: Boolean) {
@@ -176,6 +203,20 @@ internal class LiveTerminalSurface(
         super.onDetachedFromWindow()
     }
 
+    private fun dispatchMetrics() {
+        val emulator = terminal.mEmulator ?: return
+        val cols = emulator.mColumns
+        val rows = emulator.mRows
+        if (cols <= 0 || rows <= 0) return
+        if (cols == lastReportedCols && rows == lastReportedRows && terminalTextSize == lastReportedTextSizePx) {
+            return
+        }
+        lastReportedCols = cols
+        lastReportedRows = rows
+        lastReportedTextSizePx = terminalTextSize
+        onTerminalMetricsChanged?.invoke(cols, rows, terminalTextSize)
+    }
+
     private fun updateCursorBlink() {
         val visibleEmulator = terminal.mEmulator?.takeIf {
             surfaceActive && isAttachedToWindow && windowVisibility == View.VISIBLE && it.isCursorEnabled
@@ -191,11 +232,17 @@ internal class LiveTerminalSurface(
         onModifiersConsumed()
     }
 
-    private fun showKeyboard() {
+    fun showKeyboard() {
         onRequestIme()
         terminal.requestFocus()
         context.getSystemService(InputMethodManager::class.java)
             ?.showSoftInput(terminal, InputMethodManager.SHOW_IMPLICIT)
+    }
+
+    fun hideKeyboard() {
+        terminal.clearFocus()
+        context.getSystemService(InputMethodManager::class.java)
+            ?.hideSoftInputFromWindow(terminal.windowToken, 0)
     }
 
     private companion object {
