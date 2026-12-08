@@ -3,10 +3,11 @@ package com.termux.x.ui
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
-import android.graphics.Typeface
 import android.util.LruCache
 import android.view.WindowManager
-import androidx.core.content.res.ResourcesCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -35,6 +36,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -66,7 +68,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import com.termux.x.R
 import com.termux.x.backend.LiveTerminalSurface
 import com.termux.x.backend.SharedTerminalService
 import com.termux.x.ui.components.BottomNavTab
@@ -108,6 +109,7 @@ import com.termux.x.ui.model.NotesSession
 import androidx.compose.runtime.produceState
 import com.termux.x.ui.model.RealFileStorage
 import com.termux.x.ui.model.TerminalDisplayPrefs
+import com.termux.x.ui.model.TerminalFontResolver
 import com.termux.x.ui.model.TerminalLine
 import com.termux.x.ui.model.TerminalMockData
 import com.termux.x.ui.model.TerminalSessionState
@@ -521,8 +523,24 @@ internal fun TerminalScreen(backend: SharedTerminalService? = null) {
         (viewportWidthPx - (textHorizontalMargin * 2).toPx()).coerceAtLeast(160f)
     }
 
-    val terminalTypeface = remember(context) {
-        ResourcesCompat.getFont(context, R.font.maple_mono_nf_cn_semibold) ?: Typeface.MONOSPACE
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var fontSignature by remember { mutableLongStateOf(TerminalFontResolver.currentSignature()) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val sig = TerminalFontResolver.currentSignature()
+                if (sig != fontSignature) fontSignature = sig
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(activeSession.id, showTerminalSettings) {
+        val sig = TerminalFontResolver.currentSignature()
+        if (sig != fontSignature) fontSignature = sig
+    }
+    val terminalTypeface = remember(context, fontSignature) {
+        TerminalFontResolver.resolve(context)
     }
     val defaultTermuxTextSizePx = remember(density.density) {
         computeDefaultTermuxTextSizePx(density.density)
@@ -880,6 +898,7 @@ internal fun TerminalScreen(backend: SharedTerminalService? = null) {
                             TerminalDisplayPrefs.saveTextSizePx(context, px)
                         }
                         surface.setTerminalTextSizePx(effectiveTerminalTextSizePx)
+                        surface.setTerminalTypeface(terminalTypeface)
                         surface.setColorPreset(terminalColorPreset)
                         surface.bind(activeSession.id)
                         surface.setSurfaceActive(isTerminalVisible)

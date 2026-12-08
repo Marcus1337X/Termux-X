@@ -118,11 +118,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.content.res.ResourcesCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.termux.x.R
 import com.termux.x.ui.components.AdaptiveBottomSheet
 import com.termux.x.ui.components.EditorGearIcon
 import com.termux.x.ui.components.FileActionToastPill
@@ -133,6 +131,7 @@ import com.termux.x.ui.components.UnifiedSheetTokens
 import com.termux.x.ui.components.recessedWell
 import com.termux.x.ui.components.tactileSurface
 import com.termux.x.ui.model.EditorPreferences
+import com.termux.x.ui.model.TerminalFontResolver
 import com.termux.x.ui.theme.LeafGreenDarkColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -563,11 +562,10 @@ fun CodeEditorOverlay(
         }
     }
 
-    // 使用 Maple Mono NF CN SemiBold（与终端共享同一 Typeface 缓存，避免重复解析 20MB 字体）
+    // 优先遵循原版 Termux ~/.termux/font.ttf，否则使用内置 Maple Mono NF CN SemiBold（打开时检测一次，打字零 IO）
     val context = LocalContext.current
     val gutterTypeface = remember(context) {
-        runCatching { ResourcesCompat.getFont(context, R.font.maple_mono_nf_cn_semibold) }.getOrNull()
-            ?: AndroidTypeface.MONOSPACE
+        TerminalFontResolver.resolve(context)
     }
     val editorFontFamily = remember(gutterTypeface) {
         FontFamily(gutterTypeface)

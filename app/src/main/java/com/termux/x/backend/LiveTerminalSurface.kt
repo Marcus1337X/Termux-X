@@ -8,7 +8,6 @@ import android.view.View
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import androidx.compose.ui.graphics.toArgb
-import androidx.core.content.res.ResourcesCompat
 import com.termux.shared.terminal.TermuxTerminalViewClientBase
 import com.termux.terminal.KeyHandler
 import com.termux.terminal.TerminalColors
@@ -16,8 +15,8 @@ import com.termux.terminal.TerminalEmulator
 import com.termux.terminal.TerminalSession
 import com.termux.terminal.TextStyle
 import com.termux.view.TerminalView
-import com.termux.x.R
 import com.termux.x.ui.model.TerminalColorPreset
+import com.termux.x.ui.model.TerminalFontResolver
 import com.termux.x.ui.model.TermuxGridDefaults
 import com.termux.x.ui.model.computeDefaultTermuxTextSizePx
 import com.termux.x.ui.model.computeMaxTermuxTextSizePx
@@ -31,7 +30,7 @@ internal class LiveTerminalSurface(
     initialColorPreset: TerminalColorPreset = TerminalColorPreset.DEFAULT,
 ) : FrameLayout(context) {
     private val terminal = TerminalView(context, null)
-    private val terminalTypeface = ResourcesCompat.getFont(context, R.font.maple_mono_nf_cn_semibold) ?: Typeface.MONOSPACE
+    private var terminalTypeface = TerminalFontResolver.resolve(context)
     private val minTextSizePx = TermuxGridDefaults.MIN_TEXT_SIZE_PX
     private val maxTextSizePx = computeMaxTermuxTextSizePx(resources.displayMetrics.density)
     private var terminalTextSize = (initialTextSizePx ?: computeDefaultTermuxTextSizePx(resources.displayMetrics.density))
@@ -129,6 +128,14 @@ internal class LiveTerminalSurface(
         terminalTextSize = clamped
         terminal.setTextSize(clamped)
         dispatchMetrics()
+    }
+
+    fun setTerminalTypeface(typeface: Typeface) {
+        if (typeface === terminalTypeface) return
+        terminalTypeface = typeface
+        terminal.setTypeface(typeface)
+        dispatchMetrics()
+        terminal.invalidate()
     }
 
     fun setColorPreset(preset: TerminalColorPreset) {

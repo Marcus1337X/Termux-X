@@ -6,6 +6,9 @@ import android.graphics.Typeface
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.core.content.res.ResourcesCompat
+import com.termux.x.R
+import java.io.File
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -243,5 +246,58 @@ object TerminalDisplayPrefs {
             .edit()
             .putString(KEY_COLOR_PRESET, preset.id)
             .apply()
+    }
+}
+
+/**
+ * 遵循原版 Termux 字体加载规则：
+ * 1. 若用户通过 Termux 配置/命令放置了 `~/.termux/font.ttf` 且有效，优先加载并按 mtime+size 缓存（文件变更自动热重载）；
+ * 2. 否则默认使用内置的 Maple Mono NF CN SemiBold。
+ */
+object TerminalFontResolver {
+    private val customFontFile = File("/data/data/com.termux/files/home/.termux/font.ttf")
+
+    @Volatile
+    private var cachedMtime: Long = Long.MIN_VALUE
+
+    @Volatile
+    private var cachedLength: Long = -1L
+
+    @Volatile
+    private var cachedCustomTypeface: Typeface? = null
+
+    fun resolve(context: Context): Typeface {
+        val file = customFontFile
+        if (file.isFile && file.canRead()) {
+            val len = file.length()
+            val mtime = file.lastModified()
+            if (len > 0L) {
+                val cached = cachedCustomTypeface
+                if (cached != null && cachedMtime == mtime && cachedLength == len) {
+                    return cached
+                }
+                val loaded = runCatching { Typeface.createFromFile(file) }.getOrNull()
+                if (loaded != null) {
+                    cachedCustomTypeface = loaded
+                    cachedMtime = mtime
+                    cachedLength = len
+                    return loaded
+                }
+            }
+        } else if (cachedCustomTypeface != null) {
+            cachedCustomTypeface = null
+            cachedMtime = Long.MIN_VALUE
+            cachedLength = -1L
+        }
+        return ResourcesCompat.getFont(context, R.font.maple_mono_nf_cn_semibold) ?: Typeface.MONOSPACE
+    }
+
+    fun currentSignature(): Long {
+        val file = customFontFile
+        return if (file.isFile && file.canRead()) {
+            file.lastModified() * 31L + file.length()
+        } else {
+            0L
+        }
     }
 }
