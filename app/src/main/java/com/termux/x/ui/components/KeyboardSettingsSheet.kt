@@ -71,6 +71,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.termux.x.ui.model.KeyCategory
 import com.termux.x.ui.model.KeyboardLayoutMode
+import com.termux.x.ui.model.TerminalColorPreset
 import com.termux.x.ui.model.TerminalWidthStep
 import com.termux.x.ui.model.TermuxGridDefaults
 import com.termux.x.ui.model.VirtualKeyboardConfig
@@ -104,6 +105,8 @@ fun TerminalSettingsOverlay(
     currentTextSizePx: Int,
     isUsingDefaultWidth: Boolean,
     widthSteps: List<TerminalWidthStep>,
+    colorPreset: TerminalColorPreset,
+    onSelectColorPreset: (TerminalColorPreset) -> Unit,
     onPreviewTextSizePx: (Int) -> Unit,
     onCommitTextSizePx: (Int?) -> Unit,
     onDismiss: () -> Unit,
@@ -317,6 +320,7 @@ fun TerminalSettingsOverlay(
                             when (activeTab) {
                                 TerminalSettingsTab.Terminal -> {
                                     onCommitTextSizePx(null)
+                                    onSelectColorPreset(TerminalColorPreset.DEFAULT)
                                 }
                                 TerminalSettingsTab.Keyboard -> {
                                     draftLayoutMode = KeyboardLayoutMode.SingleRow8
@@ -364,6 +368,8 @@ fun TerminalSettingsOverlay(
                         currentTextSizePx = currentTextSizePx,
                         isUsingDefaultWidth = isUsingDefaultWidth,
                         widthSteps = widthSteps,
+                        colorPreset = colorPreset,
+                        onSelectColorPreset = onSelectColorPreset,
                         onPreviewTextSizePx = onPreviewTextSizePx,
                         onCommitTextSizePx = onCommitTextSizePx,
                         modifier = Modifier.weight(1f),
@@ -623,6 +629,8 @@ private fun TerminalWidthSettingsContent(
     currentTextSizePx: Int,
     isUsingDefaultWidth: Boolean,
     widthSteps: List<TerminalWidthStep>,
+    colorPreset: TerminalColorPreset,
+    onSelectColorPreset: (TerminalColorPreset) -> Unit,
     onPreviewTextSizePx: (Int) -> Unit,
     onCommitTextSizePx: (Int?) -> Unit,
     modifier: Modifier = Modifier,
@@ -942,6 +950,79 @@ private fun TerminalWidthSettingsContent(
                         onClick = { onCommitTextSizePx(targetPx) },
                         modifier = Modifier.weight(1f),
                     )
+                }
+            }
+        }
+
+        // 终端 ANSI 16 色配色方案切换（默认官方完整版 Tokyo Night，支持即时预览）
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = "终端配色 (ANSI)",
+                style = TextStyle(
+                    color = LeafGreenDarkColors.TextPrimary,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 13.sp,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                for (preset in TerminalColorPreset.entries) {
+                    val isSelected = preset == colorPreset
+                    val interactionSource = remember { MutableInteractionSource() }
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(presetShape)
+                            .background(
+                                if (isSelected) LeafGreenDarkColors.SurfaceContainer else SheetChipIdleBg,
+                            )
+                            .border(
+                                width = if (isSelected) 1.2.dp else 1.dp,
+                                color = if (isSelected) LeafGreenDarkColors.PrimaryGreen else SheetKeyBorderIdle,
+                                shape = presetShape,
+                            )
+                            .clickable(
+                                interactionSource = interactionSource,
+                                indication = null,
+                            ) { onSelectColorPreset(preset) }
+                            .padding(horizontal = 8.dp, vertical = 9.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            for (argb in preset.previewSwatches) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(argb)),
+                                )
+                            }
+                        }
+                        Text(
+                            text = preset.label,
+                            style = TextStyle(
+                                color = if (isSelected) {
+                                    LeafGreenDarkColors.CommandHighlight
+                                } else {
+                                    LeafGreenDarkColors.TextPrimary
+                                },
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.5.sp,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            ),
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
                 }
             }
         }

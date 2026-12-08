@@ -443,6 +443,9 @@ internal fun TerminalScreen(backend: SharedTerminalService? = null) {
     var savedTerminalTextSizePx by remember(context) {
         mutableStateOf(TerminalDisplayPrefs.loadTextSizePx(context))
     }
+    var terminalColorPreset by remember(context) {
+        mutableStateOf(TerminalDisplayPrefs.loadColorPreset(context))
+    }
     var liveTerminalCols by remember { mutableIntStateOf(0) }
     var liveTerminalRows by remember { mutableIntStateOf(0) }
     var activeModifiers by remember { mutableStateOf(emptySet<String>()) }
@@ -855,7 +858,12 @@ internal fun TerminalScreen(backend: SharedTerminalService? = null) {
                         end = 3.dp,
                     ),
                     factory = {
-                        LiveTerminalSurface(it, backend, effectiveTerminalTextSizePx).also { surface ->
+                        LiveTerminalSurface(
+                            it,
+                            backend,
+                            effectiveTerminalTextSizePx,
+                            terminalColorPreset,
+                        ).also { surface ->
                             liveSurface = surface
                         }
                     },
@@ -872,6 +880,7 @@ internal fun TerminalScreen(backend: SharedTerminalService? = null) {
                             TerminalDisplayPrefs.saveTextSizePx(context, px)
                         }
                         surface.setTerminalTextSizePx(effectiveTerminalTextSizePx)
+                        surface.setColorPreset(terminalColorPreset)
                         surface.bind(activeSession.id)
                         surface.setSurfaceActive(isTerminalVisible)
                     },
@@ -1221,6 +1230,11 @@ internal fun TerminalScreen(backend: SharedTerminalService? = null) {
                 currentTextSizePx = effectiveTerminalTextSizePx,
                 isUsingDefaultWidth = savedTerminalTextSizePx == null,
                 widthSteps = terminalWidthSteps,
+                colorPreset = terminalColorPreset,
+                onSelectColorPreset = { preset ->
+                    terminalColorPreset = preset
+                    TerminalDisplayPrefs.saveColorPreset(context, preset)
+                },
                 onPreviewTextSizePx = { px ->
                     savedTerminalTextSizePx = px
                 },

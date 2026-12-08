@@ -17,18 +17,18 @@ import com.termux.terminal.TerminalSession
 import com.termux.terminal.TextStyle
 import com.termux.view.TerminalView
 import com.termux.x.R
+import com.termux.x.ui.model.TerminalColorPreset
 import com.termux.x.ui.model.TermuxGridDefaults
 import com.termux.x.ui.model.computeDefaultTermuxTextSizePx
 import com.termux.x.ui.model.computeMaxTermuxTextSizePx
 import com.termux.x.ui.theme.LeafGreenDarkColors
-import java.io.File
-import java.io.FileInputStream
 import java.util.Properties
 
 internal class LiveTerminalSurface(
     context: Context,
     private val service: SharedTerminalService,
     initialTextSizePx: Int? = null,
+    initialColorPreset: TerminalColorPreset = TerminalColorPreset.DEFAULT,
 ) : FrameLayout(context) {
     private val terminal = TerminalView(context, null)
     private val terminalTypeface = ResourcesCompat.getFont(context, R.font.maple_mono_nf_cn_semibold) ?: Typeface.MONOSPACE
@@ -36,6 +36,7 @@ internal class LiveTerminalSurface(
     private val maxTextSizePx = computeMaxTermuxTextSizePx(resources.displayMetrics.density)
     private var terminalTextSize = (initialTextSizePx ?: computeDefaultTermuxTextSizePx(resources.displayMetrics.density))
         .coerceIn(minTextSizePx, maxTextSizePx)
+    private var colorPreset: TerminalColorPreset = initialColorPreset
     private var blinkingEmulator: TerminalEmulator? = null
     private var surfaceActive = true
     private var sessionId = 0L
@@ -128,6 +129,14 @@ internal class LiveTerminalSurface(
         terminalTextSize = clamped
         terminal.setTextSize(clamped)
         dispatchMetrics()
+    }
+
+    fun setColorPreset(preset: TerminalColorPreset) {
+        if (preset == colorPreset) return
+        colorPreset = preset
+        applyTerminalColorScheme()
+        terminal.mEmulator?.mColors?.reset()
+        terminal.invalidate()
     }
 
     fun bind(id: Long) {
@@ -244,32 +253,21 @@ internal class LiveTerminalSurface(
     }
 
     private fun applyTerminalColorScheme() {
-        val customColors = File(SharedTermuxEnvironment.home, ".termux/colors.properties")
-        val loadedCustom = customColors.isFile && runCatching {
-            val props = Properties()
-            FileInputStream(customColors).use { props.load(it) }
-            if (props.isEmpty) {
-                false
-            } else {
-                TerminalColors.COLOR_SCHEME.updateWith(props)
-                true
+        // 先复位完整 256 色表（保留 216 色立方体与 24 级灰度），再写入所选预设的 16 色 ANSI 与画布色
+        TerminalColors.COLOR_SCHEME.updateWith(Properties())
+        TerminalColors.COLOR_SCHEME.mDefaultColors.apply {
+            colorPreset.ansi16?.let { palette ->
+                for (i in palette.indices) {
+                    this[i] = palette[i]
+                }
             }
-        }.getOrDefault(false)
-
-        if (!loadedCustom) {
-            // 保留原版 Termux 鲜艳 16/256 色 ANSI 调色板（标准 0-7 与高亮 8-15 层次分明），
-            // 仅同步背景/前景/光标色，确保 nano/vim/ls/git 等语法高亮色彩饱满且与界面底色自然融合。
-            TerminalColors.COLOR_SCHEME.updateWith(Properties())
-            TerminalColors.COLOR_SCHEME.mDefaultColors.apply {
-                this[TextStyle.COLOR_INDEX_BACKGROUND] = LeafGreenDarkColors.TerminalBackground.toArgb()
-                this[TextStyle.COLOR_INDEX_FOREGROUND] = DEFAULT_TERMINAL_FOREGROUND
-                this[TextStyle.COLOR_INDEX_CURSOR] = LeafGreenDarkColors.InputCursor.toArgb()
-            }
+            this[TextStyle.COLOR_INDEX_BACKGROUND] = LeafGreenDarkColors.TerminalBackground.toArgb()
+            this[TextStyle.COLOR_INDEX_FOREGROUND] = colorPreset.foregroundArgb
+            this[TextStyle.COLOR_INDEX_CURSOR] = LeafGreenDarkColors.InputCursor.toArgb()
         }
     }
 
     private companion object {
-        const val DEFAULT_TERMINAL_FOREGROUND = 0xFFE6EDF3.toInt()
 
         val KEY_CODES = mapOf(
             "ESC" to KeyEvent.KEYCODE_ESCAPE, "ENTER" to KeyEvent.KEYCODE_ENTER,

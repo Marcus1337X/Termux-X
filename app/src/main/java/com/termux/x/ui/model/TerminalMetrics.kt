@@ -38,6 +38,66 @@ data class TerminalWidthStep(
     val textSizePx: Int,
 )
 
+enum class TerminalColorPreset(
+    val id: String,
+    val label: String,
+    val foregroundArgb: Int,
+    val ansi16: IntArray?,
+    val previewSwatches: IntArray,
+) {
+    TokyoNight(
+        id = "tokyo_night",
+        label = "Tokyo Night",
+        foregroundArgb = 0xFFC0CAF5.toInt(),
+        ansi16 = intArrayOf(
+            // 0..7 标准色（Ghostty / Kitty 官方完整版 Tokyo Night）
+            0xFF15161E.toInt(), 0xFFF7768E.toInt(), 0xFF9ECE6A.toInt(), 0xFFE0AF68.toInt(),
+            0xFF7AA2F7.toInt(), 0xFFBB9AF7.toInt(), 0xFF7DCFFF.toInt(), 0xFFA9B1D6.toInt(),
+            // 8..15 高亮色（明显明度与饱和度阶梯）
+            0xFF414868.toInt(), 0xFFFF899D.toInt(), 0xFF9FE044.toInt(), 0xFFFABA4A.toInt(),
+            0xFF8DB0FF.toInt(), 0xFFC7A9FF.toInt(), 0xFFA4DAFF.toInt(), 0xFFC0CAF5.toInt(),
+        ),
+        previewSwatches = intArrayOf(
+            0xFFFF899D.toInt(), 0xFF9FE044.toInt(), 0xFFFABA4A.toInt(),
+            0xFF8DB0FF.toInt(), 0xFFC7A9FF.toInt(), 0xFFA4DAFF.toInt(),
+        ),
+    ),
+    ModernVivid(
+        id = "modern_vivid",
+        label = "校准高彩",
+        foregroundArgb = 0xFFE6EDF3.toInt(),
+        ansi16 = intArrayOf(
+            // 0..7 饱满稳重（Ghostty / iTerm2 / Warp 风格）
+            0xFF15161E.toInt(), 0xFFE05263.toInt(), 0xFF4AC97B.toInt(), 0xFFE5B54D.toInt(),
+            0xFF548CF7.toInt(), 0xFFB97CF7.toInt(), 0xFF39C5CF.toInt(), 0xFFC8D0E0.toInt(),
+            // 8..15 通透高明度
+            0xFF636D83.toInt(), 0xFFFF6E80.toInt(), 0xFF73F09D.toInt(), 0xFFFFD866.toInt(),
+            0xFF7CB2FF.toInt(), 0xFFDA9BFF.toInt(), 0xFF66F0FA.toInt(), 0xFFFFFFFF.toInt(),
+        ),
+        previewSwatches = intArrayOf(
+            0xFFFF6E80.toInt(), 0xFF73F09D.toInt(), 0xFFFFD866.toInt(),
+            0xFF7CB2FF.toInt(), 0xFFDA9BFF.toInt(), 0xFF66F0FA.toInt(),
+        ),
+    ),
+    TermuxClassic(
+        id = "termux_classic",
+        label = "原版鲜艳",
+        foregroundArgb = 0xFFFFFFFF.toInt(),
+        ansi16 = null,
+        previewSwatches = intArrayOf(
+            0xFFFF0000.toInt(), 0xFF00FF00.toInt(), 0xFFFFFF00.toInt(),
+            0xFF5C5CFF.toInt(), 0xFFFF00FF.toInt(), 0xFF00FFFF.toInt(),
+        ),
+    );
+
+    companion object {
+        val DEFAULT: TerminalColorPreset = TokyoNight
+
+        fun fromId(id: String?): TerminalColorPreset =
+            entries.firstOrNull { it.id == id } ?: DEFAULT
+    }
+}
+
 @Immutable
 data class TerminalGridMetrics(
     val textSizePx: Float,
@@ -154,6 +214,7 @@ fun computeTermuxGridMetrics(
 object TerminalDisplayPrefs {
     private const val PREFS_NAME = "termux_x_terminal_prefs"
     private const val KEY_TEXT_SIZE_PX = "terminal_text_size_px"
+    private const val KEY_COLOR_PRESET = "terminal_color_preset"
 
     fun loadTextSizePx(context: Context): Int? {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -170,5 +231,17 @@ object TerminalDisplayPrefs {
             editor.putInt(KEY_TEXT_SIZE_PX, textSizePx)
         }
         editor.apply()
+    }
+
+    fun loadColorPreset(context: Context): TerminalColorPreset {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return TerminalColorPreset.fromId(prefs.getString(KEY_COLOR_PRESET, null))
+    }
+
+    fun saveColorPreset(context: Context, preset: TerminalColorPreset) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_COLOR_PRESET, preset.id)
+            .apply()
     }
 }
