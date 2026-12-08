@@ -519,7 +519,7 @@ internal fun TerminalScreen(backend: SharedTerminalService? = null) {
     }
 
     val terminalTypeface = remember(context) {
-        ResourcesCompat.getFont(context, R.font.roboto_mono) ?: Typeface.MONOSPACE
+        ResourcesCompat.getFont(context, R.font.maple_mono_nf_cn_semibold) ?: Typeface.MONOSPACE
     }
     val defaultTermuxTextSizePx = remember(density.density) {
         computeDefaultTermuxTextSizePx(density.density)

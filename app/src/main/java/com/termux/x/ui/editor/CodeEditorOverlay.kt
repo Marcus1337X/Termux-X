@@ -108,7 +108,6 @@ import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -564,14 +563,14 @@ fun CodeEditorOverlay(
         }
     }
 
-    // 严格复用原版 Lightnote RobotoMono.ttf 字体 + CSS 12px (=12dp) + 2.0× 行高，每行字符数与原版完全一致
+    // 使用 Maple Mono NF CN SemiBold（与终端共享同一 Typeface 缓存，避免重复解析 20MB 字体）
     val context = LocalContext.current
-    val editorFontFamily = remember {
-        runCatching { FontFamily(Font(R.font.roboto_mono)) }.getOrElse { FontFamily.Monospace }
-    }
     val gutterTypeface = remember(context) {
-        runCatching { ResourcesCompat.getFont(context, R.font.roboto_mono) }.getOrNull()
+        runCatching { ResourcesCompat.getFont(context, R.font.maple_mono_nf_cn_semibold) }.getOrNull()
             ?: AndroidTypeface.MONOSPACE
+    }
+    val editorFontFamily = remember(gutterTypeface) {
+        FontFamily(gutterTypeface)
     }
     val fontSizeDp = editorPrefs.fontSizeSp.coerceIn(10f, 20f)
     val lineHeightMultiplier = editorPrefs.lineHeightMultiplier.coerceIn(1.15f, 2.2f)

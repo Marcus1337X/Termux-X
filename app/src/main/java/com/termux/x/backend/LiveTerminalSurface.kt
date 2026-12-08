@@ -11,15 +11,19 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.res.ResourcesCompat
 import com.termux.shared.terminal.TermuxTerminalViewClientBase
 import com.termux.terminal.KeyHandler
-import com.termux.terminal.TextStyle
+import com.termux.terminal.TerminalColors
 import com.termux.terminal.TerminalEmulator
 import com.termux.terminal.TerminalSession
+import com.termux.terminal.TextStyle
 import com.termux.view.TerminalView
 import com.termux.x.R
 import com.termux.x.ui.model.TermuxGridDefaults
 import com.termux.x.ui.model.computeDefaultTermuxTextSizePx
 import com.termux.x.ui.model.computeMaxTermuxTextSizePx
 import com.termux.x.ui.theme.LeafGreenDarkColors
+import java.io.File
+import java.io.FileInputStream
+import java.util.Properties
 
 internal class LiveTerminalSurface(
     context: Context,
@@ -27,7 +31,7 @@ internal class LiveTerminalSurface(
     initialTextSizePx: Int? = null,
 ) : FrameLayout(context) {
     private val terminal = TerminalView(context, null)
-    private val terminalTypeface = ResourcesCompat.getFont(context, R.font.roboto_mono) ?: Typeface.MONOSPACE
+    private val terminalTypeface = ResourcesCompat.getFont(context, R.font.maple_mono_nf_cn_semibold) ?: Typeface.MONOSPACE
     private val minTextSizePx = TermuxGridDefaults.MIN_TEXT_SIZE_PX
     private val maxTextSizePx = computeMaxTermuxTextSizePx(resources.displayMetrics.density)
     private var terminalTextSize = (initialTextSizePx ?: computeDefaultTermuxTextSizePx(resources.displayMetrics.density))
@@ -101,14 +105,8 @@ internal class LiveTerminalSurface(
             }
 
             override fun onEmulatorSet() {
-                terminal.mEmulator?.mColors?.mCurrentColors?.apply {
-                    for (i in TOKYO_NIGHT_ANSI.indices) {
-                        this[i] = TOKYO_NIGHT_ANSI[i]
-                    }
-                    this[TextStyle.COLOR_INDEX_BACKGROUND] = LeafGreenDarkColors.TerminalBackground.toArgb()
-                    this[TextStyle.COLOR_INDEX_FOREGROUND] = LeafGreenDarkColors.TextPrimary.toArgb()
-                    this[TextStyle.COLOR_INDEX_CURSOR] = LeafGreenDarkColors.InputCursor.toArgb()
-                }
+                applyTerminalColorScheme()
+                terminal.mEmulator?.mColors?.reset()
                 updateCursorBlink()
                 dispatchMetrics()
             }
@@ -245,14 +243,33 @@ internal class LiveTerminalSurface(
             ?.hideSoftInputFromWindow(terminal.windowToken, 0)
     }
 
+    private fun applyTerminalColorScheme() {
+        val customColors = File(SharedTermuxEnvironment.home, ".termux/colors.properties")
+        val loadedCustom = customColors.isFile && runCatching {
+            val props = Properties()
+            FileInputStream(customColors).use { props.load(it) }
+            if (props.isEmpty) {
+                false
+            } else {
+                TerminalColors.COLOR_SCHEME.updateWith(props)
+                true
+            }
+        }.getOrDefault(false)
+
+        if (!loadedCustom) {
+            // 保留原版 Termux 鲜艳 16/256 色 ANSI 调色板（标准 0-7 与高亮 8-15 层次分明），
+            // 仅同步背景/前景/光标色，确保 nano/vim/ls/git 等语法高亮色彩饱满且与界面底色自然融合。
+            TerminalColors.COLOR_SCHEME.updateWith(Properties())
+            TerminalColors.COLOR_SCHEME.mDefaultColors.apply {
+                this[TextStyle.COLOR_INDEX_BACKGROUND] = LeafGreenDarkColors.TerminalBackground.toArgb()
+                this[TextStyle.COLOR_INDEX_FOREGROUND] = DEFAULT_TERMINAL_FOREGROUND
+                this[TextStyle.COLOR_INDEX_CURSOR] = LeafGreenDarkColors.InputCursor.toArgb()
+            }
+        }
+    }
+
     private companion object {
-        // Tokyo Night 16 色 ANSI 调色板（0..7 标准色 + 8..15 高亮色）
-        val TOKYO_NIGHT_ANSI = intArrayOf(
-            0xFF15161E.toInt(), 0xFFF7768E.toInt(), 0xFF9ECE6A.toInt(), 0xFFE0AF68.toInt(),
-            0xFF7AA2F7.toInt(), 0xFFBB9AF7.toInt(), 0xFF7DCFFF.toInt(), 0xFFA9B1D6.toInt(),
-            0xFF414868.toInt(), 0xFFF7768E.toInt(), 0xFF9ECE6A.toInt(), 0xFFE0AF68.toInt(),
-            0xFF7AA2F7.toInt(), 0xFFBB9AF7.toInt(), 0xFF7DCFFF.toInt(), 0xFFC0CAF5.toInt(),
-        )
+        const val DEFAULT_TERMINAL_FOREGROUND = 0xFFE6EDF3.toInt()
 
         val KEY_CODES = mapOf(
             "ESC" to KeyEvent.KEYCODE_ESCAPE, "ENTER" to KeyEvent.KEYCODE_ENTER,
