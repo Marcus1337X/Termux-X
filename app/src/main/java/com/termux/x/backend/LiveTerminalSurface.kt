@@ -77,6 +77,7 @@ internal class LiveTerminalSurface(
             }
         }
         addView(terminal, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        terminal.requestFocus()
     }
 
     fun setTerminalTextSizePx(px: Int) {

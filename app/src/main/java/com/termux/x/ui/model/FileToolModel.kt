@@ -1312,7 +1312,7 @@ object RealFileStorage {
 }
 
 object FileToolMockData {
-    const val REAL_HOME_PATH = "/data/data/com.termux.x/files/home"
+    const val REAL_HOME_PATH = "/data/data/com.termux/files/home"
     const val PROJECT_STORAGE_DIR_NAME = "project-storage"
     const val REAL_PROJECT_STORAGE_PATH = "$REAL_HOME_PATH/$PROJECT_STORAGE_DIR_NAME"
 
