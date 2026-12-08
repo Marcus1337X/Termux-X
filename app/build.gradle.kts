@@ -88,6 +88,11 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
+
+    lint {
+        // Termux intentionally targets API 28 for W^X native binary execution on Android 10+.
+        disable += "ExpiredTargetSdkVersion"
+    }
 }
 
 tasks.configureEach {
