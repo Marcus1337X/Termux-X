@@ -42,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
@@ -218,15 +219,17 @@ fun AdaptiveBottomSheet(
         }
     }
 
-    val scrimAlpha = (1f - (offsetY.value / (sheetHeightPx.toFloat() + effectiveBottomPaddingPx).coerceAtLeast(1f)))
-        .coerceIn(0f, 1f) * 0.60f
     val scrimInteraction = remember { MutableInteractionSource() }
     val sheetInteraction = remember { MutableInteractionSource() }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = scrimAlpha))
+            .drawBehind {
+                val alpha = (1f - (offsetY.value / (sheetHeightPx.toFloat() + effectiveBottomPaddingPx).coerceAtLeast(1f)))
+                    .coerceIn(0f, 1f) * 0.60f
+                drawRect(Color.Black.copy(alpha = alpha))
+            }
             .clickable(
                 interactionSource = scrimInteraction,
                 indication = null,

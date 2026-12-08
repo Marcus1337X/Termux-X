@@ -6,6 +6,8 @@ import android.graphics.Paint as AndroidPaint
 import android.graphics.Typeface as AndroidTypeface
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -74,6 +76,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -134,7 +137,10 @@ import com.termux.x.ui.model.EditorPreferences
 import com.termux.x.ui.theme.LeafGreenDarkColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import java.io.ByteArrayInputStream
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -286,16 +292,15 @@ fun CodeEditorOverlay(
     val logicalLineStarts by remember(fieldValue.text) {
         derivedStateOf {
             val txt = fieldValue.text
+            var starts = IntArray(16)
             var count = 1
-            for (ch in txt) if (ch == '\n') count++
-            val starts = IntArray(count)
-            var idx = 1
-            for (i in txt.indices) {
-                if (txt[i] == '\n' && idx < count) {
-                    starts[idx++] = i + 1
-                }
+            var newline = txt.indexOf('\n')
+            while (newline >= 0) {
+                if (count == starts.size) starts = starts.copyOf(count * 2)
+                starts[count++] = newline + 1
+                newline = txt.indexOf('\n', newline + 1)
             }
-            starts
+            starts.copyOf(count)
         }
     }
 
@@ -314,14 +319,9 @@ fun CodeEditorOverlay(
     val activeCursorPos by remember(fieldValue.text, fieldValue.selection.start, logicalLineStarts) {
         derivedStateOf {
             val offset = fieldValue.selection.start.coerceIn(0, fieldValue.text.length)
-            var lo = 0
-            var hi = logicalLineStarts.lastIndex
-            while (lo < hi) {
-                val mid = (lo + hi + 1) ushr 1
-                if (logicalLineStarts[mid] <= offset) lo = mid else hi = mid - 1
-            }
-            val col = (offset - logicalLineStarts[lo]) + 1
-            lo to col
+            val line = logicalLineStarts.logicalLineAt(offset)
+            val col = (offset - logicalLineStarts[line]) + 1
+            line to col
         }
     }
     val activeDisplayedLineIdx = activeCursorPos.first
@@ -371,12 +371,38 @@ fun CodeEditorOverlay(
 
     fun applyTextChange(incoming: TextFieldValue) {
         if (foldedBlocks.isNotEmpty() && incoming.text != fieldValue.text) {
-            val prevExpanded = EditorFoldEngine.expandAll(fieldValue.text, foldedBlocks)
+            // 先按折叠态精确展开并保留本次编辑，不再静默丢弃用户输入
+            val oldText = fieldValue.text
+            val newText = incoming.text
+            var prefix = 0
+            val minLen = minOf(oldText.length, newText.length)
+            while (prefix < minLen && oldText[prefix] == newText[prefix]) prefix++
+            var oldEnd = oldText.length
+            var newEnd = newText.length
+            while (oldEnd > prefix && newEnd > prefix && oldText[oldEnd - 1] == newText[newEnd - 1]) {
+                oldEnd--
+                newEnd--
+            }
+            val expanded = EditorFoldEngine.expandAll(oldText, foldedBlocks)
+            val beforeLines = oldText.substring(0, prefix).count { it == '\n' }
+            var hiddenCharsBefore = 0
+            for ((foldLine, hiddenLines) in foldedBlocks) {
+                if (foldLine < beforeLines) {
+                    hiddenCharsBefore -= EditorFoldEngine.FOLD_MARKER.length
+                    for (hl in hiddenLines) hiddenCharsBefore += hl.length + 1
+                }
+            }
+            val mappedStart = (prefix + hiddenCharsBefore).coerceIn(0, expanded.length)
+            val mappedEnd = (oldEnd + hiddenCharsBefore).coerceIn(mappedStart, expanded.length)
+            val inserted = newText.substring(prefix, newEnd)
+            val finalText = expanded.substring(0, mappedStart) + inserted + expanded.substring(mappedEnd)
+            val finalCursor = (mappedStart + inserted.length).coerceIn(0, finalText.length)
+            val restoredVal = TextFieldValue(text = finalText, selection = TextRange(finalCursor))
             foldedBlocks = emptyMap()
-            fieldValue = TextFieldValue(
-                text = prevExpanded,
-                selection = TextRange(incoming.selection.start.coerceIn(0, prevExpanded.length)),
-            )
+            undoManager.recordChange(restoredVal)
+            docVersion++
+            fieldValue = restoredVal
+            syncUndoFlags()
             return
         }
 
@@ -623,16 +649,20 @@ fun CodeEditorOverlay(
         }
     }
 
-    // 仅在输入法显隐稳定后更新一次底部遮挡高度（IME 滑行期间 0 重排），确保长文本末行永远可滚出输入法与快捷栏之上
-    LaunchedEffect(isImeVisible) {
-        if (isImeVisible) {
-            delay(130L)
-            val imeH = imeInsets.getBottom(density)
-            val navH = navInsets.getBottom(density)
-            settledImeOcclusionPx = (imeH - navH).coerceAtLeast(0)
-        } else {
-            settledImeOcclusionPx = 0
+    // 等待输入法高度变化稳定后再更新一次底部遮挡高度（IME 滑行期间 0 重排，且不因动画超 130ms 锁偏半程高度）
+    LaunchedEffect(density) {
+        snapshotFlow {
+            (imeInsets.getBottom(density) - navInsets.getBottom(density)).coerceAtLeast(0)
         }
+            .distinctUntilChanged()
+            .collectLatest { occlusion ->
+                if (occlusion == 0) {
+                    settledImeOcclusionPx = 0
+                } else {
+                    delay(80L)
+                    settledImeOcclusionPx = occlusion
+                }
+            }
     }
 
     // 复刻 Lightnote caretReveal.ts：使用真实 settledImeOcclusionPx + bottomOverlayHeightPx 精准避让输入法与快捷栏
@@ -763,13 +793,7 @@ fun CodeEditorOverlay(
                                         val tappedVisual = layout.getLineForVerticalPosition(yInText)
                                             .coerceIn(0, layout.lineCount - 1)
                                         val tappedOffset = layout.getLineStart(tappedVisual)
-                                        var lo = 0
-                                        var hi = logicalLineStarts.lastIndex
-                                        while (lo < hi) {
-                                            val mid = (lo + hi + 1) ushr 1
-                                            if (logicalLineStarts[mid] <= tappedOffset) lo = mid else hi = mid - 1
-                                        }
-                                        val tappedLogicalLine = lo
+                                        val tappedLogicalLine = logicalLineStarts.logicalLineAt(tappedOffset)
                                         val isFoldableOrFolded = tappedLogicalLine in foldedBlocks ||
                                             tappedLogicalLine in foldableEndLines
                                         if (editorPrefs.codeFolding && isFoldableOrFolded) {
@@ -811,7 +835,12 @@ fun CodeEditorOverlay(
                                 )
                             }
 
-                            for (i in logicalLineStarts.indices) {
+                            val firstVisualLine = layout.getLineForVerticalPosition(visTop - topPaddingPx)
+                                .coerceIn(0, maxVisualLine)
+                            val firstOffset = layout.getLineStart(firstVisualLine)
+                            // Keep the preceding logical line for an exact boundary or a wrapped line.
+                            val firstNumber = (logicalLineStarts.logicalLineAt(firstOffset) - 1).coerceAtLeast(0)
+                            for (i in firstNumber..logicalLineStarts.lastIndex) {
                                 val startOff = logicalLineStarts[i].coerceIn(0, textLen)
                                 val vLine = layout.getLineForOffset(startOff).coerceIn(0, maxVisualLine)
                                 val lineTop = layout.getLineTop(vLine) + topPaddingPx
@@ -2126,7 +2155,30 @@ private fun EditorPreviewOverlay(
                         settings.allowFileAccess = false
                         settings.allowContentAccess = false
                         settings.cacheMode = WebSettings.LOAD_NO_CACHE
-                        webViewClient = WebViewClient()
+                        webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                                val host = request?.url?.host
+                                return host != "preview.termux.local"
+                            }
+
+                            override fun shouldInterceptRequest(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                            ): WebResourceResponse? {
+                                val uri = request?.url ?: return null
+                                if (uri.scheme == "data" || uri.host == "preview.termux.local") {
+                                    return null
+                                }
+                                return WebResourceResponse(
+                                    "text/plain",
+                                    "UTF-8",
+                                    403,
+                                    "Blocked",
+                                    emptyMap(),
+                                    ByteArrayInputStream(ByteArray(0)),
+                                )
+                            }
+                        }
                         webChromeClient = WebChromeClient()
                         addJavascriptInterface(
                             object {
@@ -2617,4 +2669,10 @@ private fun CloseCrossIcon(color: Color, modifier: Modifier = Modifier) {
         drawLine(color, Offset(size.width * 0.22f, size.height * 0.22f), Offset(size.width * 0.78f, size.height * 0.78f), stroke, StrokeCap.Round)
         drawLine(color, Offset(size.width * 0.78f, size.height * 0.22f), Offset(size.width * 0.22f, size.height * 0.78f), stroke, StrokeCap.Round)
     }
+}
+
+
+private fun IntArray.logicalLineAt(offset: Int): Int {
+    val result = binarySearch(offset)
+    return if (result >= 0) result else (-result - 2).coerceAtLeast(0)
 }

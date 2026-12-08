@@ -2,9 +2,20 @@ package com.termux.x.ui.model
 
 import android.content.Context
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.mutableStateOf
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
+import kotlin.reflect.KProperty
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedOutputStream
 import java.io.File
+import java.io.FileOutputStream
 import java.util.Locale
 
 /**
@@ -80,6 +91,27 @@ data class NoteGroup(
     }
 }
 
+private fun computeUtf8ByteLength(s: String): Long {
+    val len = s.length
+    var bytes = 0L
+    var i = 0
+    while (i < len) {
+        val c = s[i].code
+        if (c < 0x80) {
+            bytes += 1L
+        } else if (c < 0x800) {
+            bytes += 2L
+        } else if (c in 0xD800..0xDBFF && i + 1 < len && s[i + 1].code in 0xDC00..0xDFFF) {
+            bytes += 4L
+            i++
+        } else {
+            bytes += 3L
+        }
+        i++
+    }
+    return bytes
+}
+
 @Immutable
 data class NoteItem(
     val id: String,
@@ -88,8 +120,7 @@ data class NoteItem(
     val content: String = "",
     val modifiedAtMs: Long = System.currentTimeMillis(),
 ) {
-    val sizeBytes: Long
-        get() = content.toByteArray(Charsets.UTF_8).size.toLong()
+    val sizeBytes: Long = computeUtf8ByteLength(content)
 
     val sizeText: String
         get() = formatFileSize(sizeBytes)
@@ -125,8 +156,8 @@ data class EditorPreferences(
 
 @Immutable
 data class NotesStoreState(
-    val groups: List<NoteGroup> = defaultGroups(),
-    val notes: List<NoteItem> = defaultNotes(),
+    val groups: List<NoteGroup> = emptyList(),
+    val notes: List<NoteItem> = emptyList(),
     val selectedGroupId: String = NoteGroup.ALL_ID,
     val sortOrder: EntrySortOrder = EntrySortOrder.NewestFirst,
     val editorPrefs: EditorPreferences = EditorPreferences(),
@@ -171,40 +202,35 @@ data class NotesStoreState(
             }
         }
         val comparator: Comparator<NoteItem> = when (sortOrder) {
-            EntrySortOrder.NewestFirst -> compareBy<NoteItem>(
-                { -it.modifiedAtMs },
-                { it.name.lowercase(Locale.ROOT) },
-            )
-            EntrySortOrder.OldestFirst -> compareBy<NoteItem>(
-                { it.modifiedAtMs },
-                { it.name.lowercase(Locale.ROOT) },
-            )
-            EntrySortOrder.NameAsc -> compareBy { it.name.lowercase(Locale.ROOT) }
-            EntrySortOrder.NameDesc -> compareByDescending { it.name.lowercase(Locale.ROOT) }
-            EntrySortOrder.SizeDesc -> compareByDescending<NoteItem> { it.sizeBytes }
-                .thenBy { it.name.lowercase(Locale.ROOT) }
-            EntrySortOrder.SizeAsc -> compareBy<NoteItem> { it.sizeBytes }
-                .thenBy { it.name.lowercase(Locale.ROOT) }
+            EntrySortOrder.NewestFirst -> SORT_NEWEST_FIRST
+            EntrySortOrder.OldestFirst -> SORT_OLDEST_FIRST
+            EntrySortOrder.NameAsc -> SORT_NAME_ASC
+            EntrySortOrder.NameDesc -> SORT_NAME_DESC
+            EntrySortOrder.SizeDesc -> SORT_SIZE_DESC
+            EntrySortOrder.SizeAsc -> SORT_SIZE_ASC
         }
         return matched.sortedWith(comparator)
     }
 
-    companion object {
-        fun defaultGroups(): List<NoteGroup> = emptyList()
-
-        fun defaultTestNote(): NoteItem = NoteItem(
-            id = "note_demo_test_md",
-            name = RealFileStorage.DEMO_TEST_FILE_NAME,
-            groupId = NoteGroup.UNGROUPED_ID,
-            modifiedAtMs = computeDemoPastTimestampMs(),
-            content = """
-# Test
-
-这是一个用于验证编辑、编辑器与时间显示规则的测试文件。
-            """.trimIndent(),
-        )
-
-        fun defaultNotes(): List<NoteItem> = listOf(defaultTestNote())
+    private companion object {
+        val SORT_NEWEST_FIRST = Comparator<NoteItem> { a, b ->
+            val t = b.modifiedAtMs.compareTo(a.modifiedAtMs)
+            if (t != 0) t else a.name.compareTo(b.name, ignoreCase = true)
+        }
+        val SORT_OLDEST_FIRST = Comparator<NoteItem> { a, b ->
+            val t = a.modifiedAtMs.compareTo(b.modifiedAtMs)
+            if (t != 0) t else a.name.compareTo(b.name, ignoreCase = true)
+        }
+        val SORT_NAME_ASC = Comparator<NoteItem> { a, b -> a.name.compareTo(b.name, ignoreCase = true) }
+        val SORT_NAME_DESC = Comparator<NoteItem> { a, b -> b.name.compareTo(a.name, ignoreCase = true) }
+        val SORT_SIZE_DESC = Comparator<NoteItem> { a, b ->
+            val s = b.sizeBytes.compareTo(a.sizeBytes)
+            if (s != 0) s else a.name.compareTo(b.name, ignoreCase = true)
+        }
+        val SORT_SIZE_ASC = Comparator<NoteItem> { a, b ->
+            val s = a.sizeBytes.compareTo(b.sizeBytes)
+            if (s != 0) s else a.name.compareTo(b.name, ignoreCase = true)
+        }
     }
 }
 
@@ -213,16 +239,59 @@ fun formatNoteTimestamp(millis: Long): String = formatSmartEntryTimestamp(millis
 /**
  * 轻量本地持久化（使用 Android 内置 org.json，零外部依赖）。
  */
+internal class NotesSession private constructor(context: Context, initial: NotesStoreState) {
+    private val current = mutableStateOf(initial)
+    private val pending = Channel<NotesStoreState>(Channel.CONFLATED)
+
+    init {
+        ioScope.launch {
+            for (snapshot in pending) NotesLocalStorage.save(context, snapshot)
+        }
+    }
+
+    operator fun getValue(owner: Any?, property: KProperty<*>): NotesStoreState = current.value
+
+    operator fun setValue(owner: Any?, property: KProperty<*>, value: NotesStoreState) {
+        current.value = value
+        pending.trySend(value)
+    }
+
+    companion object {
+        private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        private var session: Deferred<NotesSession>? = null
+
+        @Synchronized
+        fun open(context: Context): Deferred<NotesSession> {
+            val app = context.applicationContext
+            return session ?: ioScope.async {
+                NotesSession(app, NotesLocalStorage.load(app))
+            }.also { session = it }
+        }
+    }
+}
+
 object NotesLocalStorage {
     private const val LEGACY_FILE_NAME = "termux_x_notes_v1.json"
     private const val FILE_NAME = "termux_x_notes_v2.json"
+    private const val GENERATED_NOTE_ID = "note_demo_test_md"
+    private const val GENERATED_NOTE_CONTENT = "# Test\n\n这是一个用于验证编辑、编辑器与时间显示规则的测试文件。"
     private val LEGACY_DEMO_GROUP_IDS = setOf("grp_commands", "grp_snippets")
     private val LEGACY_DEMO_NOTE_IDS = setOf("note_welcome", "note_shell", "note_demo_html")
 
     fun load(context: Context): NotesStoreState {
         val currentFile = File(context.filesDir, FILE_NAME)
         if (currentFile.exists()) {
-            return parseFile(currentFile).getOrElse { NotesStoreState() }
+            val stored = parseFile(currentFile).getOrElse {
+                // 备份损坏文件避免下次保存直接覆盖导致彻底丢数据
+                runCatching {
+                    val backup = File(context.filesDir, "$FILE_NAME.corrupt.${System.currentTimeMillis()}.bak")
+                    currentFile.copyTo(backup, overwrite = true)
+                }
+                return NotesStoreState()
+            }
+            val cleaned = stored.copy(notes = stored.notes.filterNot(::isGeneratedNote))
+            if (cleaned != stored) save(context, cleaned)
+            return cleaned
         }
         val legacyFile = File(context.filesDir, LEGACY_FILE_NAME)
         if (legacyFile.exists()) {
@@ -230,7 +299,7 @@ object NotesLocalStorage {
                 val userGroups = legacy.groups.filterNot { it.id in LEGACY_DEMO_GROUP_IDS }
                 val validGroupIds = userGroups.map { it.id }.toSet()
                 val userNotes = legacy.notes
-                    .filterNot { it.id in LEGACY_DEMO_NOTE_IDS }
+                    .filterNot { it.id in LEGACY_DEMO_NOTE_IDS || isGeneratedNote(it) }
                     .map { note ->
                         if (note.groupId.isNotEmpty() && note.groupId !in validGroupIds) {
                             note.copy(groupId = NoteGroup.UNGROUPED_ID)
@@ -238,7 +307,6 @@ object NotesLocalStorage {
                             note
                         }
                     }
-                val finalNotes = userNotes.ifEmpty { NotesStoreState.defaultNotes() }
                 val selectedGroup = if (legacy.selectedGroupId == NoteGroup.ALL_ID || legacy.selectedGroupId in validGroupIds) {
                     legacy.selectedGroupId
                 } else {
@@ -246,7 +314,7 @@ object NotesLocalStorage {
                 }
                 legacy.copy(
                     groups = userGroups,
-                    notes = finalNotes,
+                    notes = userNotes,
                     selectedGroupId = selectedGroup,
                 )
             }.getOrElse { NotesStoreState() }
@@ -258,33 +326,36 @@ object NotesLocalStorage {
         return initial
     }
 
+    private fun isGeneratedNote(note: NoteItem): Boolean =
+        note.id == GENERATED_NOTE_ID && note.name == RealFileStorage.LEGACY_SAMPLE_NAME &&
+            note.groupId == NoteGroup.UNGROUPED_ID && note.content == GENERATED_NOTE_CONTENT
+
     private fun parseFile(file: File): Result<NotesStoreState> = runCatching {
         val root = JSONObject(file.readText(Charsets.UTF_8))
         val groupsJson = root.optJSONArray("groups") ?: JSONArray()
-        val groups = buildList {
-            for (i in 0 until groupsJson.length()) {
-                val obj = groupsJson.getJSONObject(i)
-                val id = obj.optString("id")
-                val name = obj.optString("name")
-                if (id.isNotEmpty() && name.isNotEmpty()) {
-                    add(NoteGroup(id = id, name = name, deletable = true))
-                }
+        val groups = ArrayList<NoteGroup>(groupsJson.length())
+        for (i in 0 until groupsJson.length()) {
+            val obj = groupsJson.getJSONObject(i)
+            val id = obj.optString("id")
+            val name = obj.optString("name")
+            if (id.isNotEmpty() && name.isNotEmpty()) {
+                groups.add(NoteGroup(id = id, name = name, deletable = true))
             }
         }
         val notesJson = root.optJSONArray("notes") ?: JSONArray()
-        val notes = buildList {
-            for (i in 0 until notesJson.length()) {
-                val obj = notesJson.getJSONObject(i)
-                add(
-                    NoteItem(
-                        id = obj.optString("id"),
-                        name = obj.optString("name"),
-                        groupId = obj.optString("groupId", NoteGroup.UNGROUPED_ID),
-                        content = obj.optString("content", ""),
-                        modifiedAtMs = obj.optLong("modifiedAtMs", System.currentTimeMillis()),
-                    ),
-                )
-            }
+        val now = System.currentTimeMillis()
+        val notes = ArrayList<NoteItem>(notesJson.length())
+        for (i in 0 until notesJson.length()) {
+            val obj = notesJson.getJSONObject(i)
+            notes.add(
+                NoteItem(
+                    id = obj.optString("id"),
+                    name = obj.optString("name"),
+                    groupId = obj.optString("groupId", NoteGroup.UNGROUPED_ID),
+                    content = obj.optString("content", ""),
+                    modifiedAtMs = obj.optLong("modifiedAtMs", now),
+                ),
+            )
         }
         val selectedGroupId = root.optString("selectedGroupId", NoteGroup.ALL_ID)
         val validGroupId = if (selectedGroupId == NoteGroup.ALL_ID || groups.any { it.id == selectedGroupId }) {
@@ -343,65 +414,109 @@ object NotesLocalStorage {
         )
     }
 
+    private fun StringBuilder.appendJsonString(value: String) {
+        append('"')
+        val len = value.length
+        var chunkStart = 0
+        for (i in 0 until len) {
+            val c = value[i]
+            val esc = when (c) {
+                '"' -> "\\\""
+                '\\' -> "\\\\"
+                '\n' -> "\\n"
+                '\r' -> "\\r"
+                '\t' -> "\\t"
+                '\b' -> "\\b"
+                '\u000C' -> "\\f"
+                else -> if (c.code < 0x20) null else continue
+            }
+            if (i > chunkStart) append(value, chunkStart, i)
+            if (esc != null) {
+                append(esc)
+            } else {
+                append("\\u00")
+                val hex = c.code
+                append("0123456789abcdef"[hex ushr 4])
+                append("0123456789abcdef"[hex and 0xF])
+            }
+            chunkStart = i + 1
+        }
+        if (chunkStart < len) append(value, chunkStart, len)
+        append('"')
+    }
+
     fun save(context: Context, state: NotesStoreState) {
         runCatching {
-            val root = JSONObject().apply {
-                put("selectedGroupId", state.selectedGroupId)
-                put("sortOrder", state.sortOrder.name)
-                put(
-                    "editorPrefs",
-                    JSONObject().apply {
-                        put("prefsVersion", 3)
-                        put("fontSizeSp", state.editorPrefs.fontSizeSp.toDouble())
-                        put("lineHeightMultiplier", state.editorPrefs.lineHeightMultiplier.toDouble())
-                        put("tabSize", state.editorPrefs.tabSize)
-                        put("softTab", state.editorPrefs.softTab)
-                        put("showLineNumbers", state.editorPrefs.showLineNumbers)
-                        put("wordWrap", state.editorPrefs.wordWrap)
-                        put("autoIndent", state.editorPrefs.autoIndent)
-                        put("autoCloseBrackets", state.editorPrefs.autoCloseBrackets)
-                        put("autoCloseTags", state.editorPrefs.autoCloseTags)
-                        put("wordCompletion", state.editorPrefs.wordCompletion)
-                        put("codeFolding", state.editorPrefs.codeFolding)
-                        put("rainbowBrackets", state.editorPrefs.rainbowBrackets)
-                        put("autosaveDelayMs", state.editorPrefs.autosaveDelayMs)
-                    },
-                )
-                put(
-                    "groups",
-                    JSONArray().apply {
-                        state.groups.forEach { g ->
-                            put(
-                                JSONObject().apply {
-                                    put("id", g.id)
-                                    put("name", g.name)
-                                },
-                            )
-                        }
-                    },
-                )
-                put(
-                    "notes",
-                    JSONArray().apply {
-                        state.notes.forEach { n ->
-                            put(
-                                JSONObject().apply {
-                                    put("id", n.id)
-                                    put("name", n.name)
-                                    put("groupId", n.groupId)
-                                    put("content", n.content)
-                                    put("modifiedAtMs", n.modifiedAtMs)
-                                },
-                            )
-                        }
-                    },
-                )
+            var estimatedChars = 512 + state.groups.size * 64
+            for (n in state.notes) {
+                estimatedChars += 96 + n.name.length + n.content.length + (n.content.length ushr 4)
             }
+            val sb = StringBuilder(estimatedChars)
+            sb.append("{\"selectedGroupId\":")
+            sb.appendJsonString(state.selectedGroupId)
+            sb.append(",\"sortOrder\":")
+            sb.appendJsonString(state.sortOrder.name)
+            val ep = state.editorPrefs
+            sb.append(",\"editorPrefs\":{\"prefsVersion\":3,\"fontSizeSp\":")
+            sb.append(ep.fontSizeSp.toDouble())
+            sb.append(",\"lineHeightMultiplier\":")
+            sb.append(ep.lineHeightMultiplier.toDouble())
+            sb.append(",\"tabSize\":")
+            sb.append(ep.tabSize)
+            sb.append(",\"softTab\":")
+            sb.append(ep.softTab)
+            sb.append(",\"showLineNumbers\":")
+            sb.append(ep.showLineNumbers)
+            sb.append(",\"wordWrap\":")
+            sb.append(ep.wordWrap)
+            sb.append(",\"autoIndent\":")
+            sb.append(ep.autoIndent)
+            sb.append(",\"autoCloseBrackets\":")
+            sb.append(ep.autoCloseBrackets)
+            sb.append(",\"autoCloseTags\":")
+            sb.append(ep.autoCloseTags)
+            sb.append(",\"wordCompletion\":")
+            sb.append(ep.wordCompletion)
+            sb.append(",\"codeFolding\":")
+            sb.append(ep.codeFolding)
+            sb.append(",\"rainbowBrackets\":")
+            sb.append(ep.rainbowBrackets)
+            sb.append(",\"autosaveDelayMs\":")
+            sb.append(ep.autosaveDelayMs)
+            sb.append("},\"groups\":[")
+            for (i in state.groups.indices) {
+                if (i > 0) sb.append(',')
+                val g = state.groups[i]
+                sb.append("{\"id\":")
+                sb.appendJsonString(g.id)
+                sb.append(",\"name\":")
+                sb.appendJsonString(g.name)
+                sb.append('}')
+            }
+            sb.append("],\"notes\":[")
+            for (i in state.notes.indices) {
+                if (i > 0) sb.append(',')
+                val n = state.notes[i]
+                sb.append("{\"id\":")
+                sb.appendJsonString(n.id)
+                sb.append(",\"name\":")
+                sb.appendJsonString(n.name)
+                sb.append(",\"groupId\":")
+                sb.appendJsonString(n.groupId)
+                sb.append(",\"content\":")
+                sb.appendJsonString(n.content)
+                sb.append(",\"modifiedAtMs\":")
+                sb.append(n.modifiedAtMs)
+                sb.append('}')
+            }
+            sb.append("]}")
+
+            val bytes = sb.toString().toByteArray(Charsets.UTF_8)
             val file = File(context.filesDir, FILE_NAME)
             val temp = File(context.filesDir, "$FILE_NAME.tmp")
-            temp.writeText(root.toString(), Charsets.UTF_8)
+            BufferedOutputStream(FileOutputStream(temp), 32 * 1024).use { it.write(bytes) }
             if (!temp.renameTo(file)) {
-                file.writeText(root.toString(), Charsets.UTF_8)
+                BufferedOutputStream(FileOutputStream(file), 32 * 1024).use { it.write(bytes) }
                 temp.delete()
             }
         }

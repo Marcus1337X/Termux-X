@@ -1,18 +1,21 @@
 package com.termux.x.ui.model
 
 import android.content.Context
+import android.os.Build
+import android.system.Os
+import android.system.OsConstants
 import androidx.compose.runtime.Immutable
+import com.termux.x.BuildConfig
+import com.termux.x.backend.SharedTermuxEnvironment
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
-import java.nio.file.Files
-import java.nio.file.attribute.PosixFilePermission
-import java.nio.file.attribute.PosixFilePermissions
 import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.TimeZone
 import java.util.Date
 import java.util.Locale
 import java.util.zip.GZIPInputStream
@@ -237,6 +240,8 @@ data class FileNode(
     val permissions: String = if (type == FileEntryType.File) "rw-r--r-- (0644)" else "rwxr-xr-x (0755)",
     val content: String = "",
     val children: List<FileNode> = emptyList(),
+    val knownChildCount: Int? = null,
+    val childrenUnlisted: Boolean = false,
 ) {
     val isDirectory: Boolean
         get() = type == FileEntryType.Folder || type == FileEntryType.ProjectFolder
@@ -251,12 +256,19 @@ data class FileNode(
     val displayTime: String
         get() = formatSmartEntryTimestamp(resolveTimestampMs())
 
+    val fullModifiedTime: String
+        get() = if (modifiedTime.isEmpty() && modifiedAtMs > 0L) {
+            formatFullEntryTimestamp(modifiedAtMs)
+        } else {
+            modifiedTime
+        }
+
     val itemCount: Int
-        get() = children.size
+        get() = knownChildCount ?: children.size
 
     val displaySize: String
         get() = if (isDirectory) {
-            "$itemCount 项"
+            if (childrenUnlisted && knownChildCount == null) "" else "$itemCount 项"
         } else {
             sizeText.ifEmpty { formatFileSize(sizeBytes) }
         }
@@ -281,9 +293,37 @@ data class FileNode(
         }
 }
 
-private val todayTimeFormatter = SimpleDateFormat("HH:mm", Locale.US)
-private val sameYearDateFormatter = SimpleDateFormat("M/dd", Locale.US)
-private val crossYearDateFormatter = SimpleDateFormat("yyyy/M/dd", Locale.US)
+private class SmartTimestampCache {
+    var cachedOffsetMs: Long = 0L
+    var cachedZoneCheckMs: Long = 0L
+    var cachedNowDay: Long = Long.MIN_VALUE
+    var cachedNowYear: Int = 0
+}
+
+private val entryTimestampCache = object : ThreadLocal<SmartTimestampCache>() {
+    override fun initialValue(): SmartTimestampCache = SmartTimestampCache()
+}
+
+private const val MILLIS_PER_DAY = 86_400_000L
+
+/**
+ * Hinnant civil-from-days 算法：O(1) 纯整数算术将 Unix epoch day 转为 (year, month 1..12, day 1..31)，
+ * 零 Calendar / TimeZone 克隆开销。
+ */
+private fun epochDayToYearMonthDay(epochDay: Long): Long {
+    val z = epochDay + 719468L
+    val era = (if (z >= 0L) z else z - 146096L) / 146097L
+    val doe = z - era * 146097L
+    val yoe = (doe - doe / 1460L + doe / 36524L - doe / 146096L) / 365L
+    var y = yoe + era * 400L
+    val doy = doe - (365L * yoe + yoe / 4L - yoe / 100L)
+    val mp = (5L * doy + 2L) / 153L
+    val d = (doy - (153L * mp + 2L) / 5L + 1L).toInt()
+    val m = (mp + if (mp < 10L) 3L else -9L).toInt()
+    if (m <= 2) y += 1L
+    return (y shl 16) or ((m.toLong() and 0xFFL) shl 8) or (d.toLong() and 0xFFL)
+}
+
 private val fullDateTimeFormatter = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
 
 /**
@@ -293,30 +333,63 @@ private val fullDateTimeFormatter = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.
  * - 跨年：开头加年份（如 2025/1/09）
  */
 fun formatSmartEntryTimestamp(millis: Long, nowMillis: Long = System.currentTimeMillis()): String {
-    val nowCal = Calendar.getInstance().apply { timeInMillis = nowMillis }
-    val targetCal = Calendar.getInstance().apply { timeInMillis = millis }
-    val isSameYear = nowCal.get(Calendar.YEAR) == targetCal.get(Calendar.YEAR)
-    val isSameDay = isSameYear && nowCal.get(Calendar.DAY_OF_YEAR) == targetCal.get(Calendar.DAY_OF_YEAR)
-    val date = Date(millis)
-    return when {
-        isSameDay -> synchronized(todayTimeFormatter) { todayTimeFormatter.format(date) }
-        isSameYear -> synchronized(sameYearDateFormatter) { sameYearDateFormatter.format(date) }
-        else -> synchronized(crossYearDateFormatter) { crossYearDateFormatter.format(date) }
+    val cache = checkNotNull(entryTimestampCache.get())
+    if (kotlin.math.abs(nowMillis - cache.cachedZoneCheckMs) > 60_000L || cache.cachedNowDay == Long.MIN_VALUE) {
+        val tz = TimeZone.getDefault()
+        cache.cachedOffsetMs = tz.getOffset(nowMillis).toLong()
+        cache.cachedZoneCheckMs = nowMillis
+        val nowLocal = nowMillis + cache.cachedOffsetMs
+        val nowDay = Math.floorDiv(nowLocal, MILLIS_PER_DAY)
+        if (nowDay != cache.cachedNowDay) {
+            cache.cachedNowDay = nowDay
+            cache.cachedNowYear = (epochDayToYearMonthDay(nowDay) ushr 16).toInt()
+        }
     }
+    val localMs = millis + cache.cachedOffsetMs
+    val day = Math.floorDiv(localMs, MILLIS_PER_DAY)
+    if (day == cache.cachedNowDay) {
+        val rem = Math.floorMod(localMs, MILLIS_PER_DAY)
+        val hour = (rem / 3_600_000L).toInt()
+        val minute = ((rem % 3_600_000L) / 60_000L).toInt()
+        val chars = CharArray(5)
+        chars[0] = ('0'.code + hour / 10).toChar()
+        chars[1] = ('0'.code + hour % 10).toChar()
+        chars[2] = ':'
+        chars[3] = ('0'.code + minute / 10).toChar()
+        chars[4] = ('0'.code + minute % 10).toChar()
+        return String(chars)
+    }
+    val packed = epochDayToYearMonthDay(day)
+    val year = (packed ushr 16).toInt()
+    val month = ((packed ushr 8) and 0xFFL).toInt()
+    val dom = (packed and 0xFFL).toInt()
+    val chars = CharArray(10)
+    var p = 0
+    if (year != cache.cachedNowYear) {
+        var y = year
+        if (y in 1000..9999) {
+            chars[p++] = ('0'.code + y / 1000).toChar()
+            y %= 1000
+            chars[p++] = ('0'.code + y / 100).toChar()
+            y %= 100
+            chars[p++] = ('0'.code + y / 10).toChar()
+            chars[p++] = ('0'.code + y % 10).toChar()
+            chars[p++] = '/'
+        } else {
+            return "$year/$month/${if (dom < 10) "0$dom" else "$dom"}"
+        }
+    }
+    if (month >= 10) {
+        chars[p++] = ('0'.code + month / 10).toChar()
+        chars[p++] = ('0'.code + month % 10).toChar()
+    } else {
+        chars[p++] = ('0'.code + month).toChar()
+    }
+    chars[p++] = '/'
+    chars[p++] = ('0'.code + dom / 10).toChar()
+    chars[p++] = ('0'.code + dom % 10).toChar()
+    return String(chars, 0, p)
 }
-
-/**
- * 生成超过当天的演示文件修改时间戳（3 天前 14:30）。
- */
-fun computeDemoPastTimestampMs(nowMillis: Long = System.currentTimeMillis()): Long =
-    Calendar.getInstance().apply {
-        timeInMillis = nowMillis
-        add(Calendar.DAY_OF_YEAR, -3)
-        set(Calendar.HOUR_OF_DAY, 14)
-        set(Calendar.MINUTE, 30)
-        set(Calendar.SECOND, 0)
-        set(Calendar.MILLISECOND, 0)
-    }.timeInMillis
 
 fun formatFullEntryTimestamp(millis: Long): String = synchronized(fullDateTimeFormatter) {
     fullDateTimeFormatter.format(Date(millis))
@@ -337,9 +410,7 @@ fun formatFileSize(bytes: Long): String = when {
 
 /**
  * 真实本地文件系统存储层：
- * - 根目录位于应用私有存储 files/home（~/home）
- * - 项目存储目录位于 files/home/project-storage（~/project-storage）
- * - 首次初始化仅保留唯一演示文件 Test.md（时间戳早于当天），所有增删改查/复制/移动/压缩均真实落盘。
+ * 共存构建使用宿主的 HOME，预览构建使用自身的 files/home。项目位于 HOME 下的 project-storage。
  */
 object RealFileStorage {
     private const val HOME_DIR_NAME = "home"
@@ -347,14 +418,15 @@ object RealFileStorage {
     private const val MAX_SCAN_DEPTH = 24
     private const val MAX_EDITOR_FILE_BYTES = 4L * 1024L * 1024L
 
-    const val DEMO_TEST_FILE_NAME = "Test.md"
-    val DEMO_TEST_FILE_CONTENT = """
+    internal const val LEGACY_SAMPLE_NAME = "Test.md"
+    internal val LEGACY_SAMPLE_CONTENT = """
 # Test
 
 这是一个用于验证目录、编辑器与时间显示规则的测试文件。
     """.trimIndent()
 
-    fun homeDir(context: Context): File = File(context.filesDir, HOME_DIR_NAME)
+    fun homeDir(context: Context): File =
+        if (BuildConfig.COEXIST_BUILD) SharedTermuxEnvironment.home else File(context.filesDir, HOME_DIR_NAME)
 
     fun projectStorageDir(context: Context): File =
         File(homeDir(context), FileToolMockData.PROJECT_STORAGE_DIR_NAME)
@@ -383,53 +455,360 @@ object RealFileStorage {
             if (all.isEmpty()) base else "$base/${all.joinToString("/")}"
         }
 
-    fun ensureInitializedAndScan(context: Context): List<FileNode> {
-        val home = homeDir(context)
-        if (!home.exists()) home.mkdirs()
-        val projectRoot = projectStorageDir(context)
-        if (!projectRoot.exists()) projectRoot.mkdirs()
-
-        val marker = File(context.filesDir, INIT_MARKER_NAME)
-        if (!marker.exists()) {
-            val demoFile = File(home, DEMO_TEST_FILE_NAME)
-            if (!demoFile.exists()) {
-                runCatching {
-                    demoFile.writeText(DEMO_TEST_FILE_CONTENT, Charsets.UTF_8)
-                    demoFile.setLastModified(computeDemoPastTimestampMs())
+    fun initialize(context: Context) {
+        val localHome = File(context.filesDir, HOME_DIR_NAME)
+        if (File(context.filesDir, INIT_MARKER_NAME).isFile && !isSymbolicLink(localHome)) {
+            val sample = File(localHome, LEGACY_SAMPLE_NAME)
+            runCatching {
+                val status = Os.lstat(sample.absolutePath)
+                if (OsConstants.S_ISREG(status.st_mode) &&
+                    status.st_size == LEGACY_SAMPLE_CONTENT.toByteArray(Charsets.UTF_8).size.toLong() &&
+                    sample.readText(Charsets.UTF_8) == LEGACY_SAMPLE_CONTENT
+                ) {
+                    sample.delete()
                 }
             }
-            runCatching { marker.createNewFile() }
         }
-        return scanHomeTree(context)
+        if (!BuildConfig.COEXIST_BUILD) {
+            localHome.mkdirs()
+            projectStorageDir(context).mkdirs()
+        }
     }
 
-    fun scanHomeTree(context: Context): List<FileNode> {
-        val home = homeDir(context)
-        if (!home.exists()) home.mkdirs()
-        val projectRoot = projectStorageDir(context)
-        if (!projectRoot.exists()) projectRoot.mkdirs()
-        return scanChildren(home, emptyList(), depth = 0)
+    fun scanHomeTree(context: Context): List<FileNode> =
+        scanChildren(homeDir(context), emptyList(), depth = 0)
+
+    /** Lists the current directory without opening any of its children. */
+    fun scanDirectory(
+        context: Context,
+        homeSegments: List<String>,
+        previousEntries: List<FileNode> = emptyList(),
+    ): List<FileNode> {
+        val directory = resolveFile(context, homeSegments)
+        if (FileToolMockData.isProjectStorageRoot(homeSegments) && !directory.exists()) return emptyList()
+        val files = directory.listFiles() ?: error("无法读取目录：${directory.absolutePath}")
+        val entries = scanChildren(
+            dir = directory,
+            parentSegments = homeSegments,
+            depth = 0,
+            depthLimit = 1,
+            files = files,
+            previousById = previousEntries.associateBy { it.id },
+        )
+        return if (entries.size == previousEntries.size &&
+            entries.indices.all { entries[it] === previousEntries[it] }
+        ) previousEntries else entries
     }
 
-    private fun scanChildren(dir: File, parentSegments: List<String>, depth: Int): List<FileNode> {
-        if (depth >= MAX_SCAN_DEPTH) return emptyList()
-        val rawFiles = dir.listFiles() ?: return emptyList()
-        val isUnderProjectRoot =
-            parentSegments.size == 1 && parentSegments[0] == FileToolMockData.PROJECT_STORAGE_DIR_NAME
-        val nodes = rawFiles.map { file ->
-            val relSegments = parentSegments + file.name
-            val relId = relSegments.joinToString("/")
-            val isDir = file.isDirectory
-            val isSymlink = runCatching { Files.isSymbolicLink(file.toPath()) }.getOrDefault(false)
+    fun loadDirectoryCounts(
+        context: Context,
+        homeSegments: List<String>,
+        entries: List<FileNode>,
+    ): List<FileNode> {
+        val directory by lazy(LazyThreadSafetyMode.NONE) { resolveFile(context, homeSegments) }
+        var updated: MutableList<FileNode>? = null
+        entries.forEachIndexed { index, node ->
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            if (!node.childrenUnlisted || node.knownChildCount != null) return@forEachIndexed
+            val child = File(directory, node.name)
+            if (isSymbolicLink(child)) return@forEachIndexed
+            val count = child.list()?.size ?: return@forEachIndexed
+            val result = updated ?: entries.toMutableList().also { updated = it }
+            result[index] = node.copy(knownChildCount = count)
+        }
+        return updated ?: entries
+    }
+
+    fun countDirectChildren(context: Context, homeSegments: List<String>): Int {
+        val directory = resolveFile(context, homeSegments)
+        if (!directory.isDirectory || isSymbolicLink(directory)) return 0
+        return directory.list()?.size ?: 0
+    }
+
+    private class FlatSearchIndex(
+        val rootKey: String,
+        val builtAtMs: Long,
+        val dirSegments: Array<List<String>>,
+        val names: Array<String>,
+        val parentDirIdx: IntArray,
+        val flags: ByteArray, // bit0 = isDir, bit1 = isSymlink
+        val sizes: LongArray,
+        val modMs: LongArray,
+        val modes: IntArray,
+        val count: Int,
+    )
+
+    private const val SEARCH_INDEX_TTL_MS = 15_000L
+    @Volatile
+    private var cachedSearchIndex: FlatSearchIndex? = null
+
+    fun invalidateSearchIndex() {
+        cachedSearchIndex = null
+    }
+
+    private fun getOrBuildFlatIndex(
+        rootDir: File,
+        startSegments: List<String>,
+        excludeProjectAtRoot: Boolean,
+    ): FlatSearchIndex {
+        val rootKey = "${rootDir.absolutePath}|${startSegments.joinToString("/")}|$excludeProjectAtRoot"
+        val now = System.currentTimeMillis()
+        val existing = cachedSearchIndex
+        if (existing != null && existing.rootKey == rootKey && (now - existing.builtAtMs) < SEARCH_INDEX_TTL_MS) {
+            return existing
+        }
+
+        val dirSegList = ArrayList<List<String>>(512)
+        var namesArr = arrayOfNulls<String>(2048)
+        var parentArr = IntArray(2048)
+        var flagsArr = ByteArray(2048)
+        var sizesArr = LongArray(2048)
+        var modArr = LongArray(2048)
+        var modesArr = IntArray(2048)
+        var count = 0
+        val fallbackNow = System.currentTimeMillis()
+
+        fun ensureCapacity(needed: Int) {
+            if (needed <= namesArr.size) return
+            val next = (namesArr.size * 2).coerceAtLeast(needed)
+            namesArr = namesArr.copyOf(next)
+            parentArr = parentArr.copyOf(next)
+            flagsArr = flagsArr.copyOf(next)
+            sizesArr = sizesArr.copyOf(next)
+            modArr = modArr.copyOf(next)
+            modesArr = modesArr.copyOf(next)
+        }
+
+        fun walk(dir: File, parentSegments: List<String>, depth: Int, excludeProject: Boolean) {
+            if (depth >= MAX_SCAN_DEPTH) return
+            val names = dir.list() ?: return
+            val dirPath = dir.absolutePath
+            val pathPrefix = if (dirPath.endsWith(File.separatorChar)) dirPath else "$dirPath/"
+            val dirIdx = dirSegList.size
+            dirSegList.add(parentSegments)
+
+            var subDirs: ArrayList<Pair<String, String>>? = null
+            for (name in names) {
+                if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                val isProjectContainer = parentSegments.isEmpty() && name == FileToolMockData.PROJECT_STORAGE_DIR_NAME
+                if (isProjectContainer && excludeProject) continue
+
+                val fullPath = pathPrefix + name
+                val linkStat = runCatching { Os.lstat(fullPath) }.getOrNull() ?: continue
+                val isSymlink = OsConstants.S_ISLNK(linkStat.st_mode)
+                val stat = if (isSymlink) runCatching { Os.stat(fullPath) }.getOrNull() ?: linkStat else linkStat
+                val isDir = OsConstants.S_ISDIR(stat.st_mode)
+
+                if (!isProjectContainer) {
+                    ensureCapacity(count + 1)
+                    namesArr[count] = name
+                    parentArr[count] = dirIdx
+                    var f = 0
+                    if (isDir) f = f or 1
+                    if (isSymlink) f = f or 2
+                    flagsArr[count] = f.toByte()
+                    sizesArr[count] = if (isDir || OsConstants.S_ISLNK(stat.st_mode)) 0L else stat.st_size.coerceAtLeast(0L)
+                    val modifiedAt = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                        stat.st_mtim.tv_sec * 1000L + stat.st_mtim.tv_nsec / 1_000_000L
+                    } else {
+                        File(fullPath).lastModified()
+                    }
+                    modArr[count] = modifiedAt.takeIf { it > 0L } ?: fallbackNow
+                    modesArr[count] = stat.st_mode
+                    count++
+                }
+                if (isDir && !isSymlink && depth + 1 < MAX_SCAN_DEPTH) {
+                    if (subDirs == null) subDirs = ArrayList(8)
+                    subDirs.add(name to fullPath)
+                }
+            }
+            if (subDirs != null) {
+                for ((subName, subPath) in subDirs) {
+                    walk(File(subPath), parentSegments + subName, depth + 1, false)
+                }
+            }
+        }
+
+        walk(rootDir, startSegments, startSegments.size, excludeProjectAtRoot)
+
+        @Suppress("UNCHECKED_CAST")
+        val built = FlatSearchIndex(
+            rootKey = rootKey,
+            builtAtMs = System.currentTimeMillis(),
+            dirSegments = dirSegList.toTypedArray(),
+            names = namesArr.copyOf(count) as Array<String>,
+            parentDirIdx = parentArr.copyOf(count),
+            flags = flagsArr.copyOf(count),
+            sizes = sizesArr.copyOf(count),
+            modMs = modArr.copyOf(count),
+            modes = modesArr.copyOf(count),
+            count = count,
+        )
+        cachedSearchIndex = built
+        return built
+    }
+
+    /**
+     * 轻量扁平索引搜索：首次搜索建立极简扁平元数据数组（零 FileNode / 权限字符串 / 目录排序开销），
+     * 后续按键与筛选切换零系统调用直接 O(N) 扫描，仅对最终命中项构造 FileNode。
+     */
+    fun searchFiles(
+        context: Context,
+        currentHomeSegments: List<String>,
+        section: FileToolSection,
+        query: String,
+        scope: FileSearchScope,
+        excludeMode: FileSearchExcludeMode = FileSearchExcludeMode.None,
+        typeFilter: FileTypeFilter = FileTypeFilter.All,
+    ): List<FileSearchHit> {
+        val trimmedQuery = query.trim()
+        if (trimmedQuery.isEmpty()) return emptyList()
+        val queryLower = trimmedQuery.lowercase(Locale.ROOT)
+        val asciiQuery = queryLower.all { it.code < 128 }
+
+        val rootDir: File
+        val startSegments: List<String>
+        val excludeProjectAtRoot: Boolean
+        when (scope) {
+            FileSearchScope.Global -> {
+                rootDir = homeDir(context)
+                startSegments = emptyList()
+                excludeProjectAtRoot = false
+            }
+            FileSearchScope.InDirectory -> {
+                var dir = homeDir(context)
+                for (segment in currentHomeSegments) {
+                    dir = File(dir, segment)
+                    if (isSymbolicLink(dir)) return emptyList()
+                }
+                rootDir = resolveFile(context, currentHomeSegments)
+                startSegments = currentHomeSegments
+                excludeProjectAtRoot = section == FileToolSection.Directory && currentHomeSegments.isEmpty()
+            }
+        }
+
+        val index = getOrBuildFlatIndex(rootDir, startSegments, excludeProjectAtRoot)
+        val results = ArrayList<FileSearchHit>(64)
+        val names = index.names
+        val parentIdx = index.parentDirIdx
+        val flags = index.flags
+        val sizes = index.sizes
+        val mods = index.modMs
+        val modes = index.modes
+        val dirSegs = index.dirSegments
+        val displayParents = arrayOfNulls<String>(dirSegs.size)
+        val idPrefixes = arrayOfNulls<String>(dirSegs.size)
+
+        for (i in 0 until index.count) {
+            if ((i and 0x3FF) == 0 && Thread.currentThread().isInterrupted) throw InterruptedException()
+            val f = flags[i].toInt()
+            val isDir = (f and 1) != 0
+            val modeOk = when (excludeMode) {
+                FileSearchExcludeMode.None -> true
+                FileSearchExcludeMode.ExcludeDirectories -> !isDir
+                FileSearchExcludeMode.ExcludeFiles -> isDir
+            }
+            if (!modeOk) continue
+            val name = names[i]
+            val dIdx = parentIdx[i]
+            val parentSegments = dirSegs[dIdx]
+            val score = FileToolMockData.computeSearchMatchScore(name, isDir, queryLower, parentSegments.size, asciiQuery)
+            if (score < 0) continue
+
+            val isSymlink = (f and 2) != 0
+            val isUnderProjectRoot =
+                parentSegments.size == 1 && parentSegments[0] == FileToolMockData.PROJECT_STORAGE_DIR_NAME
             val entryType = when {
                 !isDir -> FileEntryType.File
                 isUnderProjectRoot -> FileEntryType.ProjectFolder
                 else -> FileEntryType.Folder
             }
-            val sizeBytes = if (isDir) 0L else file.length().coerceAtLeast(0L)
-            val modMs = file.lastModified().takeIf { it > 0L } ?: System.currentTimeMillis()
-            val children = if (isDir && !isSymlink) {
-                scanChildren(file, relSegments, depth + 1)
+            val idPrefix = idPrefixes[dIdx] ?: (if (parentSegments.isEmpty()) "" else parentSegments.joinToString("/", postfix = "/")).also { idPrefixes[dIdx] = it }
+            val node = FileNode(
+                id = idPrefix + name,
+                name = name,
+                type = entryType,
+                sizeBytes = sizes[i],
+                modifiedAtMs = mods[i],
+                permissions = formatPosixPermissions(modes[i]),
+                content = "",
+                children = emptyList(),
+                knownChildCount = null,
+                childrenUnlisted = isDir && !isSymlink,
+            )
+            if (typeFilter.matches(node)) {
+                val displayParent = displayParents[dIdx]
+                    ?: FileToolMockData.toDisplayPath(parentSegments).also { displayParents[dIdx] = it }
+                results.add(
+                    FileSearchHit(
+                        node = node,
+                        parentHomeSegments = parentSegments,
+                        displayParentPath = displayParent,
+                        matchScore = score,
+                    ),
+                )
+            }
+        }
+
+        results.sortWith(FileToolMockData.SEARCH_HIT_COMPARATOR)
+        return results
+    }
+
+    fun scanSearchDirectory(context: Context, segments: List<String>): List<FileNode> {
+        var directory = homeDir(context)
+        for (segment in segments) {
+            directory = File(directory, segment)
+            if (isSymbolicLink(directory)) return emptyList()
+        }
+        return scanChildren(resolveFile(context, segments), segments, depth = segments.size)
+    }
+
+    fun scanDirectoryTree(context: Context, homeSegments: List<String>): List<FileNode> =
+        scanChildren(resolveFile(context, homeSegments), homeSegments, depth = 0)
+
+    private fun scanChildren(
+        dir: File,
+        parentSegments: List<String>,
+        depth: Int,
+        depthLimit: Int = MAX_SCAN_DEPTH,
+        files: Array<File>? = null,
+        previousById: Map<String, FileNode> = emptyMap(),
+    ): List<FileNode> {
+        if (depth >= depthLimit) return emptyList()
+        val rawFiles = files ?: dir.listFiles() ?: return emptyList()
+        val isUnderProjectRoot =
+            parentSegments.size == 1 && parentSegments[0] == FileToolMockData.PROJECT_STORAGE_DIR_NAME
+        val idPrefix = if (parentSegments.isEmpty()) "" else parentSegments.joinToString("/", postfix = "/")
+        val nodes = rawFiles.mapNotNull { file ->
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            val path = file.absolutePath
+            val linkStat = runCatching { Os.lstat(path) }.getOrNull() ?: return@mapNotNull null
+            val isSymlink = OsConstants.S_ISLNK(linkStat.st_mode)
+            val stat = if (isSymlink) runCatching { Os.stat(path) }.getOrNull() ?: linkStat else linkStat
+            val relId = idPrefix + file.name
+            val isDir = OsConstants.S_ISDIR(stat.st_mode)
+            val entryType = when {
+                !isDir -> FileEntryType.File
+                isUnderProjectRoot -> FileEntryType.ProjectFolder
+                else -> FileEntryType.Folder
+            }
+            val sizeBytes = if (isDir || OsConstants.S_ISLNK(stat.st_mode)) 0L else stat.st_size.coerceAtLeast(0L)
+            val modifiedAt = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                stat.st_mtim.tv_sec * 1000L + stat.st_mtim.tv_nsec / 1_000_000L
+            } else {
+                file.lastModified()
+            }
+            val modMs = modifiedAt.takeIf { it > 0L } ?: System.currentTimeMillis()
+            val canReadChildren = isDir && !isSymlink && depth + 1 < depthLimit
+            val childrenUnlisted = isDir && !isSymlink && !canReadChildren
+            val permissions = formatPosixPermissions(stat.st_mode)
+            val cached = previousById[relId]?.takeIf { it.modifiedAtMs == modMs }
+            if (cached != null && cached.type == entryType && cached.sizeBytes == sizeBytes &&
+                cached.permissions == permissions && cached.childrenUnlisted == childrenUnlisted
+            ) return@mapNotNull cached
+
+            val children = if (canReadChildren) {
+                scanChildren(file, parentSegments + file.name, depth + 1, depthLimit)
             } else {
                 emptyList()
             }
@@ -438,33 +817,67 @@ object RealFileStorage {
                 name = file.name,
                 type = entryType,
                 sizeBytes = sizeBytes,
-                sizeText = if (isDir) "" else formatFileSize(sizeBytes),
-                modifiedTime = formatFullEntryTimestamp(modMs),
                 modifiedAtMs = modMs,
-                permissions = readPosixPermissions(file),
+                permissions = permissions,
                 content = "",
                 children = children,
+                knownChildCount = if (childrenUnlisted) cached?.knownChildCount else null,
+                childrenUnlisted = childrenUnlisted,
             )
         }
         return FileToolMockData.sortNodes(nodes)
     }
 
-    private fun readPosixPermissions(file: File): String = runCatching {
-        val perms = Files.getPosixFilePermissions(file.toPath())
-        val rwx = PosixFilePermissions.toString(perms)
-        var mode = 0
-        if (PosixFilePermission.OWNER_READ in perms) mode = mode or 0b100_000_000
-        if (PosixFilePermission.OWNER_WRITE in perms) mode = mode or 0b010_000_000
-        if (PosixFilePermission.OWNER_EXECUTE in perms) mode = mode or 0b001_000_000
-        if (PosixFilePermission.GROUP_READ in perms) mode = mode or 0b000_100_000
-        if (PosixFilePermission.GROUP_WRITE in perms) mode = mode or 0b000_010_000
-        if (PosixFilePermission.GROUP_EXECUTE in perms) mode = mode or 0b000_001_000
-        if (PosixFilePermission.OTHERS_READ in perms) mode = mode or 0b000_000_100
-        if (PosixFilePermission.OTHERS_WRITE in perms) mode = mode or 0b000_000_010
-        if (PosixFilePermission.OTHERS_EXECUTE in perms) mode = mode or 0b000_000_001
-        String.format(Locale.US, "%s (%04o)", rwx, mode)
-    }.getOrElse {
-        if (file.isDirectory) "rwxr-xr-x (0755)" else "rw-r--r-- (0644)"
+    private fun isSymbolicLink(file: File): Boolean =
+        runCatching { OsConstants.S_ISLNK(Os.lstat(file.absolutePath).st_mode) }.getOrDefault(false)
+
+    private fun formatPosixPermissions(statMode: Int): String {
+        val mode = statMode and 0b111_111_111
+        return when (mode) {
+            0b110_100_100 -> "rw-r--r-- (0644)"
+            0b111_101_101 -> "rwxr-xr-x (0755)"
+            0b110_000_000 -> "rw------- (0600)"
+            0b111_000_000 -> "rwx------ (0700)"
+            0b110_110_100 -> "rw-rw-r-- (0664)"
+            0b111_111_101 -> "rwxrwxr-x (0775)"
+            0b110_110_000 -> "rw-rw---- (0660)"
+            0b111_111_000 -> "rwxrwx--- (0770)"
+            0b110_100_000 -> "rw-r----- (0640)"
+            0b111_101_000 -> "rwxr-x--- (0750)"
+            0b100_100_100 -> "r--r--r-- (0444)"
+            0b110_110_110 -> "rw-rw-rw- (0666)"
+            0b111_111_111 -> "rwxrwxrwx (0777)"
+            else -> {
+                val rwx = CharArray(9)
+                for (bit in 8 downTo 0) {
+                    rwx[8 - bit] = if (mode and (1 shl bit) == 0) '-' else "rwx"[(8 - bit) % 3]
+                }
+                "${String(rwx)} (${mode.toString(8).padStart(4, '0')})"
+            }
+        }
+    }
+
+    private fun removeTree(file: File) {
+        val mode = Os.lstat(file.absolutePath).st_mode
+        if (OsConstants.S_ISDIR(mode)) {
+            val children = checkNotNull(file.listFiles()) { "无法读取目录：${file.name}" }
+            children.forEach(::removeTree)
+        }
+        check(file.delete()) { "删除失败：${file.name}" }
+    }
+
+    private fun copyTree(source: File, target: File) {
+        val mode = Os.lstat(source.absolutePath).st_mode
+        when {
+            OsConstants.S_ISLNK(mode) -> Os.symlink(Os.readlink(source.absolutePath), target.absolutePath)
+            OsConstants.S_ISDIR(mode) -> {
+                check(target.mkdir()) { "无法创建目录：${target.name}" }
+                val children = checkNotNull(source.listFiles()) { "无法读取目录：${source.name}" }
+                children.forEach { copyTree(it, File(target, it.name)) }
+            }
+            OsConstants.S_ISREG(mode) -> source.copyTo(target)
+            else -> error("暂不支持复制该文件类型：${source.name}")
+        }
     }
 
     fun createEntry(
@@ -497,7 +910,7 @@ object RealFileStorage {
         check(!dst.exists()) { "目标名称已存在" }
         val moved = src.renameTo(dst)
         if (!moved) {
-            Files.move(src.toPath(), dst.toPath())
+            Os.rename(src.absolutePath, dst.absolutePath)
         }
         dst.setLastModified(System.currentTimeMillis())
         (parentHomeSegments + newName).joinToString("/")
@@ -512,7 +925,7 @@ object RealFileStorage {
         for (name in names) {
             val target = resolveFile(context, parentHomeSegments, name)
             if (target.exists()) {
-                check(target.deleteRecursively()) { "删除失败：$name" }
+                removeTree(target)
                 count++
             }
         }
@@ -533,7 +946,7 @@ object RealFileStorage {
             check(src.exists()) { "源对象不存在：$name" }
             check(!dst.exists()) { "目标已存在同名项：$name" }
             dst.parentFile?.mkdirs()
-            check(src.copyRecursively(dst, overwrite = false)) { "复制失败：$name" }
+            copyTree(src, dst)
             dst.setLastModified(now)
             count++
         }
@@ -556,8 +969,8 @@ object RealFileStorage {
             dst.parentFile?.mkdirs()
             val renamed = src.renameTo(dst)
             if (!renamed) {
-                check(src.copyRecursively(dst, overwrite = false)) { "移动失败：$name" }
-                check(src.deleteRecursively()) { "清理源文件失败：$name" }
+                copyTree(src, dst)
+                removeTree(src)
             }
             dst.setLastModified(now)
             count++
@@ -579,7 +992,11 @@ object RealFileStorage {
         try {
             ZipOutputStream(BufferedOutputStream(FileOutputStream(zipFile))).use { zos ->
                 fun writeEntry(file: File, entryPath: String) {
-                    if (file.isDirectory) {
+                    val mode = Os.lstat(file.absolutePath).st_mode
+                    check(OsConstants.S_ISDIR(mode) || OsConstants.S_ISREG(mode)) {
+                        "无法压缩符号链接或特殊文件：${file.name}"
+                    }
+                    if (OsConstants.S_ISDIR(mode)) {
                         val children = file.listFiles().orEmpty()
                         if (children.isEmpty()) {
                             zos.putNextEntry(ZipEntry("$entryPath/"))
@@ -654,9 +1071,28 @@ object RealFileStorage {
             return outFile
         }
 
+        val MAX_EXTRACT_BYTES = 512L * 1024L * 1024L
+        val MAX_EXTRACT_ENTRIES = 50_000
+        var totalExtractedBytes = 0L
+        var totalExtractedEntries = 0
+
+        fun checkExtractLimits(addedBytes: Int) {
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            totalExtractedBytes += addedBytes
+            check(totalExtractedBytes <= MAX_EXTRACT_BYTES) { "压缩包解压体积超出安全上限" }
+        }
+
+        fun checkEntryLimit() {
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            totalExtractedEntries++
+            check(totalExtractedEntries <= MAX_EXTRACT_ENTRIES) { "压缩包条目数量超出安全上限" }
+        }
+
         fun extractTarStream(input: InputStream) {
             val header = ByteArray(512)
+            var pendingLongName: String? = null
             while (true) {
+                if (Thread.currentThread().isInterrupted) throw InterruptedException()
                 var headerRead = 0
                 while (headerRead < 512) {
                     val n = input.read(header, headerRead, 512 - headerRead)
@@ -675,7 +1111,6 @@ object RealFileStorage {
                     .toByteArray()
                     .toString(Charsets.UTF_8)
                     .trim()
-                val fullName = if (prefix.isNotEmpty()) "$prefix/$rawName" else rawName
                 val sizeStr = header.copyOfRange(124, 136)
                     .takeWhile { it != 0.toByte() }
                     .toByteArray()
@@ -684,36 +1119,52 @@ object RealFileStorage {
                 val entrySize = sizeStr.toLongOrNull(8) ?: 0L
                 val typeFlag = header[156].toInt().toChar()
 
-                if (fullName.isNotEmpty()) {
-                    val target = resolveSafeChild(fullName)
-                    if (typeFlag == '5' || fullName.endsWith("/")) {
-                        target.mkdirs()
-                    } else if (typeFlag == '0' || typeFlag == '\u0000') {
-                        target.parentFile?.mkdirs()
-                        var remaining = entrySize
-                        BufferedOutputStream(FileOutputStream(target)).use { bos ->
-                            while (remaining > 0L) {
-                                val toRead = minOf(remaining, buffer.size.toLong()).toInt()
-                                val n = input.read(buffer, 0, toRead)
+                if (typeFlag == 'L' && entrySize in 1L..65_536L) {
+                    val nameBytes = ByteArray(entrySize.toInt())
+                    var readOff = 0
+                    while (readOff < nameBytes.size) {
+                        val n = input.read(nameBytes, readOff, nameBytes.size - readOff)
+                        if (n <= 0) break
+                        readOff += n
+                    }
+                    pendingLongName = nameBytes.takeWhile { it != 0.toByte() }.toByteArray().toString(Charsets.UTF_8).trim()
+                } else {
+                    val fullName = pendingLongName ?: if (prefix.isNotEmpty()) "$prefix/$rawName" else rawName
+                    pendingLongName = null
+
+                    if (fullName.isNotEmpty()) {
+                        checkEntryLimit()
+                        val target = resolveSafeChild(fullName)
+                        if (typeFlag == '5' || fullName.endsWith("/")) {
+                            target.mkdirs()
+                        } else if (typeFlag == '0' || typeFlag == '\u0000') {
+                            target.parentFile?.mkdirs()
+                            var remaining = entrySize
+                            BufferedOutputStream(FileOutputStream(target)).use { bos ->
+                                while (remaining > 0L) {
+                                    val toRead = minOf(remaining, buffer.size.toLong()).toInt()
+                                    val n = input.read(buffer, 0, toRead)
+                                    if (n <= 0) break
+                                    checkExtractLimits(n)
+                                    bos.write(buffer, 0, n)
+                                    remaining -= n
+                                }
+                            }
+                        } else {
+                            var toSkip = entrySize
+                            while (toSkip > 0L) {
+                                val n = input.read(buffer, 0, minOf(toSkip, buffer.size.toLong()).toInt())
                                 if (n <= 0) break
-                                bos.write(buffer, 0, n)
-                                remaining -= n
+                                toSkip -= n
                             }
                         }
-                    } else {
+                    } else if (entrySize > 0L) {
                         var toSkip = entrySize
                         while (toSkip > 0L) {
                             val n = input.read(buffer, 0, minOf(toSkip, buffer.size.toLong()).toInt())
                             if (n <= 0) break
                             toSkip -= n
                         }
-                    }
-                } else if (entrySize > 0L) {
-                    var toSkip = entrySize
-                    while (toSkip > 0L) {
-                        val n = input.read(buffer, 0, minOf(toSkip, buffer.size.toLong()).toInt())
-                        if (n <= 0) break
-                        toSkip -= n
                     }
                 }
 
@@ -735,6 +1186,7 @@ object RealFileStorage {
                             val entry = zis.nextEntry ?: break
                             val entryName = entry.name
                             if (entryName.isNotBlank()) {
+                                checkEntryLimit()
                                 val outFile = resolveSafeChild(entryName)
                                 if (entry.isDirectory || entryName.endsWith("/")) {
                                     outFile.mkdirs()
@@ -744,6 +1196,7 @@ object RealFileStorage {
                                         while (true) {
                                             val read = zis.read(buffer)
                                             if (read <= 0) break
+                                            checkExtractLimits(read)
                                             bos.write(buffer, 0, read)
                                         }
                                     }
@@ -764,6 +1217,7 @@ object RealFileStorage {
                     }
                 }
                 isPlainGz -> {
+                    checkEntryLimit()
                     val innerName = archiveName.dropLast(3).ifBlank { "extracted_file" }
                     val outFile = resolveSafeChild(innerName)
                     outFile.parentFile?.mkdirs()
@@ -772,6 +1226,7 @@ object RealFileStorage {
                             while (true) {
                                 val read = gis.read(buffer)
                                 if (read <= 0) break
+                                checkExtractLimits(read)
                                 bos.write(buffer, 0, read)
                             }
                         }
@@ -781,7 +1236,7 @@ object RealFileStorage {
             outputDir.setLastModified(System.currentTimeMillis())
             outputDir
         } catch (t: Throwable) {
-            runCatching { outputDir.deleteRecursively() }
+            runCatching { removeTree(outputDir) }
             throw t
         }
     }
@@ -793,7 +1248,16 @@ object RealFileStorage {
     ): Result<String> = runCatching {
         val file = resolveFile(context, parentHomeSegments, fileName)
         check(file.exists() && file.isFile) { "文件不存在" }
-        check(file.length() <= MAX_EDITOR_FILE_BYTES) { "文件过大，暂不支持文本编辑" }
+        val len = file.length()
+        check(len <= MAX_EDITOR_FILE_BYTES) { "文件过大，暂不支持文本编辑" }
+        if (len > 0L) {
+            val probeSize = minOf(len, 8192L).toInt()
+            val probe = ByteArray(probeSize)
+            val read = FileInputStream(file).use { it.read(probe) }
+            for (i in 0 until read) {
+                check(probe[i].toInt() != 0) { "检测到二进制内容，暂不支持以文本编辑" }
+            }
+        }
         file.readText(Charsets.UTF_8)
     }
 
@@ -804,8 +1268,32 @@ object RealFileStorage {
         content: String,
     ): Result<Unit> = runCatching {
         val file = resolveFile(context, parentHomeSegments, fileName)
-        file.parentFile?.mkdirs()
-        file.writeText(content, Charsets.UTF_8)
+        val parent = file.parentFile
+        parent?.mkdirs()
+        val existingMode = runCatching { Os.lstat(file.absolutePath).st_mode and 0b111_111_111 }.getOrNull()
+        val isSymlink = isSymbolicLink(file)
+        if (!isSymlink && parent != null) {
+            val temp = File(parent, ".${file.name}.${System.nanoTime()}.tmp")
+            try {
+                temp.writeText(content, Charsets.UTF_8)
+                if (existingMode != null) {
+                    runCatching { Os.chmod(temp.absolutePath, existingMode) }
+                }
+                try {
+                    Os.rename(temp.absolutePath, file.absolutePath)
+                } catch (_: Throwable) {
+                    if (!temp.renameTo(file)) {
+                        file.writeText(content, Charsets.UTF_8)
+                        temp.delete()
+                    }
+                }
+            } catch (t: Throwable) {
+                runCatching { temp.delete() }
+                throw t
+            }
+        } else {
+            file.writeText(content, Charsets.UTF_8)
+        }
         file.setLastModified(System.currentTimeMillis())
     }
 
@@ -833,34 +1321,64 @@ object FileToolMockData {
     const val PROJECT_STORAGE_DIR_NAME = "project-storage"
     const val REAL_PROJECT_STORAGE_PATH = "$REAL_HOME_PATH/$PROJECT_STORAGE_DIR_NAME"
 
-    /**
-     * 无 Context 兜底树（实际运行时由 RealFileStorage.ensureInitializedAndScan 从真实本地磁盘加载）。
-     */
-    fun initialHomeTree(): List<FileNode> {
-        val pastMs = computeDemoPastTimestampMs()
-        val demoBytes = RealFileStorage.DEMO_TEST_FILE_CONTENT.toByteArray(Charsets.UTF_8).size.toLong()
-        return sortNodes(
-            listOf(
-                FileNode(
-                    id = PROJECT_STORAGE_DIR_NAME,
-                    name = PROJECT_STORAGE_DIR_NAME,
-                    type = FileEntryType.Folder,
-                    modifiedAtMs = pastMs,
-                    modifiedTime = formatFullEntryTimestamp(pastMs),
-                    children = emptyList(),
-                ),
-                FileNode(
-                    id = RealFileStorage.DEMO_TEST_FILE_NAME,
-                    name = RealFileStorage.DEMO_TEST_FILE_NAME,
-                    type = FileEntryType.File,
-                    sizeBytes = demoBytes,
-                    sizeText = formatFileSize(demoBytes),
-                    modifiedAtMs = pastMs,
-                    modifiedTime = formatFullEntryTimestamp(pastMs),
-                    content = RealFileStorage.DEMO_TEST_FILE_CONTENT,
-                ),
-            ),
-        )
+    private val SORT_NEWEST_FIRST = Comparator<FileNode> { a, b ->
+        val dirCmp = (if (a.isDirectory) 0 else 1) - (if (b.isDirectory) 0 else 1)
+        if (dirCmp != 0) return@Comparator dirCmp
+        val timeCmp = b.modifiedAtMs.compareTo(a.modifiedAtMs)
+        if (timeCmp != 0) return@Comparator timeCmp
+        a.name.compareTo(b.name, ignoreCase = true)
+    }
+
+    private val SORT_OLDEST_FIRST = Comparator<FileNode> { a, b ->
+        val dirCmp = (if (a.isDirectory) 0 else 1) - (if (b.isDirectory) 0 else 1)
+        if (dirCmp != 0) return@Comparator dirCmp
+        val timeCmp = a.modifiedAtMs.compareTo(b.modifiedAtMs)
+        if (timeCmp != 0) return@Comparator timeCmp
+        a.name.compareTo(b.name, ignoreCase = true)
+    }
+
+    private val SORT_NAME_ASC = Comparator<FileNode> { a, b ->
+        val dirCmp = (if (a.isDirectory) 0 else 1) - (if (b.isDirectory) 0 else 1)
+        if (dirCmp != 0) return@Comparator dirCmp
+        a.name.compareTo(b.name, ignoreCase = true)
+    }
+
+    private val SORT_NAME_DESC = Comparator<FileNode> { a, b ->
+        val dirCmp = (if (a.isDirectory) 0 else 1) - (if (b.isDirectory) 0 else 1)
+        if (dirCmp != 0) return@Comparator dirCmp
+        b.name.compareTo(a.name, ignoreCase = true)
+    }
+
+    private val SORT_SIZE_DESC = Comparator<FileNode> { a, b ->
+        val dirCmp = (if (a.isDirectory) 0 else 1) - (if (b.isDirectory) 0 else 1)
+        if (dirCmp != 0) return@Comparator dirCmp
+        val aSize = if (a.isDirectory) a.itemCount.toLong() else a.sizeBytes
+        val bSize = if (b.isDirectory) b.itemCount.toLong() else b.sizeBytes
+        val sizeCmp = bSize.compareTo(aSize)
+        if (sizeCmp != 0) return@Comparator sizeCmp
+        a.name.compareTo(b.name, ignoreCase = true)
+    }
+
+    private val SORT_SIZE_ASC = Comparator<FileNode> { a, b ->
+        val dirCmp = (if (a.isDirectory) 0 else 1) - (if (b.isDirectory) 0 else 1)
+        if (dirCmp != 0) return@Comparator dirCmp
+        val aSize = if (a.isDirectory) a.itemCount.toLong() else a.sizeBytes
+        val bSize = if (b.isDirectory) b.itemCount.toLong() else b.sizeBytes
+        val sizeCmp = aSize.compareTo(bSize)
+        if (sizeCmp != 0) return@Comparator sizeCmp
+        a.name.compareTo(b.name, ignoreCase = true)
+    }
+
+    internal val SEARCH_HIT_COMPARATOR = Comparator<FileSearchHit> { a, b ->
+        val scoreCmp = b.matchScore.compareTo(a.matchScore)
+        if (scoreCmp != 0) return@Comparator scoreCmp
+        val lenCmp = a.node.name.length.compareTo(b.node.name.length)
+        if (lenCmp != 0) return@Comparator lenCmp
+        val timeCmp = b.node.modifiedAtMs.compareTo(a.node.modifiedAtMs)
+        if (timeCmp != 0) return@Comparator timeCmp
+        val nameCmp = a.node.name.compareTo(b.node.name, ignoreCase = true)
+        if (nameCmp != 0) return@Comparator nameCmp
+        a.displayParentPath.compareTo(b.displayParentPath)
     }
 
     /**
@@ -870,29 +1388,14 @@ object FileToolMockData {
         nodes: List<FileNode>,
         sortOrder: EntrySortOrder = EntrySortOrder.NewestFirst,
     ): List<FileNode> {
-        val comparator: Comparator<FileNode> = when (sortOrder) {
-            EntrySortOrder.NewestFirst -> compareBy<FileNode>(
-                { if (it.isDirectory) 0 else 1 },
-                { -it.modifiedAtMs },
-                { it.name.lowercase(Locale.ROOT) },
-            )
-            EntrySortOrder.OldestFirst -> compareBy<FileNode>(
-                { if (it.isDirectory) 0 else 1 },
-                { it.modifiedAtMs },
-                { it.name.lowercase(Locale.ROOT) },
-            )
-            EntrySortOrder.NameAsc -> compareBy<FileNode>(
-                { if (it.isDirectory) 0 else 1 },
-                { it.name.lowercase(Locale.ROOT) },
-            )
-            EntrySortOrder.NameDesc -> compareBy<FileNode> { if (it.isDirectory) 0 else 1 }
-                .thenByDescending { it.name.lowercase(Locale.ROOT) }
-            EntrySortOrder.SizeDesc -> compareBy<FileNode> { if (it.isDirectory) 0 else 1 }
-                .thenByDescending { if (it.isDirectory) it.itemCount.toLong() else it.sizeBytes }
-                .thenBy { it.name.lowercase(Locale.ROOT) }
-            EntrySortOrder.SizeAsc -> compareBy<FileNode> { if (it.isDirectory) 0 else 1 }
-                .thenBy { if (it.isDirectory) it.itemCount.toLong() else it.sizeBytes }
-                .thenBy { it.name.lowercase(Locale.ROOT) }
+        if (nodes.size <= 1) return nodes
+        val comparator = when (sortOrder) {
+            EntrySortOrder.NewestFirst -> SORT_NEWEST_FIRST
+            EntrySortOrder.OldestFirst -> SORT_OLDEST_FIRST
+            EntrySortOrder.NameAsc -> SORT_NAME_ASC
+            EntrySortOrder.NameDesc -> SORT_NAME_DESC
+            EntrySortOrder.SizeDesc -> SORT_SIZE_DESC
+            EntrySortOrder.SizeAsc -> SORT_SIZE_ASC
         }
         return nodes.sortedWith(comparator)
     }
@@ -907,23 +1410,20 @@ object FileToolMockData {
         }
 
     /**
-     * 生成真实绝对路径（不带 ~/home 别名）。
+     * 生成真实绝对路径（不带 ~ 别名）。
      */
     fun toRealAbsolutePath(homeSegments: List<String>, nodeName: String? = null): String {
         val all = if (nodeName != null) homeSegments + nodeName else homeSegments
         return if (all.isEmpty()) REAL_HOME_PATH else "$REAL_HOME_PATH/${all.joinToString("/")}"
     }
 
-    /**
-     * 生成用于界面路径栏的友好展示路径（~/home/... 或 ~/project-storage/...）。
-     */
-    fun toDisplayPath(homeSegments: List<String>): String = when {
-        homeSegments.isEmpty() -> "~/home"
-        homeSegments.first() == PROJECT_STORAGE_DIR_NAME -> {
-            val rest = homeSegments.drop(1)
-            if (rest.isEmpty()) "~/project-storage" else "~/project-storage/${rest.joinToString("/")}"
-        }
-        else -> "~/home/${homeSegments.joinToString("/")}"
+    /** Display the short path used by the file browser, search and directory picker. */
+    fun toDisplayPath(homeSegments: List<String>): String {
+        val isProjectPath = homeSegments.firstOrNull() == PROJECT_STORAGE_DIR_NAME
+        val section = if (isProjectPath) FileToolSection.Project else FileToolSection.Directory
+        val relative = if (isProjectPath) homeSegments.drop(1) else homeSegments
+        return if (relative.isEmpty()) section.rootDisplayPath
+        else section.rootDisplayPath + "/" + relative.joinToString("/")
     }
 
     fun isProjectStorageRoot(homeSegments: List<String>): Boolean =
@@ -1002,9 +1502,75 @@ object FileToolMockData {
         return sortNodes(filtered, sortOrder)
     }
 
+    private fun indexOfAsciiIgnoreCase(name: String, queryLower: String): Int {
+        val qLen = queryLower.length
+        val maxStart = name.length - qLen
+        if (maxStart < 0) return -1
+        val firstLower = queryLower[0].code
+        val firstUpper = if (firstLower in 'a'.code..'z'.code) firstLower - 32 else firstLower
+        var i = 0
+        while (i <= maxStart) {
+            val c = name[i].code
+            if (c == firstLower || c == firstUpper) {
+                var j = 1
+                while (j < qLen) {
+                    var nc = name[i + j].code
+                    if (nc in 'A'.code..'Z'.code) nc += 32
+                    if (nc != queryLower[j].code) break
+                    j++
+                }
+                if (j == qLen) return i
+            }
+            i++
+        }
+        return -1
+    }
+
+    private fun isPureAscii(s: String): Boolean {
+        for (i in 0 until s.length) {
+            if (s[i].code >= 128) return false
+        }
+        return true
+    }
+
+    internal fun computeSearchMatchScore(
+        name: String,
+        isDirectory: Boolean,
+        queryLower: String,
+        depth: Int,
+        asciiQuery: Boolean = isPureAscii(queryLower),
+    ): Int {
+        val matchIndex = if (asciiQuery) {
+            indexOfAsciiIgnoreCase(name, queryLower)
+        } else {
+            name.indexOf(queryLower, ignoreCase = true)
+        }
+        if (matchIndex < 0) return -1
+
+        val nameLen = name.length
+        val queryLen = queryLower.length
+        val dotIndex = if (!isDirectory) name.lastIndexOf('.') else -1
+        val stemLen = if (dotIndex > 0) dotIndex else nameLen
+
+        val tierScore = when {
+            nameLen == queryLen -> 10_000
+            stemLen == queryLen && matchIndex == 0 -> 8_500
+            matchIndex == 0 -> 7_000
+            matchIndex > 0 && isSearchWordBoundary(name[matchIndex - 1]) -> 5_500
+            else -> 4_000
+        }
+        val coverageBonus = ((queryLen.toFloat() / nameLen.coerceAtLeast(1)) * 500f).toInt()
+        val positionPenalty = (matchIndex * 12).coerceAtMost(360)
+        val depthPenalty = (depth * 8).coerceAtMost(120)
+        return tierScore + coverageBonus - positionPenalty - depthPenalty
+    }
+
+    private fun isSearchWordBoundary(c: Char): Boolean =
+        c == '_' || c == '-' || c == '.' || c == ' ' || c == '/'
+
     /**
      * 递归搜索文件/目录，并按匹配程度从高到低排序（不再强行将目录置顶于文件之上）：
-     * - 根目录默认 Global（跨 ~/home 与 ~/project-storage）；子目录默认 InDirectory（仅当前目录及全部子目录）；
+     * - 根目录默认 Global（跨 HOME 与 ~/project-storage）；子目录默认 InDirectory（仅当前目录及全部子目录）；
      * - 支持通过 excludeMode 排除目录或排除文件。
      */
     fun searchNodes(
@@ -1015,40 +1581,23 @@ object FileToolMockData {
         scope: FileSearchScope,
         excludeMode: FileSearchExcludeMode = FileSearchExcludeMode.None,
         typeFilter: FileTypeFilter = FileTypeFilter.All,
+        startsAtCurrentDirectory: Boolean = false,
     ): List<FileSearchHit> {
         val trimmedQuery = query.trim()
         if (trimmedQuery.isEmpty()) return emptyList()
         val queryLower = trimmedQuery.lowercase(Locale.ROOT)
+        val asciiQuery = queryLower.all { it.code < 128 }
 
-        fun computeMatchScore(node: FileNode, depth: Int): Int {
-            val nameLower = node.name.lowercase(Locale.ROOT)
-            val matchIndex = nameLower.indexOf(queryLower)
-            if (matchIndex < 0) return -1
-
-            val dotIndex = if (!node.isDirectory) nameLower.lastIndexOf('.') else -1
-            val stemLower = if (dotIndex > 0) nameLower.substring(0, dotIndex) else nameLower
-
-            val tierScore = when {
-                nameLower == queryLower -> 10_000
-                stemLower == queryLower -> 8_500
-                nameLower.startsWith(queryLower) -> 7_000
-                matchIndex > 0 && nameLower[matchIndex - 1] in charArrayOf('_', '-', '.', ' ', '/') -> 5_500
-                else -> 4_000
-            }
-            val coverageBonus = ((queryLower.length.toFloat() / nameLower.length.coerceAtLeast(1)) * 500f).toInt()
-            val positionPenalty = (matchIndex * 12).coerceAtMost(360)
-            val depthPenalty = (depth * 8).coerceAtMost(120)
-            return tierScore + coverageBonus - positionPenalty - depthPenalty
-        }
-
-        val results = mutableListOf<FileSearchHit>()
+        val results = ArrayList<FileSearchHit>(64)
 
         fun walk(
             entries: List<FileNode>,
             parentSegments: List<String>,
             excludeProjectStorageAtHomeRoot: Boolean,
         ) {
+            var cachedDisplayParent: String? = null
             for (node in entries) {
+                if (Thread.currentThread().isInterrupted) throw InterruptedException()
                 val isProjectContainer = parentSegments.isEmpty() &&
                     node.isDirectory &&
                     node.name == PROJECT_STORAGE_DIR_NAME
@@ -1056,13 +1605,15 @@ object FileToolMockData {
                     continue
                 }
                 if (!isProjectContainer && excludeMode.matches(node) && typeFilter.matches(node)) {
-                    val score = computeMatchScore(node, parentSegments.size)
+                    val score = computeSearchMatchScore(node.name, node.isDirectory, queryLower, parentSegments.size, asciiQuery)
                     if (score >= 0) {
+                        val displayParent = cachedDisplayParent
+                            ?: toDisplayPath(parentSegments).also { cachedDisplayParent = it }
                         results.add(
                             FileSearchHit(
                                 node = node,
                                 parentHomeSegments = parentSegments,
-                                displayParentPath = toDisplayPath(parentSegments),
+                                displayParentPath = displayParent,
                                 matchScore = score,
                             ),
                         )
@@ -1081,7 +1632,7 @@ object FileToolMockData {
         when (scope) {
             FileSearchScope.InDirectory -> {
                 var startEntries = homeRoot
-                for (segment in currentHomeSegments) {
+                for (segment in if (startsAtCurrentDirectory) emptyList() else currentHomeSegments) {
                     val match = startEntries.firstOrNull { it.isDirectory && it.name == segment }
                         ?: return emptyList()
                     startEntries = match.children
@@ -1102,13 +1653,8 @@ object FileToolMockData {
         }
 
         // 严格按匹配程度降序排列；同分按名称短优先、修改时间新优先、名称升序稳定兜底
-        return results.sortedWith(
-            compareByDescending<FileSearchHit> { it.matchScore }
-                .thenBy { it.node.name.length }
-                .thenByDescending { it.node.modifiedAtMs }
-                .thenBy { it.node.name.lowercase(Locale.ROOT) }
-                .thenBy { it.displayParentPath },
-        )
+        results.sortWith(SEARCH_HIT_COMPARATOR)
+        return results
     }
 
     fun calculateRecursiveStats(node: FileNode): Pair<Long, Int> {
@@ -1183,6 +1729,22 @@ object FileToolMockData {
         sourceNodes: List<FileNode>,
         targetSegments: List<String>,
         archiveFileName: String? = null,
+    ): String? = validateTransferTargetEntries(
+        purpose = purpose,
+        targetEntries = resolveNodes(homeRoot, targetSegments),
+        sourceParentSegments = sourceParentSegments,
+        sourceNodes = sourceNodes,
+        targetSegments = targetSegments,
+        archiveFileName = archiveFileName,
+    )
+
+    fun validateTransferTargetEntries(
+        purpose: DirectoryPickerPurpose,
+        targetEntries: List<FileNode>,
+        sourceParentSegments: List<String>,
+        sourceNodes: List<FileNode>,
+        targetSegments: List<String>,
+        archiveFileName: String? = null,
     ): String? {
         if (sourceNodes.isEmpty()) return "未选择任何对象"
 
@@ -1194,8 +1756,7 @@ object FileToolMockData {
         // 压缩保存至指定目录
         if (purpose == DirectoryPickerPurpose.Compress) {
             val zipName = archiveFileName ?: return "压缩包名称无效"
-            val targetChildren = resolveNodes(homeRoot, targetSegments)
-            if (targetChildren.any { it.name == zipName }) {
+            if (targetEntries.any { it.name == zipName }) {
                 return "目标目录存在同名文件"
             }
             // 禁止将压缩包保存到待压缩目录自身或其内部子目录
@@ -1213,8 +1774,7 @@ object FileToolMockData {
         // 解压保存至指定目录
         if (purpose == DirectoryPickerPurpose.Extract) {
             val folderName = archiveFileName ?: return "解压目录名称无效"
-            val targetChildren = resolveNodes(homeRoot, targetSegments)
-            if (targetChildren.any { it.name == folderName }) {
+            if (targetEntries.any { it.name == folderName }) {
                 return "目标目录存在同名项"
             }
             return null
@@ -1234,10 +1794,12 @@ object FileToolMockData {
             }
         }
 
-        val targetChildren = resolveNodes(homeRoot, targetSegments)
-        val existingNames = targetChildren.map { it.name }.toSet()
-        if (sourceNodes.any { it.name in existingNames }) {
-            return "目标目录存在同名项"
+        if (targetEntries.isNotEmpty()) {
+            val existingNames = HashSet<String>(targetEntries.size * 2)
+            for (entry in targetEntries) existingNames.add(entry.name)
+            if (sourceNodes.any { it.name in existingNames }) {
+                return "目标目录存在同名项"
+            }
         }
 
         return null

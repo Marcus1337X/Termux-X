@@ -2,6 +2,7 @@ package com.termux.x.ui.components
 
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.os.Build
 import android.view.RoundedCorner
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -115,6 +116,7 @@ private fun rememberBottomCornerSafeHorizontalPadding(bottomOffset: Dp = 24.dp):
     val density = LocalDensity.current
 
     return remember(view, context, density, bottomOffset) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return@remember 0.dp
         val display = view.display ?: runCatching { context.display }.getOrNull()
         val blPx = display?.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT)?.radius
             ?: display?.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT)?.radius

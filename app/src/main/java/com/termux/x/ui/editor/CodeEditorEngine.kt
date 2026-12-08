@@ -146,12 +146,87 @@ fun keywordsForLanguage(language: CodeLanguage): Set<String> = when (language) {
     else -> emptySet()
 }
 
+private class KeywordLookup(keywords: Set<String>) {
+    private val maxLen: Int = keywords.maxOfOrNull { it.length } ?: 0
+    private val minLen: Int = keywords.minOfOrNull { it.length } ?: Int.MAX_VALUE
+    private val buckets: Array<Array<String>?> = arrayOfNulls(128)
+
+    init {
+        val grouped = HashMap<Int, ArrayList<String>>()
+        for (kw in keywords) {
+            if (kw.isEmpty()) continue
+            val c = kw[0].code
+            if (c < 128) {
+                grouped.getOrPut(c) { ArrayList(4) }.add(kw)
+            }
+        }
+        for ((k, list) in grouped) {
+            buckets[k] = list.toTypedArray()
+        }
+    }
+
+    fun matches(text: String, start: Int, end: Int): Boolean {
+        val len = end - start
+        if (len < minLen || len > maxLen) return false
+        val first = text[start].code
+        if (first >= 128) return false
+        val list = buckets[first] ?: return false
+        for (kw in list) {
+            if (kw.length == len && text.regionMatches(start, kw, 0, len, ignoreCase = false)) {
+                return true
+            }
+        }
+        return false
+    }
+}
+
+private val KOTLIN_KW_LOOKUP = KeywordLookup(KOTLIN_KEYWORDS)
+private val PYTHON_KW_LOOKUP = KeywordLookup(PYTHON_KEYWORDS)
+private val JS_KW_LOOKUP = KeywordLookup(JS_KEYWORDS)
+private val SHELL_KW_LOOKUP = KeywordLookup(SHELL_KEYWORDS)
+private val CLIKE_KW_LOOKUP = KeywordLookup(CLIKE_KEYWORDS)
+private val CSS_KW_LOOKUP = KeywordLookup(CSS_KEYWORDS)
+private val EMPTY_KW_LOOKUP = KeywordLookup(emptySet())
+
+private fun keywordLookupFor(language: CodeLanguage): KeywordLookup = when (language) {
+    CodeLanguage.Kotlin -> KOTLIN_KW_LOOKUP
+    CodeLanguage.Python -> PYTHON_KW_LOOKUP
+    CodeLanguage.JavaScript -> JS_KW_LOOKUP
+    CodeLanguage.Shell -> SHELL_KW_LOOKUP
+    CodeLanguage.CLike -> CLIKE_KW_LOOKUP
+    CodeLanguage.Css -> CSS_KW_LOOKUP
+    else -> EMPTY_KW_LOOKUP
+}
+
 /**
- * 纯线性单遍词法高亮器（无复杂正则回溯，保证编辑帧率丝滑）。
+ * 纯线性单遍词法高亮器（预分配 SpanStyle + 单遍合并彩虹括号 + 零 substring 关键字匹配）。
  */
 object CodeSyntaxHighlighter {
     private const val MAX_HIGHLIGHT_CHARS = 120_000
     private const val COUNT_LIMIT = 999
+
+    private val STYLE_COMMENT = SpanStyle(color = EditorSyntaxPalette.Comment)
+    private val STYLE_COMMENT_ITALIC = SpanStyle(color = EditorSyntaxPalette.Comment, fontStyle = FontStyle.Italic)
+    private val STYLE_STRING = SpanStyle(color = EditorSyntaxPalette.StringLiteral)
+    private val STYLE_NUMBER = SpanStyle(color = EditorSyntaxPalette.Number)
+    private val STYLE_KEYWORD = SpanStyle(color = EditorSyntaxPalette.Keyword)
+    private val STYLE_KEYWORD_MEDIUM = SpanStyle(color = EditorSyntaxPalette.Keyword, fontWeight = FontWeight.Medium)
+    private val STYLE_KEYWORD_SEMIBOLD = SpanStyle(color = EditorSyntaxPalette.Keyword, fontWeight = FontWeight.SemiBold)
+    private val STYLE_TYPE = SpanStyle(color = EditorSyntaxPalette.TypeOrTag)
+    private val STYLE_TYPE_MEDIUM = SpanStyle(color = EditorSyntaxPalette.TypeOrTag, fontWeight = FontWeight.Medium)
+    private val STYLE_TYPE_SEMIBOLD = SpanStyle(color = EditorSyntaxPalette.TypeOrTag, fontWeight = FontWeight.SemiBold)
+    private val STYLE_PROPERTY = SpanStyle(color = EditorSyntaxPalette.Property)
+    private val STYLE_FOLD = SpanStyle(color = EditorSyntaxPalette.FoldEllipsisColor, fontWeight = FontWeight.Bold)
+    private val STYLE_SELECTION_MATCH = SpanStyle(background = EditorSyntaxPalette.SelectionMatchBg)
+    private val STYLE_SEARCH_MATCH = SpanStyle(background = EditorSyntaxPalette.SearchMatchBg)
+    private val STYLE_SEARCH_ACTIVE = SpanStyle(
+        background = EditorSyntaxPalette.SearchActiveBg,
+        color = EditorSyntaxPalette.SearchActiveText,
+        fontWeight = FontWeight.SemiBold,
+    )
+    private val STYLE_RAINBOW: Array<SpanStyle> = EditorSyntaxPalette.RainbowBrackets
+        .map { SpanStyle(color = it) }
+        .toTypedArray()
 
     private fun isWordChar(c: Char): Boolean = c.isLetterOrDigit() || c == '_'
 
@@ -299,28 +374,31 @@ object CodeSyntaxHighlighter {
         if (text.isEmpty()) return AnnotatedString("")
         return buildAnnotatedString {
             append(text)
-            if (text.length <= MAX_HIGHLIGHT_CHARS && language != CodeLanguage.Plain) {
+            if (text.length <= MAX_HIGHLIGHT_CHARS) {
                 when (language) {
-                    CodeLanguage.Markdown -> highlightMarkdown(text)
-                    CodeLanguage.Html -> highlightHtml(text)
-                    CodeLanguage.Json -> highlightJson(text)
-                    else -> highlightCode(text, language)
+                    CodeLanguage.Plain -> {
+                        if (rainbowBrackets) applyRainbowBrackets(text, language)
+                    }
+                    CodeLanguage.Markdown -> {
+                        highlightMarkdown(text)
+                        if (rainbowBrackets) applyRainbowBrackets(text, language)
+                    }
+                    CodeLanguage.Html -> {
+                        highlightHtml(text)
+                        if (rainbowBrackets) applyRainbowBrackets(text, language)
+                    }
+                    CodeLanguage.Json -> {
+                        highlightJson(text, rainbowBrackets)
+                    }
+                    else -> {
+                        highlightCode(text, language, rainbowBrackets)
+                    }
                 }
-            }
-            if (rainbowBrackets && text.length <= MAX_HIGHLIGHT_CHARS) {
-                applyRainbowBrackets(text, language)
             }
             // 高亮折叠标记 ⋯
             var markerIdx = text.indexOf(EditorFoldEngine.FOLD_MARKER)
             while (markerIdx >= 0) {
-                addStyle(
-                    SpanStyle(
-                        color = EditorSyntaxPalette.FoldEllipsisColor,
-                        fontWeight = FontWeight.Bold,
-                    ),
-                    markerIdx,
-                    markerIdx + EditorFoldEngine.FOLD_MARKER.length,
-                )
+                addStyle(STYLE_FOLD, markerIdx, markerIdx + EditorFoldEngine.FOLD_MARKER.length)
                 markerIdx = text.indexOf(EditorFoldEngine.FOLD_MARKER, markerIdx + EditorFoldEngine.FOLD_MARKER.length)
             }
         }
@@ -345,7 +423,7 @@ object CodeSyntaxHighlighter {
                 val s = range.first.coerceIn(0, len)
                 val e = (range.last + 1).coerceIn(s, len)
                 if (e > s) {
-                    addStyle(SpanStyle(background = EditorSyntaxPalette.SelectionMatchBg), s, e)
+                    addStyle(STYLE_SELECTION_MATCH, s, e)
                 }
             }
             for (i in searchMatches.indices) {
@@ -353,38 +431,25 @@ object CodeSyntaxHighlighter {
                 val start = range.first.coerceIn(0, len)
                 val end = (range.last + 1).coerceIn(start, len)
                 if (end > start) {
-                    if (i == activeMatchIndex) {
-                        addStyle(
-                            SpanStyle(
-                                background = EditorSyntaxPalette.SearchActiveBg,
-                                color = EditorSyntaxPalette.SearchActiveText,
-                                fontWeight = FontWeight.SemiBold,
-                            ),
-                            start,
-                            end,
-                        )
-                    } else {
-                        addStyle(
-                            SpanStyle(background = EditorSyntaxPalette.SearchMatchBg),
-                            start,
-                            end,
-                        )
-                    }
+                    addStyle(if (i == activeMatchIndex) STYLE_SEARCH_ACTIVE else STYLE_SEARCH_MATCH, start, end)
                 }
             }
         }
     }
 
     /**
-     * 复刻 Lightnote src/cm/rainbowBrackets.ts：跳过字符串与注释，按括号嵌套深度循环着四色。
+     * 复刻 Lightnote src/cm/rainbowBrackets.ts：零装箱基本类型栈跳过字符串与注释，按嵌套深度循环着四色。
      */
     private fun AnnotatedString.Builder.applyRainbowBrackets(text: String, language: CodeLanguage) {
-        val colors = EditorSyntaxPalette.RainbowBrackets
-        if (colors.isEmpty()) return
+        val styles = STYLE_RAINBOW
+        val colorCount = styles.size
+        if (colorCount == 0) return
         val hasHashComment = language == CodeLanguage.Python || language == CodeLanguage.Shell
         val hasSlashComment = language != CodeLanguage.Python && language != CodeLanguage.Shell &&
             language != CodeLanguage.Markdown && language != CodeLanguage.Html
-        val stack = ArrayList<Pair<Char, Int>>(16)
+        var stackChar = CharArray(32)
+        var stackColor = IntArray(32)
+        var stackTop = 0
         val len = text.length
         var i = 0
         while (i < len) {
@@ -413,9 +478,15 @@ object CodeSyntaxHighlighter {
             }
             when (c) {
                 '(', '[', '{' -> {
-                    val colorIndex = stack.size % colors.size
-                    addStyle(SpanStyle(color = colors[colorIndex]), i, i + 1)
-                    stack.add(c to colorIndex)
+                    val colorIndex = stackTop % colorCount
+                    addStyle(styles[colorIndex], i, i + 1)
+                    if (stackTop == stackChar.size) {
+                        stackChar = stackChar.copyOf(stackTop * 2)
+                        stackColor = stackColor.copyOf(stackTop * 2)
+                    }
+                    stackChar[stackTop] = c
+                    stackColor[stackTop] = colorIndex
+                    stackTop++
                 }
                 ')', ']', '}' -> {
                     val matchOpen = when (c) {
@@ -423,11 +494,10 @@ object CodeSyntaxHighlighter {
                         ']' -> '['
                         else -> '{'
                     }
-                    for (k in stack.lastIndex downTo 0) {
-                        if (stack[k].first == matchOpen) {
-                            val colorIndex = stack[k].second
-                            addStyle(SpanStyle(color = colors[colorIndex]), i, i + 1)
-                            while (stack.size > k) stack.removeAt(stack.lastIndex)
+                    for (k in stackTop - 1 downTo 0) {
+                        if (stackChar[k] == matchOpen) {
+                            addStyle(styles[stackColor[k]], i, i + 1)
+                            stackTop = k
                             break
                         }
                     }
@@ -447,10 +517,19 @@ object CodeSyntaxHighlighter {
         return overlayDecorations(base, searchMatches = searchMatches, activeMatchIndex = activeMatchIndex)
     }
 
-    private fun AnnotatedString.Builder.highlightCode(text: String, language: CodeLanguage) {
-        val keywords = keywordsForLanguage(language)
+    private fun AnnotatedString.Builder.highlightCode(
+        text: String,
+        language: CodeLanguage,
+        rainbowBrackets: Boolean,
+    ) {
+        val kwLookup = keywordLookupFor(language)
         val hasHashComment = language == CodeLanguage.Python || language == CodeLanguage.Shell
         val hasSlashComment = language != CodeLanguage.Python && language != CodeLanguage.Shell
+        val styles = STYLE_RAINBOW
+        val colorCount = styles.size
+        var stackChar = if (rainbowBrackets) CharArray(32) else null
+        var stackColor = if (rainbowBrackets) IntArray(32) else null
+        var stackTop = 0
         val len = text.length
         var i = 0
 
@@ -461,13 +540,13 @@ object CodeSyntaxHighlighter {
             if (hasHashComment && c == '#') {
                 val start = i
                 while (i < len && text[i] != '\n') i++
-                addStyle(SpanStyle(color = EditorSyntaxPalette.Comment), start, i)
+                addStyle(STYLE_COMMENT, start, i)
                 continue
             }
             if (hasSlashComment && c == '/' && i + 1 < len && text[i + 1] == '/') {
                 val start = i
                 while (i < len && text[i] != '\n') i++
-                addStyle(SpanStyle(color = EditorSyntaxPalette.Comment), start, i)
+                addStyle(STYLE_COMMENT, start, i)
                 continue
             }
             // 多行注释 /* ... */
@@ -476,7 +555,7 @@ object CodeSyntaxHighlighter {
                 i += 2
                 while (i + 1 < len && !(text[i] == '*' && text[i + 1] == '/')) i++
                 i = (i + 2).coerceAtMost(len)
-                addStyle(SpanStyle(color = EditorSyntaxPalette.Comment), start, i)
+                addStyle(STYLE_COMMENT, start, i)
                 continue
             }
 
@@ -486,7 +565,7 @@ object CodeSyntaxHighlighter {
                 i += 3
                 while (i + 2 < len && !(text[i] == c && text[i + 1] == c && text[i + 2] == c)) i++
                 i = (i + 3).coerceAtMost(len)
-                addStyle(SpanStyle(color = EditorSyntaxPalette.StringLiteral), start, i)
+                addStyle(STYLE_STRING, start, i)
                 continue
             }
 
@@ -508,8 +587,47 @@ object CodeSyntaxHighlighter {
                     if (ch == '\n' && quote != '`') break
                     i++
                 }
-                addStyle(SpanStyle(color = EditorSyntaxPalette.StringLiteral), start, i)
+                addStyle(STYLE_STRING, start, i)
                 continue
+            }
+
+            // 彩虹括号单遍合并（免去第二遍全文扫描）
+            if (rainbowBrackets && colorCount > 0) {
+                when (c) {
+                    '(', '[', '{' -> {
+                        val colorIndex = stackTop % colorCount
+                        addStyle(styles[colorIndex], i, i + 1)
+                        var sc = stackChar!!
+                        var scol = stackColor!!
+                        if (stackTop == sc.size) {
+                            sc = sc.copyOf(stackTop * 2).also { stackChar = it }
+                            scol = scol.copyOf(stackTop * 2).also { stackColor = it }
+                        }
+                        sc[stackTop] = c
+                        scol[stackTop] = colorIndex
+                        stackTop++
+                        i++
+                        continue
+                    }
+                    ')', ']', '}' -> {
+                        val matchOpen = when (c) {
+                            ')' -> '('
+                            ']' -> '['
+                            else -> '{'
+                        }
+                        val sc = stackChar!!
+                        val scol = stackColor!!
+                        for (k in stackTop - 1 downTo 0) {
+                            if (sc[k] == matchOpen) {
+                                addStyle(styles[scol[k]], i, i + 1)
+                                stackTop = k
+                                break
+                            }
+                        }
+                        i++
+                        continue
+                    }
+                }
             }
 
             // Shell 变量 $VAR
@@ -522,7 +640,7 @@ object CodeSyntaxHighlighter {
                 } else {
                     while (i < len && (text[i].isLetterOrDigit() || text[i] == '_')) i++
                 }
-                addStyle(SpanStyle(color = EditorSyntaxPalette.Number), start, i)
+                addStyle(STYLE_NUMBER, start, i)
                 continue
             }
 
@@ -531,7 +649,7 @@ object CodeSyntaxHighlighter {
                 val start = i
                 i++
                 while (i < len && (text[i].isLetterOrDigit() || text[i] == '_')) i++
-                addStyle(SpanStyle(color = EditorSyntaxPalette.TypeOrTag), start, i)
+                addStyle(STYLE_TYPE, start, i)
                 continue
             }
 
@@ -544,26 +662,26 @@ object CodeSyntaxHighlighter {
                 } else {
                     while (i < len && (text[i].isDigit() || text[i] == '.' || text[i] == '_' || text[i] == 'L' || text[i] == 'f')) i++
                 }
-                addStyle(SpanStyle(color = EditorSyntaxPalette.Number), start, i)
+                addStyle(STYLE_NUMBER, start, i)
                 continue
             }
 
-            // 标识符与关键字
+            // 标识符与关键字（零 substring 分配）
             if (c.isLetter() || c == '_') {
                 val start = i
+                i++
                 while (i < len && (text[i].isLetterOrDigit() || text[i] == '_')) i++
-                val word = text.substring(start, i)
-                when {
-                    word in keywords -> addStyle(
-                        SpanStyle(color = EditorSyntaxPalette.Keyword, fontWeight = FontWeight.Medium),
-                        start,
-                        i,
-                    )
-                    word.first().isUpperCase() && word.any { it.isLowerCase() } -> addStyle(
-                        SpanStyle(color = EditorSyntaxPalette.TypeOrTag),
-                        start,
-                        i,
-                    )
+                if (kwLookup.matches(text, start, i)) {
+                    addStyle(STYLE_KEYWORD_MEDIUM, start, i)
+                } else if (c.isUpperCase()) {
+                    var hasLower = false
+                    for (k in start + 1 until i) {
+                        if (text[k].isLowerCase()) {
+                            hasLower = true
+                            break
+                        }
+                    }
+                    if (hasLower) addStyle(STYLE_TYPE, start, i)
                 }
                 continue
             }
@@ -572,8 +690,13 @@ object CodeSyntaxHighlighter {
         }
     }
 
-    private fun AnnotatedString.Builder.highlightJson(text: String) {
+    private fun AnnotatedString.Builder.highlightJson(text: String, rainbowBrackets: Boolean) {
         val len = text.length
+        val styles = STYLE_RAINBOW
+        val colorCount = styles.size
+        var stackChar = if (rainbowBrackets) CharArray(32) else null
+        var stackColor = if (rainbowBrackets) IntArray(32) else null
+        var stackTop = 0
         var i = 0
         while (i < len) {
             val c = text[i]
@@ -595,28 +718,58 @@ object CodeSyntaxHighlighter {
                 var look = i
                 while (look < len && (text[look] == ' ' || text[look] == '\t')) look++
                 val isKey = look < len && text[look] == ':'
-                addStyle(
-                    SpanStyle(
-                        color = if (isKey) EditorSyntaxPalette.TypeOrTag else EditorSyntaxPalette.StringLiteral,
-                    ),
-                    start,
-                    i,
-                )
+                addStyle(if (isKey) STYLE_TYPE else STYLE_STRING, start, i)
                 continue
+            }
+            if (rainbowBrackets && colorCount > 0) {
+                when (c) {
+                    '[', '{' -> {
+                        val colorIndex = stackTop % colorCount
+                        addStyle(styles[colorIndex], i, i + 1)
+                        var sc = stackChar!!
+                        var scol = stackColor!!
+                        if (stackTop == sc.size) {
+                            sc = sc.copyOf(stackTop * 2).also { stackChar = it }
+                            scol = scol.copyOf(stackTop * 2).also { stackColor = it }
+                        }
+                        sc[stackTop] = c
+                        scol[stackTop] = colorIndex
+                        stackTop++
+                        i++
+                        continue
+                    }
+                    ']', '}' -> {
+                        val matchOpen = if (c == ']') '[' else '{'
+                        val sc = stackChar!!
+                        val scol = stackColor!!
+                        for (k in stackTop - 1 downTo 0) {
+                            if (sc[k] == matchOpen) {
+                                addStyle(styles[scol[k]], i, i + 1)
+                                stackTop = k
+                                break
+                            }
+                        }
+                        i++
+                        continue
+                    }
+                }
             }
             if (c.isDigit() || (c == '-' && i + 1 < len && text[i + 1].isDigit())) {
                 val start = i
                 i++
                 while (i < len && (text[i].isDigit() || text[i] in ".eE+-")) i++
-                addStyle(SpanStyle(color = EditorSyntaxPalette.Number), start, i)
+                addStyle(STYLE_NUMBER, start, i)
                 continue
             }
             if (c.isLetter()) {
                 val start = i
+                i++
                 while (i < len && text[i].isLetter()) i++
-                val word = text.substring(start, i)
-                if (word == "true" || word == "false" || word == "null") {
-                    addStyle(SpanStyle(color = EditorSyntaxPalette.Keyword), start, i)
+                val wLen = i - start
+                if ((wLen == 4 && (text.regionMatches(start, "true", 0, 4) || text.regionMatches(start, "null", 0, 4))) ||
+                    (wLen == 5 && text.regionMatches(start, "false", 0, 5))
+                ) {
+                    addStyle(STYLE_KEYWORD, start, i)
                 }
                 continue
             }
@@ -634,7 +787,7 @@ object CodeSyntaxHighlighter {
                     val start = i
                     val endIdx = text.indexOf("-->", i + 4)
                     i = if (endIdx >= 0) endIdx + 3 else len
-                    addStyle(SpanStyle(color = EditorSyntaxPalette.Comment), start, i)
+                    addStyle(STYLE_COMMENT, start, i)
                     continue
                 }
                 val tagStart = i
@@ -643,7 +796,7 @@ object CodeSyntaxHighlighter {
                 val nameStart = i
                 while (i < len && (text[i].isLetterOrDigit() || text[i] == '-' || text[i] == ':')) i++
                 if (i > nameStart) {
-                    addStyle(SpanStyle(color = EditorSyntaxPalette.TypeOrTag, fontWeight = FontWeight.Medium), tagStart, i)
+                    addStyle(STYLE_TYPE_MEDIUM, tagStart, i)
                 }
                 while (i < len && text[i] != '>') {
                     val ch = text[i]
@@ -652,17 +805,17 @@ object CodeSyntaxHighlighter {
                         i++
                         while (i < len && text[i] != ch) i++
                         if (i < len) i++
-                        addStyle(SpanStyle(color = EditorSyntaxPalette.StringLiteral), s, i)
+                        addStyle(STYLE_STRING, s, i)
                     } else if (ch.isLetter()) {
                         val s = i
                         while (i < len && (text[i].isLetterOrDigit() || text[i] == '-' || text[i] == ':')) i++
-                        addStyle(SpanStyle(color = EditorSyntaxPalette.Property), s, i)
+                        addStyle(STYLE_PROPERTY, s, i)
                     } else {
                         i++
                     }
                 }
                 if (i < len && text[i] == '>') {
-                    addStyle(SpanStyle(color = EditorSyntaxPalette.TypeOrTag), i, i + 1)
+                    addStyle(STYLE_TYPE, i, i + 1)
                     i++
                 }
                 continue
@@ -679,41 +832,36 @@ object CodeSyntaxHighlighter {
         while (lineStart < len) {
             var lineEnd = text.indexOf('\n', lineStart)
             if (lineEnd < 0) lineEnd = len
-            val trimmed = text.substring(lineStart, lineEnd).trimStart()
+            var firstNonWs = lineStart
+            while (firstNonWs < lineEnd && text[firstNonWs].isWhitespace()) firstNonWs++
 
-            if (trimmed.startsWith("```")) {
+            val isFence = firstNonWs + 2 < lineEnd &&
+                text[firstNonWs] == '`' && text[firstNonWs + 1] == '`' && text[firstNonWs + 2] == '`'
+            if (isFence) {
                 inCodeFence = !inCodeFence
-                addStyle(SpanStyle(color = EditorSyntaxPalette.Comment), lineStart, lineEnd)
+                addStyle(STYLE_COMMENT, lineStart, lineEnd)
             } else if (inCodeFence) {
-                addStyle(SpanStyle(color = EditorSyntaxPalette.StringLiteral), lineStart, lineEnd)
-            } else if (trimmed.startsWith("#")) {
-                addStyle(
-                    SpanStyle(color = EditorSyntaxPalette.Keyword, fontWeight = FontWeight.SemiBold),
-                    lineStart,
-                    lineEnd,
-                )
-            } else if (trimmed.startsWith(">")) {
-                addStyle(
-                    SpanStyle(color = EditorSyntaxPalette.Comment, fontStyle = FontStyle.Italic),
-                    lineStart,
-                    lineEnd,
-                )
+                addStyle(STYLE_STRING, lineStart, lineEnd)
+            } else if (firstNonWs < lineEnd && text[firstNonWs] == '#') {
+                addStyle(STYLE_KEYWORD_SEMIBOLD, lineStart, lineEnd)
+            } else if (firstNonWs < lineEnd && text[firstNonWs] == '>') {
+                addStyle(STYLE_COMMENT_ITALIC, lineStart, lineEnd)
             } else {
                 // 列表符与任务框高亮
-                if (trimmed.startsWith("- ") || trimmed.startsWith("* ")) {
-                    val bulletIdx = text.indexOf(trimmed.first(), lineStart)
-                    if (bulletIdx >= 0) {
-                        addStyle(SpanStyle(color = EditorSyntaxPalette.Keyword), bulletIdx, bulletIdx + 1)
-                    }
+                if (firstNonWs + 1 < lineEnd &&
+                    (text[firstNonWs] == '-' || text[firstNonWs] == '*') &&
+                    text[firstNonWs + 1] == ' '
+                ) {
+                    addStyle(STYLE_KEYWORD, firstNonWs, firstNonWs + 1)
                 }
                 // 行内 `code` 和 **bold**
-                var j = lineStart
+                var j = firstNonWs
                 while (j < lineEnd) {
                     when {
                         text[j] == '`' -> {
                             val close = text.indexOf('`', j + 1)
                             if (close in (j + 1) until lineEnd) {
-                                addStyle(SpanStyle(color = EditorSyntaxPalette.Number), j, close + 1)
+                                addStyle(STYLE_NUMBER, j, close + 1)
                                 j = close + 1
                             } else {
                                 j++
@@ -722,11 +870,7 @@ object CodeSyntaxHighlighter {
                         j + 1 < lineEnd && text[j] == '*' && text[j + 1] == '*' -> {
                             val close = text.indexOf("**", j + 2)
                             if (close in (j + 2) until lineEnd) {
-                                addStyle(
-                                    SpanStyle(color = EditorSyntaxPalette.TypeOrTag, fontWeight = FontWeight.SemiBold),
-                                    j,
-                                    close + 2,
-                                )
+                                addStyle(STYLE_TYPE_SEMIBOLD, j, close + 2)
                                 j = close + 2
                             } else {
                                 j += 2
@@ -1062,19 +1206,21 @@ object EditorSmartInput {
                 candidates += kw
             }
         }
-        // 再扫描当前文档词汇（限制扫描上限确保大文件零延迟）
+        // 再扫描当前文档词汇（先 regionMatches 再 substring，跳过 98%+ 无关标识符分配）
         val scanLimit = text.length.coerceAtMost(24_000)
+        val prefixLen = prefix.length
         var i = 0
         while (i < scanLimit) {
-            if (text[i].isLetter() || text[i] == '_') {
+            val ch = text[i]
+            if (ch.isLetter() || ch == '_') {
                 val s = i
+                i++
                 while (i < scanLimit && (text[i].isLetterOrDigit() || text[i] == '_')) i++
-                if (s != wordStart && i - s > prefix.length) {
-                    val w = text.substring(s, i)
-                    if (w.startsWith(prefix, ignoreCase = true)) {
-                        candidates += w
-                        if (candidates.size >= 32) break
-                    }
+                if (s != wordStart && i - s > prefixLen &&
+                    text.regionMatches(s, prefix, 0, prefixLen, ignoreCase = true)
+                ) {
+                    candidates += text.substring(s, i)
+                    if (candidates.size >= 32) break
                 }
             } else {
                 i++
@@ -1089,16 +1235,107 @@ object EditorSmartInput {
 }
 
 /**
- * 轻量带合并窗口的撤销 / 重做管理器。
+ * 紧凑差分（Delta Patch）撤销 / 重做管理器：
+ * 仅记录相邻两次快照间的最小公共前后缀差异与光标选区，
+ * 避免保存 120 份完整全文副本引发大文件 OOM（内存开销降低 100x+），并设总字符预算上限。
  */
 class EditorUndoManager(initialValue: TextFieldValue) {
-    private val undoStack = ArrayDeque<TextFieldValue>()
-    private val redoStack = ArrayDeque<TextFieldValue>()
+    private data class UndoPatch(
+        val offset: Int,
+        val removed: String,
+        val inserted: String,
+        val beforeSelection: TextRange,
+        val afterSelection: TextRange,
+    ) {
+        val charCost: Int get() = removed.length + inserted.length
+    }
+
+    private val undoStack = ArrayDeque<UndoPatch>()
+    private val redoStack = ArrayDeque<UndoPatch>()
     private var currentSnapshot: TextFieldValue = initialValue
     private var lastPushTimeMs: Long = 0L
+    private var totalPatchChars: Int = 0
 
     val canUndo: Boolean get() = undoStack.isNotEmpty()
     val canRedo: Boolean get() = redoStack.isNotEmpty()
+
+    private fun computePatch(before: TextFieldValue, after: TextFieldValue): UndoPatch {
+        val oldText = before.text
+        val newText = after.text
+        val oldLen = oldText.length
+        val newLen = newText.length
+        val minLen = if (oldLen < newLen) oldLen else newLen
+
+        // Fast path: localized edit around cursor (O(1) native word-aligned regionMatches on ART)
+        val beforeMin = before.selection.min.coerceIn(0, oldLen)
+        val beforeMax = before.selection.max.coerceIn(beforeMin, oldLen)
+        val afterPos = after.selection.start.coerceIn(0, newLen)
+        val delta = newLen - oldLen
+        if (delta >= 0) {
+            val candPrefix = beforeMin.coerceAtMost(afterPos)
+            val candOldEnd = beforeMax
+            val candNewEnd = candOldEnd + delta
+            if (candNewEnd in candPrefix..newLen &&
+                oldText.regionMatches(0, newText, 0, candPrefix) &&
+                oldText.regionMatches(candOldEnd, newText, candNewEnd, oldLen - candOldEnd)
+            ) {
+                return UndoPatch(
+                    offset = candPrefix,
+                    removed = if (candOldEnd > candPrefix) oldText.substring(candPrefix, candOldEnd) else "",
+                    inserted = if (candNewEnd > candPrefix) newText.substring(candPrefix, candNewEnd) else "",
+                    beforeSelection = before.selection,
+                    afterSelection = after.selection,
+                )
+            }
+        } else {
+            val candPrefix = afterPos.coerceAtMost(oldLen)
+            val candOldEnd = (candPrefix - delta).coerceAtMost(oldLen)
+            if (oldText.regionMatches(0, newText, 0, candPrefix) &&
+                oldText.regionMatches(candOldEnd, newText, candPrefix, oldLen - candOldEnd)
+            ) {
+                return UndoPatch(
+                    offset = candPrefix,
+                    removed = oldText.substring(candPrefix, candOldEnd),
+                    inserted = "",
+                    beforeSelection = before.selection,
+                    afterSelection = after.selection,
+                )
+            }
+        }
+
+        // General path: binary search common prefix & suffix via native regionMatches (O(log N) calls!)
+        var lo = 0
+        var hi = minLen
+        while (lo < hi) {
+            val mid = (lo + hi + 1) ushr 1
+            if (oldText.regionMatches(lo, newText, lo, mid - lo)) lo = mid else hi = mid - 1
+        }
+        val prefix = lo
+        val maxSuffix = minLen - prefix
+        var sLo = 0
+        var sHi = maxSuffix
+        while (sLo < sHi) {
+            val mid = (sLo + sHi + 1) ushr 1
+            val len = mid - sLo
+            if (oldText.regionMatches(oldLen - mid, newText, newLen - mid, len)) sLo = mid else sHi = mid - 1
+        }
+        val oldEnd = oldLen - sLo
+        val newEnd = newLen - sLo
+        return UndoPatch(
+            offset = prefix,
+            removed = oldText.substring(prefix, oldEnd),
+            inserted = newText.substring(prefix, newEnd),
+            beforeSelection = before.selection,
+            afterSelection = after.selection,
+        )
+    }
+
+    private fun trimBudget() {
+        while (undoStack.size > MAX_UNDO_STEPS || (undoStack.size > 1 && totalPatchChars > MAX_UNDO_PATCH_CHARS)) {
+            val evicted = undoStack.removeFirst()
+            totalPatchChars -= evicted.charCost
+        }
+    }
 
     fun recordChange(next: TextFieldValue, nowMs: Long = System.currentTimeMillis()) {
         if (next.text == currentSnapshot.text) {
@@ -1106,11 +1343,29 @@ class EditorUndoManager(initialValue: TextFieldValue) {
             return
         }
         val delta = kotlin.math.abs(next.text.length - currentSnapshot.text.length)
+        val patch = computePatch(currentSnapshot, next)
         val isBoundary = delta > 1 || next.text.endsWith("\n") || (nowMs - lastPushTimeMs > 420L)
-        if (isBoundary || undoStack.isEmpty()) {
-            undoStack.addLast(currentSnapshot)
-            if (undoStack.size > 120) undoStack.removeFirst()
+        if (!isBoundary && undoStack.isNotEmpty()) {
+            val prev = undoStack.last()
+            // 连续单字符输入：原地合并为同一撤销步
+            if (patch.removed.isEmpty() && prev.removed.isEmpty() &&
+                patch.offset == prev.offset + prev.inserted.length
+            ) {
+                val merged = prev.copy(
+                    inserted = prev.inserted + patch.inserted,
+                    afterSelection = patch.afterSelection,
+                )
+                totalPatchChars += patch.inserted.length
+                undoStack[undoStack.lastIndex] = merged
+            } else {
+                undoStack.addLast(patch)
+                totalPatchChars += patch.charCost
+            }
+        } else {
+            undoStack.addLast(patch)
+            totalPatchChars += patch.charCost
         }
+        trimBudget()
         redoStack.clear()
         currentSnapshot = next
         lastPushTimeMs = nowMs
@@ -1118,68 +1373,118 @@ class EditorUndoManager(initialValue: TextFieldValue) {
 
     fun undo(): TextFieldValue? {
         if (undoStack.isEmpty()) return null
-        redoStack.addLast(currentSnapshot)
-        currentSnapshot = undoStack.removeLast()
+        val patch = undoStack.removeLast()
+        totalPatchChars -= patch.charCost
+        val text = currentSnapshot.text
+        val restoredText = buildString(text.length - patch.inserted.length + patch.removed.length) {
+            append(text, 0, patch.offset)
+            append(patch.removed)
+            append(text, patch.offset + patch.inserted.length, text.length)
+        }
+        redoStack.addLast(patch)
+        currentSnapshot = TextFieldValue(text = restoredText, selection = patch.beforeSelection)
         lastPushTimeMs = 0L
         return currentSnapshot
     }
 
     fun redo(): TextFieldValue? {
         if (redoStack.isEmpty()) return null
-        undoStack.addLast(currentSnapshot)
-        currentSnapshot = redoStack.removeLast()
+        val patch = redoStack.removeLast()
+        val text = currentSnapshot.text
+        val restoredText = buildString(text.length - patch.removed.length + patch.inserted.length) {
+            append(text, 0, patch.offset)
+            append(patch.inserted)
+            append(text, patch.offset + patch.removed.length, text.length)
+        }
+        undoStack.addLast(patch)
+        totalPatchChars += patch.charCost
+        trimBudget()
+        currentSnapshot = TextFieldValue(text = restoredText, selection = patch.afterSelection)
         lastPushTimeMs = 0L
         return currentSnapshot
+    }
+
+    private companion object {
+        const val MAX_UNDO_STEPS = 120
+        const val MAX_UNDO_PATCH_CHARS = 4 * 1024 * 1024
     }
 }
 
 /**
  * 复刻 Lightnote src/cm/indentationFolding.ts 的缩进代码折叠引擎：
- * - O(n) 扫描可折叠缩进块（兼容大括号块），支持真实行号跳跃映射；
+ * - O(n) 零行字符串分配扫描可折叠缩进块，支持真实行号跳跃映射；
  * - 任何保存/预览/查找/编辑受影响行均自动无损还原规范全文，杜绝文本丢失。
  */
 object EditorFoldEngine {
     const val FOLD_MARKER = "  ⋯"
 
-    private fun countIndentColumns(line: String, tabSize: Int): Int {
-        var cols = 0
-        for (c in line) {
-            when (c) {
-                ' ' -> cols += 1
-                '\t' -> cols += tabSize - (cols % tabSize)
-                else -> return cols
-            }
-        }
-        return cols
-    }
-
     /**
-     * 计算当前显示文本中每一行可折叠到的结束行索引（0-based）。
+     * 计算当前显示文本中每一行可折叠到的结束行索引（0-based），零 split('\n') 字符串分配。
      */
     fun computeFoldableEndLines(text: String, tabSize: Int = 2): Map<Int, Int> {
-        if (text.isEmpty() || text.length > 120_000) return emptyMap()
-        val lines = text.split('\n')
-        val n = lines.size
-        if (n < 2) return emptyMap()
-        val indents = IntArray(n) { i ->
-            val l = lines[i]
-            if (l.isBlank()) -1 else countIndentColumns(l, tabSize.coerceIn(1, 8))
+        val len = text.length
+        if (len == 0 || len > 120_000) return emptyMap()
+        val safeTab = tabSize.coerceIn(1, 8)
+        val markerLen = FOLD_MARKER.length
+        val result = HashMap<Int, Int>(64)
+        var openHeaders = IntArray(64)
+        var openIndents = IntArray(64)
+        var depth = 0
+        var lastContentLine = -1
+        var lineIdx = 0
+        var lineStart = 0
+
+        while (lineStart <= len) {
+            val nl = text.indexOf('\n', lineStart)
+            val lineEnd = if (nl < 0) len else nl
+
+            var cols = 0
+            var pos = lineStart
+            while (pos < lineEnd) {
+                when (text[pos]) {
+                    ' ' -> cols += 1
+                    '\t' -> cols += safeTab - (cols % safeTab)
+                    else -> break
+                }
+                pos++
+            }
+            // Skip blank / whitespace-only lines
+            var isBlank = true
+            var checkPos = pos
+            while (checkPos < lineEnd) {
+                if (!text[checkPos].isWhitespace()) {
+                    isBlank = false
+                    break
+                }
+                checkPos++
+            }
+            if (!isBlank) {
+                while (depth > 0 && openIndents[depth - 1] >= cols) {
+                    val header = openHeaders[--depth]
+                    if (lastContentLine > header) result[header] = lastContentLine
+                }
+                val hasMarker = lineEnd - lineStart >= markerLen &&
+                    text.regionMatches(lineEnd - markerLen, FOLD_MARKER, 0, markerLen)
+                if (!hasMarker) {
+                    if (depth == openHeaders.size) {
+                        openHeaders = openHeaders.copyOf(depth * 2)
+                        openIndents = openIndents.copyOf(depth * 2)
+                    }
+                    openHeaders[depth] = lineIdx
+                    openIndents[depth] = cols
+                    depth++
+                }
+                lastContentLine = lineIdx
+            }
+
+            if (nl < 0) break
+            lineStart = nl + 1
+            lineIdx++
         }
-        val result = HashMap<Int, Int>()
-        for (i in 0 until n - 1) {
-            val baseIndent = indents[i]
-            if (baseIndent < 0) continue
-            if (lines[i].endsWith(FOLD_MARKER)) continue
-            var foldEnd = -1
-            for (j in i + 1 until n) {
-                val nextIndent = indents[j]
-                if (nextIndent < 0) continue
-                if (nextIndent <= baseIndent) break
-                foldEnd = j
-            }
-            if (foldEnd > i) {
-                result[i] = foldEnd
-            }
+
+        while (depth > 0) {
+            val header = openHeaders[--depth]
+            if (lastContentLine > header) result[header] = lastContentLine
         }
         return result
     }

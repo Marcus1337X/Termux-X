@@ -44,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -193,13 +194,14 @@ fun KeyboardSettingsOverlay(
         coroutineScope.launch { offsetY.snapTo(next) }
     }
 
-    val scrimAlpha = (1f - (offsetY.value / sheetHeightPx.toFloat().coerceAtLeast(1f)))
-        .coerceIn(0f, 1f) * 0.60f
-
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = scrimAlpha))
+            .drawBehind {
+                val alpha = (1f - (offsetY.value / sheetHeightPx.toFloat().coerceAtLeast(1f)))
+                    .coerceIn(0f, 1f) * 0.60f
+                drawRect(Color.Black.copy(alpha = alpha))
+            }
             .clickable(
                 interactionSource = scrimInteraction,
                 indication = null,

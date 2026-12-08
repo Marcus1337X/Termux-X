@@ -1,6 +1,5 @@
 package com.termux.x.ui.components
 
-import android.view.WindowInsets as AndroidWindowInsets
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -53,6 +52,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
@@ -87,6 +87,8 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.termux.x.ui.model.DirectoryPickerPurpose
 import com.termux.x.ui.model.FileEntryType
 import com.termux.x.ui.model.FileNode
@@ -208,7 +210,7 @@ fun FileRenameDialog(
         runCatching { focusRequester.requestFocus() }
         withFrameNanos { }
         keyboardController?.show()
-        view.windowInsetsController?.show(AndroidWindowInsets.Type.ime())
+        ViewCompat.getWindowInsetsController(view)?.show(WindowInsetsCompat.Type.ime())
     }
 
     fun hideIme() {
@@ -346,7 +348,7 @@ fun FilePropertiesSheet(
     val offsetY = remember { Animatable(with(density) { unifiedHeight.toPx() }) }
     var isClosing by remember { mutableStateOf(false) }
 
-    val sizeDisplay = remember(node.id, node.children.size, node.sizeBytes, node.sizeText) {
+    val sizeDisplay = remember(node.id, node.children.size, node.knownChildCount, node.childrenUnlisted, node.sizeBytes, node.sizeText) {
         node.displaySize
     }
 
@@ -412,9 +414,6 @@ fun FilePropertiesSheet(
     val dragState = rememberDraggableState { delta ->
         coroutineScope.launch { offsetY.snapTo((offsetY.value + delta).coerceAtLeast(0f)) }
     }
-    val scrimAlpha = (1f - (offsetY.value / sheetHeightPx.toFloat().coerceAtLeast(1f)))
-        .coerceIn(0f, 1f) * 0.60f
-
     val scrimInteraction = remember { MutableInteractionSource() }
     val sheetInteraction = remember { MutableInteractionSource() }
     val iconBoxShape = remember { RoundedCornerShape(12.dp) }
@@ -422,7 +421,11 @@ fun FilePropertiesSheet(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = scrimAlpha))
+            .drawBehind {
+                val alpha = (1f - (offsetY.value / sheetHeightPx.toFloat().coerceAtLeast(1f)))
+                    .coerceIn(0f, 1f) * 0.60f
+                drawRect(Color.Black.copy(alpha = alpha))
+            }
             .clickable(scrimInteraction, null, onClick = { animateDismiss() }),
         contentAlignment = Alignment.BottomCenter,
     ) {
@@ -513,7 +516,8 @@ fun FilePropertiesSheet(
                 PropertyDivider()
                 PropertyKeyValueRow(if (node.isDirectory) "包含" else "大小", sizeDisplay)
                 PropertyDivider()
-                PropertyKeyValueRow("修改时间", node.modifiedTime)
+                val modifiedTime = remember(node.modifiedAtMs, node.modifiedTime) { node.fullModifiedTime }
+                PropertyKeyValueRow("修改时间", modifiedTime)
                 PropertyDivider()
                 PropertyKeyValueRow("权限", node.permissions)
                 PropertyDivider()
@@ -1214,7 +1218,8 @@ fun FileExtractDialog(
 @Composable
 fun TargetDirectoryPickerSheet(
     purpose: DirectoryPickerPurpose,
-    homeRoot: List<FileNode>,
+    filesRevision: Int,
+    loadDirectory: suspend (List<String>) -> List<FileNode>,
     sourceParentSegments: List<String>,
     sourceNodes: List<FileNode>,
     archiveFileName: String? = null,
@@ -1324,16 +1329,19 @@ fun TargetDirectoryPickerSheet(
         }
     }
 
-    val subDirectories = remember(homeRoot, currentSegments) {
-        FileToolMockData.resolveNodes(
-            homeRoot = homeRoot,
-            homeSegments = currentSegments,
-            directoriesOnly = true,
-            excludeProjectStorageAtRoot = true,
-        )
+    var allEntriesInCurrent by remember { mutableStateOf<List<FileNode>>(emptyList()) }
+    var isLoadingCurrent by remember { mutableStateOf(true) }
+    LaunchedEffect(currentSegments, filesRevision) {
+        isLoadingCurrent = true
+        allEntriesInCurrent = loadDirectory(currentSegments)
+        isLoadingCurrent = false
     }
-    val allEntriesInCurrent = remember(homeRoot, currentSegments) {
-        FileToolMockData.resolveNodes(homeRoot = homeRoot, homeSegments = currentSegments)
+
+    val subDirectories = remember(allEntriesInCurrent, currentSegments) {
+        val isRoot = currentSegments.isEmpty()
+        allEntriesInCurrent.filter { node ->
+            node.isDirectory && !(isRoot && node.name == FileToolMockData.PROJECT_STORAGE_DIR_NAME)
+        }
     }
     val displayPath = remember(currentSegments) {
         FileToolMockData.toDisplayPath(currentSegments)
@@ -1349,22 +1357,22 @@ fun TargetDirectoryPickerSheet(
 
     val validationError = remember(
         purpose,
-        homeRoot,
+        allEntriesInCurrent,
         sourceParentSegments,
         sourceNodes,
         currentSegments,
         archiveFileName,
     ) {
-        FileToolMockData.validateTransferTarget(
+        FileToolMockData.validateTransferTargetEntries(
             purpose = purpose,
-            homeRoot = homeRoot,
+            targetEntries = allEntriesInCurrent,
             sourceParentSegments = sourceParentSegments,
             sourceNodes = sourceNodes,
             targetSegments = currentSegments,
             archiveFileName = archiveFileName,
         )
     }
-    val canConfirm = validationError == null && !isExecuting
+    val canConfirm = validationError == null && !isExecuting && !isLoadingCurrent
 
     val actionHeaderRight = when (purpose) {
         DirectoryPickerPurpose.Copy -> "复制 ${sourceNodes.size} 项"
@@ -1383,15 +1391,17 @@ fun TargetDirectoryPickerSheet(
         else -> "确认保存"
     }
 
-    val scrimAlpha = (1f - (offsetY.value / sheetHeightPx.toFloat().coerceAtLeast(1f)))
-        .coerceIn(0f, 1f) * 0.60f
     val scrimInteraction = remember { MutableInteractionSource() }
     val sheetInteraction = remember { MutableInteractionSource() }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = scrimAlpha))
+            .drawBehind {
+                val alpha = (1f - (offsetY.value / sheetHeightPx.toFloat().coerceAtLeast(1f)))
+                    .coerceIn(0f, 1f) * 0.60f
+                drawRect(Color.Black.copy(alpha = alpha))
+            }
             .clickable(scrimInteraction, null, enabled = !isExecuting, onClick = { animateDismiss() }),
         contentAlignment = Alignment.BottomCenter,
     ) {
@@ -1633,10 +1643,7 @@ fun TargetDirectoryPickerSheet(
                     onCancel = { animateDismiss() },
                     onConfirm = {
                         isExecuting = true
-                        coroutineScope.launch {
-                            delay(160L)
-                            onConfirmTarget(currentSegments)
-                        }
+                        onConfirmTarget(currentSegments)
                     },
                 )
             }
@@ -1718,7 +1725,7 @@ private fun PickerNewFolderDialog(
         runCatching { focusRequester.requestFocus() }
         withFrameNanos { }
         keyboardController?.show()
-        view.windowInsetsController?.show(AndroidWindowInsets.Type.ime())
+        ViewCompat.getWindowInsetsController(view)?.show(WindowInsetsCompat.Type.ime())
     }
 
     fun hideIme() {

@@ -1,6 +1,5 @@
 package com.termux.x.ui.components
 
-import android.view.WindowInsets as AndroidWindowInsets
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -54,6 +53,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -98,6 +98,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.termux.x.ui.model.EditExtensionFilter
 import com.termux.x.ui.model.EditSearchScope
 import com.termux.x.ui.model.EntrySortOrder
@@ -619,208 +621,177 @@ fun NotesToolScreen(
                     }
                 }
             } else if (viewMode == FileViewMode.List) {
-                val groupShape = remember { RoundedCornerShape(18.dp) }
-                LazyColumn(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = 14.dp),
-                ) {
-                    item(key = "ios_grouped_notes_card") {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .tactileSurface(
-                                    shape = groupShape,
-                                    topColor = LeafGreenDarkColors.CardTopHighlight,
-                                    bottomColor = LeafGreenDarkColors.CardBottom,
-                                    elevation = 5.dp,
-                                ),
-                        ) {
-                            displayedNotes.forEachIndexed { index, note ->
-                                key(note.id) {
-                                    val isSelected = note.id in selectedNoteIds
-                                    val trimmedQuery = searchQuery.trim()
-                                    val isGlobalSearching = trimmedQuery.isNotEmpty() && searchScope == EditSearchScope.Global
-                                    val groupBadge = if (storeState.selectedGroupId == NoteGroup.ALL_ID || isGlobalSearching) {
-                                        groupNameMap[note.groupId]
-                                    } else {
-                                        null
-                                    }
-                                    val highlightedName = remember(note.name, trimmedQuery) {
-                                        buildSearchHighlightedName(note.name, trimmedQuery)
-                                    }
-                                    val isContentOnlyMatch = trimmedQuery.isNotEmpty() &&
-                                        !note.name.contains(trimmedQuery, ignoreCase = true)
-                                    val itemInteraction = remember { MutableInteractionSource() }
+                LazyGroupedCardList(displayedNotes, key = { it.id }) { note ->
+                    val isSelected = note.id in selectedNoteIds
+                    val trimmedQuery = searchQuery.trim()
+                    val isGlobalSearching = trimmedQuery.isNotEmpty() && searchScope == EditSearchScope.Global
+                    val groupBadge = if (storeState.selectedGroupId == NoteGroup.ALL_ID || isGlobalSearching) {
+                        groupNameMap[note.groupId]
+                    } else {
+                        null
+                    }
+                    val highlightedName = remember(note.name, trimmedQuery) {
+                        buildSearchHighlightedName(note.name, trimmedQuery)
+                    }
+                    val isContentOnlyMatch = trimmedQuery.isNotEmpty() &&
+                        !note.name.contains(trimmedQuery, ignoreCase = true)
+                    val itemInteraction = remember { MutableInteractionSource() }
 
-                                    if (index > 0) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(start = 60.dp)
-                                                .height(0.6.dp)
-                                                .background(LeafGreenDarkColors.HairlineSeparator),
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(GroupedCardRowHeight)
+                            .background(
+                                if (isSelected) {
+                                    LeafGreenDarkColors.AccentBlue.copy(alpha = 0.14f)
+                                } else {
+                                    Color.Transparent
+                                },
+                            )
+                            .combinedClickable(
+                                interactionSource = itemInteraction,
+                                indication = null,
+                                onClick = {
+                                    if (isSelectionMode) {
+                                        toggleSelect(note.id)
+                                    } else {
+                                        onOpenNote(note)
+                                    }
+                                },
+                                onLongClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    if (!isSelectionMode) {
+                                        onSelectedNoteIdsChange(setOf(note.id))
+                                    } else {
+                                        toggleSelect(note.id)
+                                    }
+                                },
+                            )
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SquircleIconBadge(
+                            tintColor = LeafGreenDarkColors.AccentCyan,
+                            size = 34.dp,
+                            cornerRadius = 10.dp,
+                        ) {
+                            FileDocumentIcon(
+                                color = LeafGreenDarkColors.AccentCyan,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.width(12.dp))
+
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            ) {
+                                Text(
+                                    text = highlightedName,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                    style = TextStyle(
+                                        color = LeafGreenDarkColors.TextPrimary,
+                                        fontFamily = LeafGreenDarkColors.UiFontFamily,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (isContentOnlyMatch) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(LeafGreenDarkColors.AccentGreen.copy(alpha = 0.16f))
+                                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                                    ) {
+                                        Text(
+                                            text = "正文命中",
+                                            style = TextStyle(
+                                                color = LeafGreenDarkColors.AccentGreen,
+                                                fontFamily = LeafGreenDarkColors.UiFontFamily,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                            ),
+                                            maxLines = 1,
                                         )
                                     }
-
-                                    Row(
+                                }
+                                if (groupBadge != null) {
+                                    Box(
                                         modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(60.dp)
-                                            .background(
-                                                if (isSelected) {
-                                                    LeafGreenDarkColors.AccentBlue.copy(alpha = 0.14f)
-                                                } else {
-                                                    Color.Transparent
-                                                },
-                                            )
-                                            .combinedClickable(
-                                                interactionSource = itemInteraction,
-                                                indication = null,
-                                                onClick = {
-                                                    if (isSelectionMode) {
-                                                        toggleSelect(note.id)
-                                                    } else {
-                                                        onOpenNote(note)
-                                                    }
-                                                },
-                                                onLongClick = {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                    if (!isSelectionMode) {
-                                                        onSelectedNoteIdsChange(setOf(note.id))
-                                                    } else {
-                                                        toggleSelect(note.id)
-                                                    }
-                                                },
-                                            )
-                                            .padding(horizontal = 14.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
+                                            .clip(CircleShape)
+                                            .background(LeafGreenDarkColors.AccentBlue.copy(alpha = 0.15f))
+                                            .padding(horizontal = 7.dp, vertical = 2.dp),
                                     ) {
-                                        SquircleIconBadge(
-                                            tintColor = LeafGreenDarkColors.AccentCyan,
-                                            size = 34.dp,
-                                            cornerRadius = 10.dp,
-                                        ) {
-                                            FileDocumentIcon(
-                                                color = LeafGreenDarkColors.AccentCyan,
-                                                modifier = Modifier.size(20.dp),
-                                            )
-                                        }
-
-                                        Spacer(modifier = Modifier.width(12.dp))
-
-                                        Column(
-                                            modifier = Modifier.weight(1f),
-                                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                                        ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(7.dp),
-                                            ) {
-                                                Text(
-                                                    text = highlightedName,
-                                                    modifier = Modifier.weight(1f, fill = false),
-                                                    style = TextStyle(
-                                                        color = LeafGreenDarkColors.TextPrimary,
-                                                        fontFamily = LeafGreenDarkColors.UiFontFamily,
-                                                        fontSize = 15.sp,
-                                                        fontWeight = FontWeight.Medium,
-                                                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                                                    ),
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                                if (isContentOnlyMatch) {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .clip(CircleShape)
-                                                            .background(LeafGreenDarkColors.AccentGreen.copy(alpha = 0.16f))
-                                                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                                                    ) {
-                                                        Text(
-                                                            text = "正文命中",
-                                                            style = TextStyle(
-                                                                color = LeafGreenDarkColors.AccentGreen,
-                                                                fontFamily = LeafGreenDarkColors.UiFontFamily,
-                                                                fontSize = 10.sp,
-                                                                fontWeight = FontWeight.Medium,
-                                                                platformStyle = PlatformTextStyle(includeFontPadding = false),
-                                                            ),
-                                                            maxLines = 1,
-                                                        )
-                                                    }
-                                                }
-                                                if (groupBadge != null) {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .clip(CircleShape)
-                                                            .background(LeafGreenDarkColors.AccentBlue.copy(alpha = 0.15f))
-                                                            .padding(horizontal = 7.dp, vertical = 2.dp),
-                                                    ) {
-                                                        Text(
-                                                            text = groupBadge,
-                                                            style = TextStyle(
-                                                                color = LeafGreenDarkColors.AccentBlue,
-                                                                fontFamily = LeafGreenDarkColors.UiFontFamily,
-                                                                fontSize = 10.sp,
-                                                                fontWeight = FontWeight.Medium,
-                                                                platformStyle = PlatformTextStyle(includeFontPadding = false),
-                                                            ),
-                                                            maxLines = 1,
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            ) {
-                                                Text(
-                                                    text = note.modifiedTimeText,
-                                                    style = TextStyle(
-                                                        color = LeafGreenDarkColors.TextMuted,
-                                                        fontFamily = FontFamily.Monospace,
-                                                        fontSize = 11.5.sp,
-                                                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                                                    ),
-                                                    maxLines = 1,
-                                                )
-                                                Text(
-                                                    text = "|",
-                                                    style = TextStyle(
-                                                        color = LeafGreenDarkColors.SurfaceBorder,
-                                                        fontFamily = FontFamily.Monospace,
-                                                        fontSize = 11.sp,
-                                                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                                                    ),
-                                                    maxLines = 1,
-                                                )
-                                                Text(
-                                                    text = note.sizeText,
-                                                    style = TextStyle(
-                                                        color = LeafGreenDarkColors.TextMuted,
-                                                        fontFamily = FontFamily.Monospace,
-                                                        fontSize = 11.5.sp,
-                                                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                                                    ),
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                            }
-                                        }
-
-                                        Spacer(modifier = Modifier.width(8.dp))
-
-                                        if (isSelectionMode) {
-                                            NoteSelectionCircle(selected = isSelected)
-                                        } else {
-                                            ChevronRightSmallIcon(
-                                                color = LeafGreenDarkColors.TextMuted,
-                                                modifier = Modifier.size(14.dp),
-                                            )
-                                        }
+                                        Text(
+                                            text = groupBadge,
+                                            style = TextStyle(
+                                                color = LeafGreenDarkColors.AccentBlue,
+                                                fontFamily = LeafGreenDarkColors.UiFontFamily,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                            ),
+                                            maxLines = 1,
+                                        )
                                     }
                                 }
                             }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = note.modifiedTimeText,
+                                    style = TextStyle(
+                                        color = LeafGreenDarkColors.TextMuted,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 11.5.sp,
+                                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                    ),
+                                    maxLines = 1,
+                                )
+                                Text(
+                                    text = "|",
+                                    style = TextStyle(
+                                        color = LeafGreenDarkColors.SurfaceBorder,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 11.sp,
+                                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                    ),
+                                    maxLines = 1,
+                                )
+                                Text(
+                                    text = note.sizeText,
+                                    style = TextStyle(
+                                        color = LeafGreenDarkColors.TextMuted,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 11.5.sp,
+                                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.width(8.dp))
+
+                        if (isSelectionMode) {
+                            NoteSelectionCircle(selected = isSelected)
+                        } else {
+                            ChevronRightSmallIcon(
+                                color = LeafGreenDarkColors.TextMuted,
+                                modifier = Modifier.size(14.dp),
+                            )
                         }
                     }
                 }
@@ -1311,7 +1282,6 @@ fun NotesGroupManagerSheet(
     val dragState = rememberDraggableState { delta ->
         coroutineScope.launch { offsetY.snapTo((offsetY.value + delta).coerceAtLeast(0f)) }
     }
-    val scrimAlpha = (1f - (offsetY.value / sheetHeightPx.toFloat().coerceAtLeast(1f))).coerceIn(0f, 1f) * 0.60f
     val scrimInteraction = remember { MutableInteractionSource() }
     val sheetInteraction = remember { MutableInteractionSource() }
 
@@ -1321,7 +1291,11 @@ fun NotesGroupManagerSheet(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = scrimAlpha))
+            .drawBehind {
+                val alpha = (1f - (offsetY.value / sheetHeightPx.toFloat().coerceAtLeast(1f)))
+                    .coerceIn(0f, 1f) * 0.60f
+                drawRect(Color.Black.copy(alpha = alpha))
+            }
             // 与会话管理保持一致：点击遮罩仅收起侧滑，手动下拉关闭面板
             .clickable(scrimInteraction, null, onClick = {
                 expandedGroupId = null
@@ -1770,7 +1744,7 @@ private fun NoteGroupNameSheet(
         runCatching { focusRequester.requestFocus() }
         withFrameNanos { }
         keyboardController?.show()
-        view.windowInsetsController?.show(AndroidWindowInsets.Type.ime())
+        ViewCompat.getWindowInsetsController(view)?.show(WindowInsetsCompat.Type.ime())
     }
 
     fun hideIme() {
@@ -1906,7 +1880,7 @@ fun CreateNoteSheet(
         runCatching { focusRequester.requestFocus() }
         withFrameNanos { }
         keyboardController?.show()
-        view.windowInsetsController?.show(AndroidWindowInsets.Type.ime())
+        ViewCompat.getWindowInsetsController(view)?.show(WindowInsetsCompat.Type.ime())
     }
 
     fun hideIme() {
@@ -2041,7 +2015,7 @@ fun RenameNoteSheet(
         runCatching { focusRequester.requestFocus() }
         withFrameNanos { }
         keyboardController?.show()
-        view.windowInsetsController?.show(AndroidWindowInsets.Type.ime())
+        ViewCompat.getWindowInsetsController(view)?.show(WindowInsetsCompat.Type.ime())
     }
 
     fun hideIme() {

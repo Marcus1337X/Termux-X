@@ -1,8 +1,8 @@
 package com.termux.x.ui.components
 
-import android.view.WindowInsets as AndroidWindowInsets
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.LocalOverscrollConfiguration
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -30,6 +29,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -73,12 +74,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.termux.x.ui.model.EntrySortOrder
 import com.termux.x.ui.model.FileActionAvailability
 import com.termux.x.ui.model.FileEntryType
 import com.termux.x.ui.model.FileNode
 import com.termux.x.ui.model.FileOperation
 import com.termux.x.ui.model.FileSearchExcludeMode
+import com.termux.x.ui.model.FileSearchHit
 import com.termux.x.ui.model.FileSearchScope
 import com.termux.x.ui.model.FileToolMockData
 import com.termux.x.ui.model.FileToolSection
@@ -86,6 +90,10 @@ import com.termux.x.ui.model.FileTypeFilter
 import com.termux.x.ui.model.FileViewMode
 import com.termux.x.ui.model.ToolsSubTool
 import com.termux.x.ui.theme.LeafGreenDarkColors
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runInterruptible
 
 // 基于现有 LeafGreenDarkColors 派生的低对比度卡片与分隔层级（不硬编码外部主题色）
 private val FileCardSurfaceIdle = LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.50f)
@@ -95,6 +103,8 @@ private val FileActionDisabledColor = LeafGreenDarkColors.TextSecondary.copy(alp
 private val FilePathBarBg = LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.62f)
 private val FileSelectionUncheckedDot = LeafGreenDarkColors.TextSecondary.copy(alpha = 0.50f)
 private val FileDeleteAccent = LeafGreenDarkColors.DangerAccent
+private val FileQuickActionSize = 44.dp
+private val FileQuickActionDockGap = 8.dp
 
 /**
  * Termux 文件工具主界面（参考 ui/tool-file/ 全部截图与操作执行规则.txt 还原）。
@@ -103,12 +113,24 @@ private val FileDeleteAccent = LeafGreenDarkColors.DangerAccent
 @Composable
 fun FileToolScreen(
     section: FileToolSection,
-    homeTree: List<FileNode>,
+    filesRevision: Int,
+    directoryEntries: List<FileNode>,
+    directoryLoading: Boolean,
+    directoryError: String?,
+    onSearchFiles: suspend (
+        currentHomeSegments: List<String>,
+        section: FileToolSection,
+        query: String,
+        scope: FileSearchScope,
+        excludeMode: FileSearchExcludeMode,
+        typeFilter: FileTypeFilter,
+    ) -> List<FileSearchHit>,
     directoryPath: List<String>,
     projectPath: List<String>,
     sortOrder: EntrySortOrder,
     typeFilter: FileTypeFilter,
     selectedIds: Set<String>,
+    canOpenTerminal: Boolean,
     onDirectoryPathChange: (List<String>) -> Unit,
     onProjectPathChange: (List<String>) -> Unit,
     onNavigateToHomeDirectory: (targetHomeSegments: List<String>) -> Unit,
@@ -152,30 +174,45 @@ fun FileToolScreen(
     val currentHomeSegments = remember(section, currentSectionSegments) {
         FileToolMockData.toHomeSegments(section, currentSectionSegments)
     }
-    val currentEntries = remember(homeTree, currentHomeSegments, section, sortOrder, typeFilter) {
-        FileToolMockData.resolveNodes(
-            homeRoot = homeTree,
-            homeSegments = currentHomeSegments,
-            excludeProjectStorageAtRoot = (section == FileToolSection.Directory),
-            sortOrder = sortOrder,
-            typeFilter = typeFilter,
-        )
-    }
-    val searchHits = remember(homeTree, currentHomeSegments, section, searchQuery, effectiveSearchScope, searchExcludeMode, typeFilter) {
-        if (searchQuery.isBlank()) {
-            emptyList()
+    val excludeProjectStorage = section == FileToolSection.Directory && currentHomeSegments.isEmpty()
+    val currentEntries = remember(directoryEntries, excludeProjectStorage, sortOrder, typeFilter) {
+        val filtered = if (excludeProjectStorage || typeFilter != FileTypeFilter.All) {
+            directoryEntries.filter { node ->
+                !(excludeProjectStorage && node.name == FileToolMockData.PROJECT_STORAGE_DIR_NAME) &&
+                    typeFilter.matches(node)
+            }
         } else {
-            FileToolMockData.searchNodes(
-                homeRoot = homeTree,
-                currentHomeSegments = currentHomeSegments,
-                section = section,
-                query = searchQuery,
-                scope = effectiveSearchScope,
-                excludeMode = searchExcludeMode,
-                typeFilter = typeFilter,
+            directoryEntries
+        }
+        // The storage layer already supplies the default order.
+        if (sortOrder == EntrySortOrder.NewestFirst) filtered else FileToolMockData.sortNodes(filtered, sortOrder)
+    }
+    val searchInputs = arrayOf(
+        filesRevision, currentHomeSegments, section, searchQuery, effectiveSearchScope, searchExcludeMode, typeFilter,
+    )
+    var foundItems by remember(*searchInputs) { mutableStateOf<List<FileSearchHit>?>(null) }
+    var fileIndexError by remember(*searchInputs) { mutableStateOf<String?>(null) }
+    LaunchedEffect(*searchInputs) {
+        if (!isSearching) return@LaunchedEffect
+        delay(90L)
+        try {
+            foundItems = onSearchFiles(
+                currentHomeSegments,
+                section,
+                searchQuery,
+                effectiveSearchScope,
+                searchExcludeMode,
+                typeFilter,
             )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            fileIndexError = error.message ?: "无法读取文件索引"
+            foundItems = emptyList()
         }
     }
+    val searchHits = foundItems.orEmpty()
+    val loading = if (isSearching) foundItems == null && fileIndexError == null else directoryLoading
     val displayedEntries = remember(isSearching, searchHits, currentEntries) {
         if (isSearching) searchHits.map { it.node } else currentEntries
     }
@@ -200,20 +237,17 @@ fun FileToolScreen(
             if (parents.size == 1) parents.first() else null
         }
     }
-    val availability = remember(selectedNodes, effectiveActionParentSegments) {
+    val availability = remember(selectedNodes, effectiveActionParentSegments, canOpenTerminal) {
         if (effectiveActionParentSegments != null) {
-            FileToolMockData.computeActionAvailability(selectedNodes, effectiveActionParentSegments)
+            val actions = FileToolMockData.computeActionAvailability(selectedNodes, effectiveActionParentSegments)
+            actions.copy(terminal = actions.terminal && canOpenTerminal)
         } else {
             FileActionAvailability()
         }
     }
 
-    val displayPath = remember(section, currentSectionSegments) {
-        if (currentSectionSegments.isEmpty()) {
-            section.rootDisplayPath
-        } else {
-            section.rootDisplayPath + "/" + currentSectionSegments.joinToString("/")
-        }
+    val displayPath = remember(currentHomeSegments) {
+        FileToolMockData.toDisplayPath(currentHomeSegments)
     }
 
     fun navigateToRoot() {
@@ -467,6 +501,7 @@ fun FileToolScreen(
         Spacer(modifier = Modifier.height(12.dp))
 
         // 中部文件浏览区（点击列表/网格空白处退出选择模式或重置搜索状态）
+        val listBottomPadding = if (isSelectionMode) 14.dp else FileQuickActionSize + FileQuickActionDockGap
         val blankAreaInteraction = remember { MutableInteractionSource() }
         Box(
             modifier = Modifier
@@ -485,7 +520,7 @@ fun FileToolScreen(
                     },
                 ),
         ) {
-            if (displayedEntries.isEmpty()) {
+            if (displayedEntries.isEmpty() && !loading) {
                 Box(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center,
@@ -494,7 +529,10 @@ fun FileToolScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
+                        val searchError = fileIndexError
                         val emptyText = when {
+                            isSearching && searchError != null -> searchError
+                            !isSearching && directoryError != null -> directoryError
                             isSearching && typeFilter != FileTypeFilter.All ->
                                 "未找到匹配的「${typeFilter.label}」文件"
                             isSearching ->
@@ -548,6 +586,7 @@ fun FileToolScreen(
                     entries = displayedEntries,
                     isSelectionMode = isSelectionMode,
                     selectedIds = selectedIds,
+                    bottomPadding = listBottomPadding,
                     highlightQuery = searchQuery,
                     parentPathById = parentPathById,
                     onItemClick = { node -> handleItemClick(node) },
@@ -565,6 +604,7 @@ fun FileToolScreen(
                     entries = displayedEntries,
                     isSelectionMode = isSelectionMode,
                     selectedIds = selectedIds,
+                    bottomPadding = listBottomPadding,
                     highlightQuery = searchQuery,
                     parentPathById = parentPathById,
                     onItemClick = { node -> handleItemClick(node) },
@@ -578,9 +618,19 @@ fun FileToolScreen(
                     },
                 )
             }
+            if (!isSelectionMode) {
+                FileQuickNavIconRow(
+                    inSubDirectory = currentSectionSegments.isNotEmpty(),
+                    onReturnRootClick = { navigateToRoot() },
+                    onReturnUpClick = { navigateUp() },
+                    onCreateClick = { onRequestCreateEntry(isProjectRoot) },
+                    modifier = Modifier.align(Alignment.BottomEnd)
+                        .padding(end = 12.dp, bottom = FileQuickActionDockGap),
+                )
+            }
         }
 
-        // 底部控制区：选择模式显示控制行 + 双排 8 操作栏；正常模式上方显示导航/新建图标组、下方显示「文件 / 编辑」快捷工具栏
+        // 只给固定工具栏留出高度，目录内容可以滚动经过悬浮快捷按钮。
         if (isSelectionMode) {
             FileSelectionBottomPanel(
                 selectedCount = selectedNodes.size,
@@ -597,12 +647,10 @@ fun FileToolScreen(
                 },
             )
         } else {
-            FileNormalBottomBar(
-                inSubDirectory = currentSectionSegments.isNotEmpty(),
+            ToolsShortcutDock(
+                activeSubTool = ToolsSubTool.Files,
                 onSelectSubTool = onSelectSubTool,
-                onReturnRootClick = { navigateToRoot() },
-                onReturnUpClick = { navigateUp() },
-                onCreateClick = { onRequestCreateEntry(isProjectRoot) },
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 2.dp),
             )
         }
     }
@@ -1507,155 +1555,127 @@ private fun FileListContent(
     entries: List<FileNode>,
     isSelectionMode: Boolean,
     selectedIds: Set<String>,
+    bottomPadding: Dp,
     highlightQuery: String = "",
     parentPathById: Map<String, String> = emptyMap(),
     onItemClick: (FileNode) -> Unit,
     onItemLongClick: (FileNode) -> Unit,
 ) {
-    val groupShape = remember { RoundedCornerShape(18.dp) }
+    CompositionLocalProvider(LocalOverscrollConfiguration provides null) {
+        LazyGroupedCardList(entries, key = { it.id }, bottomPadding = bottomPadding) { node ->
+            val isSelected = node.id in selectedIds
+            val interactionSource = remember { MutableInteractionSource() }
+            val badgeTint = when (node.type) {
+                FileEntryType.Folder -> LeafGreenDarkColors.AccentAmber
+                FileEntryType.ProjectFolder -> LeafGreenDarkColors.AccentPurple
+                FileEntryType.File -> LeafGreenDarkColors.AccentCyan
+            }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = 14.dp),
-    ) {
-        item(key = "ios_grouped_file_card") {
-            Column(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .tactileSurface(
-                        shape = groupShape,
-                        topColor = LeafGreenDarkColors.CardTopHighlight,
-                        bottomColor = LeafGreenDarkColors.CardBottom,
-                        elevation = 5.dp,
-                    ),
+                    .height(GroupedCardRowHeight)
+                    .background(
+                        if (isSelected) {
+                            LeafGreenDarkColors.AccentBlue.copy(alpha = 0.14f)
+                        } else {
+                            Color.Transparent
+                        },
+                    )
+                    .combinedClickable(
+                        interactionSource = interactionSource,
+                        indication = null,
+                        onClick = { onItemClick(node) },
+                        onLongClick = { onItemLongClick(node) },
+                    )
+                    .padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                entries.forEachIndexed { index, node ->
-                    key(node.id) {
-                        val isSelected = node.id in selectedIds
-                        val interactionSource = remember { MutableInteractionSource() }
-                        val badgeTint = when (node.type) {
-                            FileEntryType.Folder -> LeafGreenDarkColors.AccentAmber
-                            FileEntryType.ProjectFolder -> LeafGreenDarkColors.AccentPurple
-                            FileEntryType.File -> LeafGreenDarkColors.AccentCyan
-                        }
+                SquircleIconBadge(tintColor = badgeTint, size = 34.dp, cornerRadius = 10.dp) {
+                    FileNodeGlyph(
+                        type = node.type,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
 
-                        if (index > 0) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 60.dp)
-                                    .height(0.6.dp)
-                                    .background(LeafGreenDarkColors.HairlineSeparator),
-                            )
-                        }
+                Spacer(modifier = Modifier.width(12.dp))
 
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(60.dp)
-                                .background(
-                                    if (isSelected) {
-                                        LeafGreenDarkColors.AccentBlue.copy(alpha = 0.14f)
-                                    } else {
-                                        Color.Transparent
-                                    },
-                                )
-                                .combinedClickable(
-                                    interactionSource = interactionSource,
-                                    indication = null,
-                                    onClick = { onItemClick(node) },
-                                    onLongClick = { onItemLongClick(node) },
-                                )
-                                .padding(horizontal = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            SquircleIconBadge(tintColor = badgeTint, size = 34.dp, cornerRadius = 10.dp) {
-                                FileNodeGlyph(
-                                    type = node.type,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-
-                            Spacer(modifier = Modifier.width(12.dp))
-
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                val highlightedName = remember(node.name, highlightQuery) {
-                                    buildSearchHighlightedName(node.name, highlightQuery)
-                                }
-                                val matchParentPath = parentPathById[node.id]
-                                Text(
-                                    text = highlightedName,
-                                    style = TextStyle(
-                                        color = LeafGreenDarkColors.TextPrimary,
-                                        fontFamily = LeafGreenDarkColors.UiFontFamily,
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                                    ),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Text(
-                                        text = matchParentPath ?: node.displayTime,
-                                        modifier = if (matchParentPath != null) Modifier.weight(1f, fill = false) else Modifier,
-                                        style = TextStyle(
-                                            color = LeafGreenDarkColors.TextMuted,
-                                            fontFamily = FontFamily.Monospace,
-                                            fontSize = 11.5.sp,
-                                            platformStyle = PlatformTextStyle(includeFontPadding = false),
-                                        ),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = "|",
-                                        style = TextStyle(
-                                            color = LeafGreenDarkColors.SurfaceBorder,
-                                            fontFamily = FontFamily.Monospace,
-                                            fontSize = 11.sp,
-                                            platformStyle = PlatformTextStyle(includeFontPadding = false),
-                                        ),
-                                        maxLines = 1,
-                                    )
-                                    Text(
-                                        text = node.displaySize,
-                                        style = TextStyle(
-                                            color = LeafGreenDarkColors.TextMuted,
-                                            fontFamily = FontFamily.Monospace,
-                                            fontSize = 11.5.sp,
-                                            platformStyle = PlatformTextStyle(includeFontPadding = false),
-                                        ),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.width(8.dp))
-
-                            if (isSelectionMode) {
-                                SelectionCircleIndicator(
-                                    isSelected = isSelected,
-                                    selectedFill = LeafGreenDarkColors.AccentBlue,
-                                    selectedCheckColor = Color.White,
-                                    unselectedFill = FileSelectionUncheckedDot,
-                                    modifier = Modifier.size(21.dp),
-                                )
-                            } else {
-                                ChevronRightSmallIcon(
-                                    color = LeafGreenDarkColors.TextMuted,
-                                    modifier = Modifier.size(14.dp),
-                                )
-                            }
-                        }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    val highlightedName = remember(node.name, highlightQuery) {
+                        buildSearchHighlightedName(node.name, highlightQuery)
                     }
+                    val matchParentPath = parentPathById[node.id]
+                    Text(
+                        text = highlightedName,
+                        style = TextStyle(
+                            color = LeafGreenDarkColors.TextPrimary,
+                            fontFamily = LeafGreenDarkColors.UiFontFamily,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        val displayTime = matchParentPath ?: remember(node.modifiedAtMs, node.modifiedTime) { node.displayTime }
+                        Text(
+                            text = displayTime,
+                            modifier = if (matchParentPath != null) Modifier.weight(1f, fill = false) else Modifier,
+                            style = TextStyle(
+                                color = LeafGreenDarkColors.TextMuted,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.5.sp,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = "|",
+                            style = TextStyle(
+                                color = LeafGreenDarkColors.SurfaceBorder,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            ),
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = remember(node) { node.displaySize },
+                            style = TextStyle(
+                                color = LeafGreenDarkColors.TextMuted,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.5.sp,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                if (isSelectionMode) {
+                    SelectionCircleIndicator(
+                        isSelected = isSelected,
+                        selectedFill = LeafGreenDarkColors.AccentBlue,
+                        selectedCheckColor = Color.White,
+                        unselectedFill = FileSelectionUncheckedDot,
+                        modifier = Modifier.size(21.dp),
+                    )
+                } else {
+                    ChevronRightSmallIcon(
+                        color = LeafGreenDarkColors.TextMuted,
+                        modifier = Modifier.size(14.dp),
+                    )
                 }
             }
         }
@@ -1668,164 +1688,166 @@ private fun FileGridContent(
     entries: List<FileNode>,
     isSelectionMode: Boolean,
     selectedIds: Set<String>,
+    bottomPadding: Dp,
     highlightQuery: String = "",
     parentPathById: Map<String, String> = emptyMap(),
     onItemClick: (FileNode) -> Unit,
     onItemLongClick: (FileNode) -> Unit,
 ) {
     // 2 列 Bento 左对齐磁贴：与路径栏、列表模式共享同一 14dp 左内边距 + 34dp Squircle 图标垂直基准轴
-    val rows = remember(entries) { entries.chunked(2) }
     val cellShape = remember { RoundedCornerShape(16.dp) }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        items(
-            items = rows,
-            key = { row -> row.joinToString("_") { it.id } },
-        ) { rowNodes ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                for (node in rowNodes) {
-                    key(node.id) {
-                        val isSelected = node.id in selectedIds
-                        val interactionSource = remember { MutableInteractionSource() }
-                        val badgeTint = when (node.type) {
-                            FileEntryType.Folder -> LeafGreenDarkColors.AccentAmber
-                            FileEntryType.ProjectFolder -> LeafGreenDarkColors.AccentPurple
-                            FileEntryType.File -> LeafGreenDarkColors.AccentCyan
-                        }
-
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(104.dp)
-                                .tactileSurface(
-                                    shape = cellShape,
-                                    topColor = if (isSelected) LeafGreenDarkColors.SelectedCardTop else LeafGreenDarkColors.CardTopHighlight,
-                                    bottomColor = if (isSelected) LeafGreenDarkColors.SelectedCardBottom else LeafGreenDarkColors.CardBottom,
-                                    rimTopColor = if (isSelected) {
-                                        LeafGreenDarkColors.AccentBlue.copy(alpha = 0.65f)
-                                    } else {
-                                        LeafGreenDarkColors.SpecularTopRim
-                                    },
-                                )
-                                .combinedClickable(
-                                    interactionSource = interactionSource,
-                                    indication = null,
-                                    onClick = { onItemClick(node) },
-                                    onLongClick = { onItemLongClick(node) },
-                                )
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                SquircleIconBadge(tintColor = badgeTint, size = 34.dp, cornerRadius = 10.dp) {
-                                    FileNodeGlyph(
-                                        type = node.type,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                }
-                                if (isSelectionMode) {
-                                    SelectionCircleIndicator(
-                                        isSelected = isSelected,
-                                        selectedFill = LeafGreenDarkColors.AccentBlue,
-                                        selectedCheckColor = Color.White,
-                                        unselectedFill = FileSelectionUncheckedDot,
-                                        modifier = Modifier.size(19.dp),
-                                    )
-                                } else {
-                                    ChevronRightSmallIcon(
-                                        color = LeafGreenDarkColors.TextMuted,
-                                        modifier = Modifier.size(13.dp),
-                                    )
-                                }
+    CompositionLocalProvider(LocalOverscrollConfiguration provides null) {
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = bottomPadding),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            items(count = (entries.size + 1) / 2, key = { row -> entries[row * 2].id }) { row ->
+                val firstIndex = row * 2
+                val endIndex = minOf(firstIndex + 2, entries.size)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    for (index in firstIndex until endIndex) {
+                        val node = entries[index]
+                        key(node.id) {
+                            val isSelected = node.id in selectedIds
+                            val interactionSource = remember { MutableInteractionSource() }
+                            val badgeTint = when (node.type) {
+                                FileEntryType.Folder -> LeafGreenDarkColors.AccentAmber
+                                FileEntryType.ProjectFolder -> LeafGreenDarkColors.AccentPurple
+                                FileEntryType.File -> LeafGreenDarkColors.AccentCyan
                             }
 
                             Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(104.dp)
+                                    .tactileSurface(
+                                        shape = cellShape,
+                                        topColor = if (isSelected) LeafGreenDarkColors.SelectedCardTop else LeafGreenDarkColors.CardTopHighlight,
+                                        bottomColor = if (isSelected) LeafGreenDarkColors.SelectedCardBottom else LeafGreenDarkColors.CardBottom,
+                                        rimTopColor = if (isSelected) {
+                                            LeafGreenDarkColors.AccentBlue.copy(alpha = 0.65f)
+                                        } else {
+                                            LeafGreenDarkColors.SpecularTopRim
+                                        },
+                                    )
+                                    .combinedClickable(
+                                        interactionSource = interactionSource,
+                                        indication = null,
+                                        onClick = { onItemClick(node) },
+                                        onLongClick = { onItemLongClick(node) },
+                                    )
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                val highlightedName = remember(node.name, highlightQuery) {
-                                    buildSearchHighlightedName(node.name, highlightQuery)
-                                }
-                                val matchParentPath = parentPathById[node.id]
-                                Text(
-                                    text = highlightedName,
-                                    style = TextStyle(
-                                        color = LeafGreenDarkColors.TextPrimary,
-                                        fontFamily = LeafGreenDarkColors.UiFontFamily,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                                    ),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                if (matchParentPath != null) {
-                                    Text(
-                                        text = matchParentPath,
-                                        style = TextStyle(
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    SquircleIconBadge(tintColor = badgeTint, size = 34.dp, cornerRadius = 10.dp) {
+                                        FileNodeGlyph(
+                                            type = node.type,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+                                    if (isSelectionMode) {
+                                        SelectionCircleIndicator(
+                                            isSelected = isSelected,
+                                            selectedFill = LeafGreenDarkColors.AccentBlue,
+                                            selectedCheckColor = Color.White,
+                                            unselectedFill = FileSelectionUncheckedDot,
+                                            modifier = Modifier.size(19.dp),
+                                        )
+                                    } else {
+                                        ChevronRightSmallIcon(
                                             color = LeafGreenDarkColors.TextMuted,
-                                            fontFamily = FontFamily.Monospace,
-                                            fontSize = 10.5.sp,
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                    }
+                                }
+
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    val highlightedName = remember(node.name, highlightQuery) {
+                                        buildSearchHighlightedName(node.name, highlightQuery)
+                                    }
+                                    val matchParentPath = parentPathById[node.id]
+                                    Text(
+                                        text = highlightedName,
+                                        style = TextStyle(
+                                            color = LeafGreenDarkColors.TextPrimary,
+                                            fontFamily = LeafGreenDarkColors.UiFontFamily,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Medium,
                                             platformStyle = PlatformTextStyle(includeFontPadding = false),
                                         ),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
-                                } else {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                    ) {
+                                    if (matchParentPath != null) {
                                         Text(
-                                            text = node.displayTime,
+                                            text = matchParentPath,
                                             style = TextStyle(
                                                 color = LeafGreenDarkColors.TextMuted,
-                                                fontFamily = FontFamily.Monospace,
-                                                fontSize = 11.sp,
-                                                platformStyle = PlatformTextStyle(includeFontPadding = false),
-                                            ),
-                                            maxLines = 1,
-                                        )
-                                        Text(
-                                            text = "|",
-                                            style = TextStyle(
-                                                color = LeafGreenDarkColors.SurfaceBorder,
                                                 fontFamily = FontFamily.Monospace,
                                                 fontSize = 10.5.sp,
                                                 platformStyle = PlatformTextStyle(includeFontPadding = false),
                                             ),
                                             maxLines = 1,
-                                        )
-                                        Text(
-                                            text = node.displaySize,
-                                            style = TextStyle(
-                                                color = LeafGreenDarkColors.TextMuted,
-                                                fontFamily = FontFamily.Monospace,
-                                                fontSize = 11.sp,
-                                                platformStyle = PlatformTextStyle(includeFontPadding = false),
-                                            ),
-                                            maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
+                                    } else {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        ) {
+                                            Text(
+                                                text = remember(node.modifiedAtMs, node.modifiedTime) { node.displayTime },
+                                                style = TextStyle(
+                                                    color = LeafGreenDarkColors.TextMuted,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    fontSize = 11.sp,
+                                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                                ),
+                                                maxLines = 1,
+                                            )
+                                            Text(
+                                                text = "|",
+                                                style = TextStyle(
+                                                    color = LeafGreenDarkColors.SurfaceBorder,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    fontSize = 10.5.sp,
+                                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                                ),
+                                                maxLines = 1,
+                                            )
+                                            Text(
+                                                text = remember(node) { node.displaySize },
+                                                style = TextStyle(
+                                                    color = LeafGreenDarkColors.TextMuted,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    fontSize = 11.sp,
+                                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                                ),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
-                if (rowNodes.size == 1) {
-                    Spacer(modifier = Modifier.weight(1f))
+                    if (endIndex - firstIndex == 1) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
                 }
             }
         }
@@ -1849,48 +1871,6 @@ private fun FileNodeGlyph(
         FileEntryType.File -> FileDocumentIcon(
             color = LeafGreenDarkColors.AccentCyan,
             modifier = modifier,
-        )
-    }
-}
-
-/**
- * 正常浏览底部两层结构：
- * - 上层（位于「文件」工具栏之上、右对齐）：
- *   根目录仅显示「新建（+）」图标按钮；进入子目录后在新建左侧依次显示「返回根目录（房子）」「返回上一级（回旋箭头）」「新建（+）」。
- * - 下层（独立工具快捷栏，不被新建按钮占用）：左侧展示「文件」快捷入口（图标在上、名称在下）。
- */
-@Composable
-private fun FileNormalBottomBar(
-    inSubDirectory: Boolean,
-    onSelectSubTool: (ToolsSubTool) -> Unit,
-    onReturnRootClick: () -> Unit,
-    onReturnUpClick: () -> Unit,
-    onCreateClick: () -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 2.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        // 上层：悬浮于工具栏之上的快捷图标操作行（从左至右：返回根目录、返回上一级、新建）
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            FileQuickNavIconRow(
-                inSubDirectory = inSubDirectory,
-                onReturnRootClick = onReturnRootClick,
-                onReturnUpClick = onReturnUpClick,
-                onCreateClick = onCreateClick,
-            )
-        }
-
-        // 下层：独立工具快捷栏（「文件」「便签」并排一键切换）
-        ToolsShortcutDock(
-            activeSubTool = ToolsSubTool.Files,
-            onSelectSubTool = onSelectSubTool,
         )
     }
 }
@@ -1963,7 +1943,7 @@ private fun FloatingIconActionButton(
 
     Box(
         modifier = Modifier
-            .size(44.dp)
+            .size(FileQuickActionSize)
             .semantics { contentDescription = contentDesc }
             .tactileSurface(
                 shape = CircleShape,
@@ -2311,7 +2291,7 @@ fun CreateFileEntryModal(
         runCatching { focusRequester.requestFocus() }
         withFrameNanos { }
         keyboardController?.show()
-        view.windowInsetsController?.show(AndroidWindowInsets.Type.ime())
+        ViewCompat.getWindowInsetsController(view)?.show(WindowInsetsCompat.Type.ime())
     }
 
     fun hideIme() {

@@ -1,8 +1,5 @@
 package com.termux.x.ui.components
 
-import android.view.WindowInsets as AndroidWindowInsets
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
@@ -10,7 +7,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -39,6 +35,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.termux.x.ui.model.TerminalLine
 import com.termux.x.ui.theme.LeafGreenDarkColors
 import kotlinx.coroutines.delay
@@ -108,7 +106,7 @@ private fun TerminalBlinkingCursor(
 }
 
 /**
- * 当前活跃命令行的显眼高亮提示框（复刻 1.jpg 与 Terminal-Style.png）。
+ * 前端预览中的命令输入行。
  *
  * 遵循 Termux 逻辑：
  * - 首次冷启动在窗口真正获得焦点后主动拉起一次输入法并进入光标闪烁状态；
@@ -130,7 +128,6 @@ fun TerminalActivePromptBox(
     innerHorizontalPadding: Dp,
     modifier: Modifier = Modifier,
 ) {
-    val cardShape = remember { RoundedCornerShape(8.dp) }
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
     val windowInfo = LocalWindowInfo.current
@@ -141,7 +138,7 @@ fun TerminalActivePromptBox(
         onRequestShowImeWindowMode()
         runCatching { focusRequester.requestFocus() }
         keyboardController?.show()
-        view.windowInsetsController?.show(AndroidWindowInsets.Type.ime())
+        ViewCompat.getWindowInsetsController(view)?.show(WindowInsetsCompat.Type.ime())
     }
 
     // 等待冷启动窗口真正获得前台焦点后，仅执行一次自动聚焦与弹键盘（不会被自身状态变更取消）
@@ -152,10 +149,10 @@ fun TerminalActivePromptBox(
             runCatching { focusRequester.requestFocus() }
             withFrameNanos { }
             keyboardController?.show()
-            view.windowInsetsController?.show(AndroidWindowInsets.Type.ime())
+            ViewCompat.getWindowInsetsController(view)?.show(WindowInsetsCompat.Type.ime())
             delay(150L)
             val imeAlreadyVisible =
-                view.rootWindowInsets?.isVisible(AndroidWindowInsets.Type.ime()) == true
+                ViewCompat.getRootWindowInsets(view)?.isVisible(WindowInsetsCompat.Type.ime()) == true
             if (!isFocused || !imeAlreadyVisible) {
                 showImeNow()
             }
@@ -168,7 +165,7 @@ fun TerminalActivePromptBox(
             runCatching { focusRequester.requestFocus() }
             withFrameNanos { }
             keyboardController?.show()
-            view.windowInsetsController?.show(AndroidWindowInsets.Type.ime())
+            ViewCompat.getWindowInsetsController(view)?.show(WindowInsetsCompat.Type.ime())
         }
     }
 
@@ -200,12 +197,6 @@ fun TerminalActivePromptBox(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = outerHorizontalPadding)
-            .background(color = LeafGreenDarkColors.InputBackground, shape = cardShape)
-            .border(
-                width = 1.dp,
-                color = LeafGreenDarkColors.InputBorder,
-                shape = cardShape,
-            )
             .padding(horizontal = innerHorizontalPadding, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -230,7 +221,7 @@ fun TerminalActivePromptBox(
                         if (gained) {
                             onRequestShowImeWindowMode()
                             keyboardController?.show()
-                            view.windowInsetsController?.show(AndroidWindowInsets.Type.ime())
+                            ViewCompat.getWindowInsetsController(view)?.show(WindowInsetsCompat.Type.ime())
                         }
                     },
                 singleLine = true,

@@ -1,6 +1,5 @@
 package com.termux.x.ui.components
 
-import android.view.WindowInsets as AndroidWindowInsets
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -52,6 +51,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
@@ -83,6 +83,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.termux.x.ui.model.TerminalSessionState
 import com.termux.x.ui.theme.LeafGreenDarkColors
 import kotlinx.coroutines.delay
@@ -241,16 +243,17 @@ fun SessionManagerOverlay(
         coroutineScope.launch { offsetY.snapTo(next) }
     }
 
-    val scrimAlpha = (1f - (offsetY.value / sheetHeightPx.toFloat().coerceAtLeast(1f)))
-        .coerceIn(0f, 1f) * 0.60f
-
     val scrimInteraction = remember { MutableInteractionSource() }
     val sheetInteraction = remember { MutableInteractionSource() }
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = scrimAlpha))
+            .drawBehind {
+                val alpha = (1f - (offsetY.value / sheetHeightPx.toFloat().coerceAtLeast(1f)))
+                    .coerceIn(0f, 1f) * 0.60f
+                drawRect(Color.Black.copy(alpha = alpha))
+            }
             // 仅拦截穿透，点击遮罩不关闭，保证仅可通过下拉手动关闭
             .clickable(
                 interactionSource = scrimInteraction,
@@ -705,7 +708,7 @@ private fun RenameSessionModal(
         runCatching { focusRequester.requestFocus() }
         withFrameNanos { }
         keyboardController?.show()
-        view.windowInsetsController?.show(AndroidWindowInsets.Type.ime())
+        ViewCompat.getWindowInsetsController(view)?.show(WindowInsetsCompat.Type.ime())
     }
 
     fun hideIme() {
