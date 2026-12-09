@@ -159,6 +159,16 @@
         </activity-alias>
 
         <provider
+            android:name="com.termux.x.update.UpdateFileProvider"
+            android:authorities="${applicationId}.termuxx.updates"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/termux_x_update_paths" />
+        </provider>
+
+        <provider
             android:name=".filepicker.TermuxDocumentsProvider"
             android:authorities="${TERMUX_PACKAGE_NAME}.documents"
             android:exported="true"

@@ -70,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.termux.x.backend.LiveTerminalSurface
 import com.termux.x.backend.TerminalSessions
+import com.termux.x.update.AppUpdatePrompt
 import com.termux.x.ui.components.BottomNavTab
 import com.termux.x.ui.components.CreateFileEntryModal
 import com.termux.x.ui.components.CreateNoteSheet
@@ -452,6 +453,7 @@ internal fun TerminalScreen(backend: TerminalSessions? = null) {
     var liveTerminalRows by remember { mutableIntStateOf(0) }
     var activeModifiers by remember { mutableStateOf(emptySet<String>()) }
     var showTerminalSettings by remember { mutableStateOf(false) }
+    var updateRequest by remember { mutableIntStateOf(0) }
     var showSessionManager by remember { mutableStateOf(false) }
     val initialAutoFocusDoneRef = remember { booleanArrayOf(false) }
 
@@ -1241,6 +1243,16 @@ internal fun TerminalScreen(backend: TerminalSessions? = null) {
             }
         }
 
+        if (backend != null) {
+            AppUpdatePrompt(
+                request = updateRequest,
+                showNotice = selectedTab == BottomNavTab.Terminal && !showTerminalSettings &&
+                    !showSessionManager && !isEditorOpen && !isImeVisible,
+                modifier = Modifier.align(Alignment.BottomCenter)
+                    .padding(bottom = navBarBottom + NAV_AREA_HEIGHT + virtualKeyboardHeightDp + 8.dp),
+            )
+        }
+
         // 顶层：主窗口内半屏「终端设置」弹窗（顶部按钮排切换「终端 / 键盘」）
         if (showTerminalSettings) {
             val displayCols = liveTerminalCols.takeIf { it > 0 } ?: metrics.columns
@@ -1266,6 +1278,12 @@ internal fun TerminalScreen(backend: TerminalSessions? = null) {
                     TerminalDisplayPrefs.saveTextSizePx(context, px)
                 },
                 onDismiss = { showTerminalSettings = false },
+                onCheckUpdates = if (backend != null) {
+                    {
+                        showTerminalSettings = false
+                        updateRequest++
+                    }
+                } else null,
                 onSaveKeyboard = { updatedConfig ->
                     keyboardConfig = updatedConfig
                     if (!updatedConfig.layoutMode.isVisible) {

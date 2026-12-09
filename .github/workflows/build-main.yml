@@ -1,53 +1,101 @@
-name: Standalone Termux-X
+name: Termux-X build and upstream updates
 on:
   push:
     branches: [Main]
+  schedule:
+    - cron: '37 3 * * *'
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish APKs from Main after validation
+        type: boolean
+        default: false
+
+concurrency:
+  group: termux-x-main
+  cancel-in-progress: false
+
 permissions:
-  contents: read
+  contents: write
+
 jobs:
   build:
+    if: github.event_name != 'schedule' || github.repository == 'Marcus1337X/Termux-X'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Follow upstream releases
+        id: upstream
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          bash .github/scripts/sync-termux-upstream.sh
       - uses: actions/setup-java@v4
+        if: steps.upstream.outputs.build != 'false'
         with:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
+        if: steps.upstream.outputs.build != 'false'
         with:
           gradle-version: '8.11.1'
       - name: Prepare SDK and NDK
+        if: steps.upstream.outputs.build != 'false'
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;35.0.0' 'ndk;22.1.7171670'
       - name: Build standalone application
-        run: gradle :app:assembleDebug --stacktrace
-      - name: Check package, system components and embedded bootstrap
+        if: steps.upstream.outputs.build != 'false'
+        run: gradle :app:assembleDebug :app:testDebugUnitTest --tests com.termux.x.update.AppUpdatesTest --stacktrace
+      - name: Check package and stage APKs
+        if: steps.upstream.outputs.build != 'false'
         run: |
-          apk=$(find upstream/termux-app/app/build/outputs/apk/debug -name '*arm64-v8a*.apk' -print -quit)
+          set -euo pipefail
+          output=upstream/termux-app/app/build/outputs/apk/debug
           aapt="$ANDROID_HOME/build-tools/35.0.0/aapt"
-          "$aapt" dump badging "$apk" | grep "^package: name='com.termux'"
-          "$aapt" dump xmltree "$apk" AndroidManifest.xml > "$RUNNER_TEMP/manifest.txt"
-          for entry in TermuxActivity RunCommandService TermuxDocumentsProvider TermuxService; do
+          mkdir -p dist
+          for abi in arm64-v8a armeabi-v7a x86 x86_64 universal; do
+            apk=$(find "$output" -name "*_${abi}.apk" -print -quit)
+            test -f "$apk"
+            "$aapt" dump badging "$apk" > "$RUNNER_TEMP/badging.txt"
+            grep "^package: name='com.termux'" "$RUNNER_TEMP/badging.txt"
+            cp "$apk" "dist/Termux-X-$abi.apk"
+          done
+          "$aapt" dump xmltree dist/Termux-X-arm64-v8a.apk AndroidManifest.xml > "$RUNNER_TEMP/manifest.txt"
+          for entry in TermuxActivity RunCommandService TermuxDocumentsProvider TermuxService UpdateFileProvider; do
             grep -q "$entry" "$RUNNER_TEMP/manifest.txt"
           done
-          unzip -l "$apk" | grep 'lib/arm64-v8a/libtermux-bootstrap.so'
-          mkdir -p dist
-          cp "$apk" dist/Termux-X-arm64.apk
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Termux-X-standalone-arm64
-          path: dist/Termux-X-arm64.apk
+          unzip -l dist/Termux-X-arm64-v8a.apk | grep 'lib/arm64-v8a/libtermux-bootstrap.so'
       - name: Enable the Android emulator accelerator
+        if: steps.upstream.outputs.build != 'false'
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Test first launch and interactive shell without a host
+        if: steps.upstream.outputs.build != 'false'
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 30
           arch: x86_64
           disable-animations: true
           script: bash .github/scripts/test-standalone.sh
+      - uses: actions/upload-artifact@v4
+        if: steps.upstream.outputs.build != 'false'
+        with:
+          name: Termux-X-standalone-arm64
+          path: dist/Termux-X-arm64-v8a.apk
+          if-no-files-found: error
+      - name: Publish verified APKs
+        if: >-
+          github.repository == 'Marcus1337X/Termux-X' && github.ref == 'refs/heads/Main' &&
+          (steps.upstream.outputs.build == 'true' || inputs.publish)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/publish-apks.sh

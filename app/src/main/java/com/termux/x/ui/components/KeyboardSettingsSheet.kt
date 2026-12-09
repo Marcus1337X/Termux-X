@@ -111,6 +111,7 @@ fun TerminalSettingsOverlay(
     onCommitTextSizePx: (Int?) -> Unit,
     onDismiss: () -> Unit,
     onSaveKeyboard: (VirtualKeyboardConfig) -> Unit,
+    onCheckUpdates: (() -> Unit)? = null,
     initialTab: TerminalSettingsTab = TerminalSettingsTab.Terminal,
     modifier: Modifier = Modifier,
 ) {
@@ -516,6 +517,12 @@ fun TerminalSettingsOverlay(
             }
 
             Spacer(modifier = Modifier.height(14.dp))
+
+            if (activeTab == TerminalSettingsTab.Terminal && onCheckUpdates != null) {
+                androidx.compose.material3.TextButton(onClick = { animateDismiss(onCheckUpdates) }) {
+                    Text("检查应用更新")
+                }
+            }
 
             // 底部主按钮：键盘页或有未保存键盘变更时保存布局，终端页直接完成
             val primaryLabel = when {
