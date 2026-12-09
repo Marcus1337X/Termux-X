@@ -29,7 +29,6 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Follow upstream releases
-        id: upstream
         if: github.event_name == 'schedule'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -37,24 +36,42 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           bash .github/scripts/sync-termux-upstream.sh
+      - name: Check for a new release version
+        id: release
+        if: >-
+          github.repository == 'Marcus1337X/Termux-X' &&
+          github.event_name != 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          code=$(sed -n 's/^termuxXVersionCode=//p' gradle.properties)
+          [[ "$code" =~ ^[1-9][0-9]*$ ]]
+          published=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+              --jq '.[] | select(.draft == false) | .tag_name' |
+              awk -F- '$0 ~ /^termux-x-[0-9]+$/ && $3+0 > max {max=$3+0} END {print max+0}')
+          if (( code <= published )); then
+            echo "Version $code is already covered by published version $published"
+            echo 'skip=true' >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-java@v4
-        if: steps.upstream.outputs.build != 'false'
+        if: steps.release.outputs.skip != 'true'
         with:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
-        if: steps.upstream.outputs.build != 'false'
+        if: steps.release.outputs.skip != 'true'
         with:
           gradle-version: '8.11.1'
       - name: Prepare SDK and NDK
-        if: steps.upstream.outputs.build != 'false'
+        if: steps.release.outputs.skip != 'true'
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;35.0.0' 'ndk;22.1.7171670'
       - name: Build standalone application
-        if: steps.upstream.outputs.build != 'false'
+        if: steps.release.outputs.skip != 'true'
         run: gradle :app:assembleDebug :app:testDebugUnitTest --tests com.termux.x.update.AppUpdatesTest --stacktrace
       - name: Check package and stage APKs
-        if: steps.upstream.outputs.build != 'false'
+        if: steps.release.outputs.skip != 'true'
         run: |
           set -euo pipefail
           output=upstream/termux-app/app/build/outputs/apk/debug
@@ -75,20 +92,20 @@ jobs:
       - name: Sign APKs with the Termux-X release key
         id: signing
         if: >-
-          steps.upstream.outputs.build != 'false' &&
+          steps.release.outputs.skip != 'true' &&
           github.repository == 'Marcus1337X/Termux-X' && github.ref == 'refs/heads/Main'
         env:
           TERMUX_X_SIGNING_KEYSTORE: ${{ secrets.TERMUX_X_SIGNING_KEYSTORE }}
           TERMUX_X_SIGNING_PASSWORD: ${{ secrets.TERMUX_X_SIGNING_PASSWORD }}
         run: bash .github/scripts/sign-apks.sh
       - name: Enable the Android emulator accelerator
-        if: steps.upstream.outputs.build != 'false'
+        if: steps.release.outputs.skip != 'true'
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Test first launch and interactive shell without a host
-        if: steps.upstream.outputs.build != 'false'
+        if: steps.release.outputs.skip != 'true'
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 30
@@ -96,7 +113,7 @@ jobs:
           disable-animations: true
           script: bash .github/scripts/test-standalone.sh
       - uses: actions/upload-artifact@v4
-        if: steps.upstream.outputs.build != 'false'
+        if: steps.release.outputs.skip != 'true'
         with:
           name: Termux-X-standalone-arm64
           path: dist/Termux-X-arm64-v8a.apk
@@ -104,7 +121,7 @@ jobs:
       - name: Publish verified APKs
         if: >-
           steps.signing.outcome == 'success' &&
-          (steps.upstream.outputs.build == 'true' || inputs.publish)
+          (github.event_name != 'workflow_dispatch' || inputs.publish)
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash .github/scripts/publish-apks.sh

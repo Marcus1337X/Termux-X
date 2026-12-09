@@ -42,14 +42,6 @@ if [[ -n "$next" ]]; then
     sed -i "s/^termuxUpstreamTag=.*/termuxUpstreamTag=$next/;s/^termuxXVersionCode=.*/termuxXVersionCode=$next_code/" gradle.properties
     git add gradle.properties
     git commit -m "Update Termux-X build version for Termux $next"
-    echo 'build=true' >> "$GITHUB_OUTPUT"
 else
     echo "Upstream $current is current"
-    code=$(sed -n 's/^termuxXVersionCode=//p' gradle.properties)
-    draft=$(gh api --paginate 'repos/Marcus1337X/Termux-X/releases?per_page=100'         --jq ".[] | select(.tag_name == \"termux-x-$code\") | .draft")
-    if [[ "$draft" == false ]]; then
-        echo 'build=false' >> "$GITHUB_OUTPUT"
-    else
-        echo 'build=true' >> "$GITHUB_OUTPUT"
-    fi
 fi
