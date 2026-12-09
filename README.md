@@ -1,23 +1,22 @@
-# Termux-X
+<p align="center">
+  <img src="docs/app-icon.png" width="96" height="96" alt="Termux-X 应用图标">
+</p>
 
-Termux-X 是基于 Termux 的 Android 终端应用，沿用原版终端和软件包环境，并提供独立界面、文件管理、项目目录和便签。
+<h1 align="center">Termux-X</h1>
 
-## 下载安装
+<p align="center">基于 Termux 的 Android 终端，集成文件、项目与便签。</p>
 
-按设备架构从发布页下载 APK。安装后可在「终端设置 → 检查应用更新」查看新版。[GitHub Releases](https://github.com/Marcus1337X/Termux-X/releases)
+<p align="center">
+  <a href="https://github.com/Marcus1337X/Termux-X/releases"><strong>下载 APK</strong></a>
+</p>
 
-Termux-X 沿用 `com.termux` 包名，使用项目自己的签名。如果设备上已有签名不同的 Termux，请先备份数据，再卸载旧应用并安装。依赖共享 UID 的插件需使用相同签名。
+## 主要功能
 
-## 从源码构建
+- **终端** · 沿用 Termux 的命令行和软件包，在多个会话间切换。
+- **文件管理** · 浏览应用存储与手机存储，在两者之间复制或移动文件。
+- **项目目录** · 集中管理开发项目，在终端中直接切换到项目目录。
+- **编辑与便签** · 在应用内编辑文本和代码，随手记录并整理便签。
 
-构建需要 JDK 17、Gradle 8.11.1、Android SDK 36 和 NDK 22.1.7171670。请在仓库根目录运行以下命令。
+如果手机上已安装原版 Termux，请先备份数据，再卸载原版并安装 Termux-X。
 
-```sh
-gradle :app:assembleDebug
-```
-
-APK 位于 `upstream/termux-app/app/build/outputs/apk/debug/`。
-
-## 上游
-
-项目定期检查 Termux 的新版本，构建和测试通过后自动发布。[Termux 上游仓库](https://github.com/termux/termux-app) · [上游许可证](upstream/termux-app/LICENSE.md)
+[Termux 上游项目](https://github.com/termux/termux-app) · [上游许可证](upstream/termux-app/LICENSE.md)
