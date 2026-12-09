@@ -886,6 +886,10 @@ internal fun TerminalScreen(backend: TerminalSessions? = null) {
                         }
                     },
                     update = { surface ->
+                        surface.setHostInsets(
+                            imePaddingPx = with(density) { settledImeExtraDp.roundToPx() },
+                            toolbarHeightPx = with(density) { virtualKeyboardHeightDp.roundToPx() },
+                        )
                         surface.modifiers = activeModifiers
                         surface.onModifiersConsumed = { activeModifiers = emptySet() }
                         surface.onRequestIme = setImeAllowShow

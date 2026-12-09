@@ -129,6 +129,8 @@ public final class TerminalEmulator {
     private static final int DECSET_BIT_LEFTRIGHT_MARGIN_MODE = 1 << 11;
     /** Not really DECSET bit... - http://www.vt100.net/docs/vt510-rm/DECSACE */
     private static final int DECSET_BIT_RECTANGULAR_CHANGEATTRIBUTE = 1 << 12;
+    /** DECSET 2026 - Synchronized Output (https://gist.github.com/christianparpart/d8a62cc1ab659194337d73e399004036). */
+    private static final int DECSET_BIT_SYNCHRONIZED_OUTPUT = 1 << 13;
 
 
     private String mTitle;
@@ -139,6 +141,9 @@ public final class TerminalEmulator {
 
     /** The number of character rows and columns in the terminal screen. */
     public int mRows, mColumns;
+
+    /** Visible character rows in the current visual viewport (may be smaller than {@link #mRows} when IME is open). */
+    private int mVisualRows;
 
     /** Size of a terminal cell in pixels. */
     private int mCellWidthPixels, mCellHeightPixels;
@@ -262,8 +267,21 @@ public final class TerminalEmulator {
      */
     private int mScrollCounter = 0;
 
+    /** True when viewport is pinned to bottom (`0`) and follows new output automatically. */
+    private boolean mFollowOutput = true;
+
+    /** Continuous document row coordinate (`mMainBuffer.getBaseAbsoluteRow() + viewportOffset`) when off-bottom. */
+    private double mAnchoredDocRow = 0.0;
+
     /** If automatic scrolling of terminal is disabled */
     private boolean mAutoScrollDisabled;
+
+    /** Timestamp of last main-buffer line scroll, used for streaming bottom catch-snap. */
+    private long mLastScrollOutputNs = 0L;
+
+    /** Monotonic start timestamp (ns) of the active DECSET 2026 synchronized update, or 0. */
+    long mSyncOutputStartNs = 0L;
+    static final long SYNC_OUTPUT_MAX_HOLD_NS = 100_000_000L; // 100ms safety timeout
 
     private byte mUtf8ToFollow, mUtf8Index;
     private final byte[] mUtf8InputBuffer = new byte[4];
@@ -319,6 +337,8 @@ public final class TerminalEmulator {
                 return DECSET_BIT_MOUSE_PROTOCOL_SGR;
             case 2004:
                 return DECSET_BIT_BRACKETED_PASTE_MODE;
+            case 2026:
+                return DECSET_BIT_SYNCHRONIZED_OUTPUT;
             default:
                 return -1;
             // throw new IllegalArgumentException("Unsupported decset: " + decsetBit);
@@ -331,6 +351,7 @@ public final class TerminalEmulator {
         mAltBuffer = new TerminalBuffer(columns, rows, rows);
         mClient = client;
         mRows = rows;
+        mVisualRows = rows;
         mColumns = columns;
         mCellWidthPixels = cellWidthPixels;
         mCellHeightPixels = cellHeightPixels;
@@ -394,6 +415,9 @@ public final class TerminalEmulator {
         }
 
         if (mRows != rows) {
+            if (mVisualRows == mRows || mVisualRows > rows) {
+                mVisualRows = rows;
+            }
             mRows = rows;
             mTopMargin = 0;
             mBottomMargin = mRows;
@@ -416,7 +440,20 @@ public final class TerminalEmulator {
     private void resizeScreen() {
         final int[] cursor = {mCursorCol, mCursorRow};
         int newTotalRows = (mScreen == mAltBuffer) ? mRows : mMainBuffer.mTotalRows;
-        mScreen.resize(mColumns, mRows, newTotalRows, cursor, getStyle(), isAlternateBufferActive());
+        if (mScreen == mMainBuffer && (!mFollowOutput || mAutoScrollDisabled)) {
+            double currentOffset = mAnchoredDocRow - mMainBuffer.getBaseAbsoluteRow();
+            int oldAnchorRow = (int) Math.floor(currentOffset);
+            double subRowFraction = currentOffset - oldAnchorRow;
+            int[] anchor = {Math.max(-mMainBuffer.getActiveTranscriptRows(), Math.min(0, oldAnchorRow))};
+            mMainBuffer.resize(mColumns, mRows, newTotalRows, cursor, getStyle(), false, anchor);
+            double newOffset = Math.min(0.0, anchor[0] + subRowFraction);
+            mAnchoredDocRow = mMainBuffer.getBaseAbsoluteRow() + newOffset;
+            if (newOffset >= -0.15 && !mAutoScrollDisabled) {
+                mFollowOutput = true;
+            }
+        } else {
+            mScreen.resize(mColumns, mRows, newTotalRows, cursor, getStyle(), isAlternateBufferActive());
+        }
         mCursorCol = cursor[0];
         mCursorRow = cursor[1];
     }
@@ -1277,6 +1314,15 @@ public final class TerminalEmulator {
             case 2004:
                 // Bracketed paste mode - setting bit is enough.
                 break;
+            case 2026:
+                if (setting) {
+                    if (mSyncOutputStartNs == 0L) {
+                        mSyncOutputStartNs = System.nanoTime();
+                    }
+                } else {
+                    mSyncOutputStartNs = 0L;
+                }
+                break;
             default:
                 unknownParameter(externalBit);
                 break;
@@ -1442,6 +1488,8 @@ public final class TerminalEmulator {
             case 'c': // RIS - Reset to Initial State (http://vt100.net/docs/vt510-rm/RIS).
                 reset();
                 mMainBuffer.clearTranscript();
+                mScrollCounter = 0;
+                pinViewportToBottom();
                 blockClear(0, 0, mColumns, mRows);
                 setCursorPosition(0, 0);
                 break;
@@ -1599,6 +1647,14 @@ public final class TerminalEmulator {
                         break;
                     case 3: // Delete all lines saved in the scrollback buffer (xterm etc)
                         mMainBuffer.clearTranscript();
+                        mScrollCounter = 0;
+                        if (mScreen == mMainBuffer) {
+                            if (!mAutoScrollDisabled) {
+                                pinViewportToBottom();
+                            } else {
+                                mAnchoredDocRow = mMainBuffer.getBaseAbsoluteRow();
+                            }
+                        }
                         break;
                     default:
                         unknownSequence(b);
@@ -2212,6 +2268,9 @@ public final class TerminalEmulator {
             // .. and blank bottom row between margins:
             mScreen.blockSet(mLeftMargin, mBottomMargin - 1, mRightMargin - mLeftMargin, 1, ' ', currentStyle);
         } else {
+            if (mScreen == mMainBuffer) {
+                mLastScrollOutputNs = System.nanoTime();
+            }
             mScreen.scrollDownOneLine(mTopMargin, mBottomMargin, currentStyle);
         }
     }
@@ -2525,12 +2584,108 @@ public final class TerminalEmulator {
         mScrollCounter = 0;
     }
 
+    public boolean isSynchronizedOutputActive() {
+        return isDecsetInternalBitSet(DECSET_BIT_SYNCHRONIZED_OUTPUT)
+            && (mSyncOutputStartNs == 0L || (System.nanoTime() - mSyncOutputStartNs) < SYNC_OUTPUT_MAX_HOLD_NS);
+    }
+
+    /**
+     * Returns > 0 milliseconds to defer UI redraw while a DECSET 2026 synchronized update is active
+     * (bounded by {@link #SYNC_OUTPUT_MAX_HOLD_NS}), or 0 when ready to render immediately.
+     */
+    public long getDeferredScreenUpdateDelayMs() {
+        if (!isDecsetInternalBitSet(DECSET_BIT_SYNCHRONIZED_OUTPUT)) return 0L;
+        long now = System.nanoTime();
+        if (mSyncOutputStartNs == 0L) mSyncOutputStartNs = now;
+        long remainingNs = (mSyncOutputStartNs + SYNC_OUTPUT_MAX_HOLD_NS) - now;
+        if (remainingNs <= 0L) {
+            setDecsetinternalBit(DECSET_BIT_SYNCHRONIZED_OUTPUT, false);
+            mSyncOutputStartNs = 0L;
+            return 0L;
+        }
+        return Math.max(1L, (remainingNs + 999_999L) / 1_000_000L);
+    }
+
+    public boolean isFollowingOutput() {
+        return mFollowOutput && !mAutoScrollDisabled;
+    }
+
+    public boolean hasRecentOutputScroll(long windowNs) {
+        return mLastScrollOutputNs != 0L && (System.nanoTime() - mLastScrollOutputNs) <= windowNs;
+    }
+
+    public void setVisualRows(int visualRows) {
+        mVisualRows = Math.max(2, visualRows);
+    }
+
+    public int getVisualRows() {
+        return (mVisualRows > 0 && mVisualRows < mRows && !isAlternateBufferActive()) ? mVisualRows : mRows;
+    }
+
+    public int getMaxTopRow() {
+        if (isAlternateBufferActive()) return 0;
+        int visRows = getVisualRows();
+        if (visRows >= mRows) return 0;
+        int lowestActiveRow = Math.max(mCursorRow, mMainBuffer.getLowestNonEmptyScreenRow());
+        int neededTopRow = lowestActiveRow - visRows + 1;
+        return Math.max(0, Math.min(mRows - visRows, neededTopRow));
+    }
+
     public boolean isAutoScrollDisabled() {
         return mAutoScrollDisabled;
     }
 
     public void toggleAutoScrollDisabled() {
         mAutoScrollDisabled = !mAutoScrollDisabled;
+        if (mAutoScrollDisabled) {
+            if (mFollowOutput) {
+                mAnchoredDocRow = mMainBuffer.getBaseAbsoluteRow() + getMaxTopRow();
+                mFollowOutput = false;
+            }
+        } else {
+            pinViewportToBottom();
+        }
+    }
+
+    public void pinViewportToBottom() {
+        mFollowOutput = true;
+        mAnchoredDocRow = mMainBuffer.getBaseAbsoluteRow();
+    }
+
+    public void freezeViewportAtOffset(double externalRowOffset) {
+        mFollowOutput = false;
+        int rowsInHistory = mMainBuffer.getActiveTranscriptRows();
+        double clamped = Math.max(-rowsInHistory, Math.min(getMaxTopRow(), externalRowOffset));
+        mAnchoredDocRow = mMainBuffer.getBaseAbsoluteRow() + clamped;
+    }
+
+    public void setViewportOffset(double externalRowOffset) {
+        if (isAlternateBufferActive()) return;
+        if (externalRowOffset >= getMaxTopRow() - 0.15 && !mAutoScrollDisabled) {
+            pinViewportToBottom();
+        } else {
+            freezeViewportAtOffset(externalRowOffset);
+        }
+    }
+
+    public double getViewportOffset() {
+        if (isAlternateBufferActive()) return 0.0;
+        if (mFollowOutput && !mAutoScrollDisabled) return getMaxTopRow();
+        int rowsInHistory = mMainBuffer.getActiveTranscriptRows();
+        double offset = mAnchoredDocRow - mMainBuffer.getBaseAbsoluteRow();
+        if (offset < -rowsInHistory) {
+            offset = -rowsInHistory;
+            mAnchoredDocRow = mMainBuffer.getBaseAbsoluteRow() + offset;
+        }
+        return Math.min(offset, getMaxTopRow());
+    }
+
+    public int getTopRow() {
+        return (int) Math.floor(getViewportOffset());
+    }
+
+    public void setTopRow(int topRow) {
+        setViewportOffset(topRow);
     }
 
 
@@ -2540,6 +2695,7 @@ public final class TerminalEmulator {
         mArgIndex = 0;
         mContinueSequence = false;
         mEscapeState = ESC_NONE;
+        mSyncOutputStartNs = 0L;
         mInsertMode = false;
         mTopMargin = mLeftMargin = 0;
         mBottomMargin = mRows;

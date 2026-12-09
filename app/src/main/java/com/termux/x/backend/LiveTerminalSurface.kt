@@ -40,6 +40,7 @@ internal class LiveTerminalSurface(
     private var blinkingEmulator: TerminalEmulator? = null
     private var surfaceActive = true
     private var sessionId = 0L
+    private var hostToolbarHeightPx = 0
     private var lastReportedCols = 0
     private var lastReportedRows = 0
     private var lastReportedTextSizePx = 0
@@ -78,6 +79,14 @@ internal class LiveTerminalSurface(
         }
         addView(terminal, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         terminal.requestFocus()
+    }
+
+    fun setHostInsets(imePaddingPx: Int, toolbarHeightPx: Int) {
+        terminal.setHostImeInset(imePaddingPx)
+        if (hostToolbarHeightPx != toolbarHeightPx) {
+            hostToolbarHeightPx = toolbarHeightPx
+            terminal.onToolbarGeometryChanged()
+        }
     }
 
     fun setTerminalTextSizePx(px: Int) {
@@ -136,7 +145,7 @@ internal class LiveTerminalSurface(
         when (key) {
             "PASTE" -> service.paste(sessionId)
             "SCROLL" -> {
-                terminal.topRow = if (terminal.topRow == 0) -emulator.screen.activeTranscriptRows else 0
+                terminal.topRow = if (terminal.topRow >= emulator.maxTopRow) -emulator.screen.activeTranscriptRows else emulator.maxTopRow
                 terminal.invalidate()
             }
             else -> {
