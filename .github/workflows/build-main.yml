@@ -72,6 +72,15 @@ jobs:
             grep -q "$entry" "$RUNNER_TEMP/manifest.txt"
           done
           unzip -l dist/Termux-X-arm64-v8a.apk | grep 'lib/arm64-v8a/libtermux-bootstrap.so'
+      - name: Sign APKs with the Termux-X release key
+        id: signing
+        if: >-
+          steps.upstream.outputs.build != 'false' &&
+          github.repository == 'Marcus1337X/Termux-X' && github.ref == 'refs/heads/Main'
+        env:
+          TERMUX_X_SIGNING_KEYSTORE: ${{ secrets.TERMUX_X_SIGNING_KEYSTORE }}
+          TERMUX_X_SIGNING_PASSWORD: ${{ secrets.TERMUX_X_SIGNING_PASSWORD }}
+        run: bash .github/scripts/sign-apks.sh
       - name: Enable the Android emulator accelerator
         if: steps.upstream.outputs.build != 'false'
         run: |
@@ -94,7 +103,7 @@ jobs:
           if-no-files-found: error
       - name: Publish verified APKs
         if: >-
-          github.repository == 'Marcus1337X/Termux-X' && github.ref == 'refs/heads/Main' &&
+          steps.signing.outcome == 'success' &&
           (steps.upstream.outputs.build == 'true' || inputs.publish)
         env:
           GH_TOKEN: ${{ github.token }}

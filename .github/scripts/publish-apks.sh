@@ -23,7 +23,7 @@ if [[ "$existing" != true ]]; then
     cat > "$notes" <<NOTES
 基于 Termux $upstream，保留 Termux-X 界面。包名为 com.termux。
 
-首次启动和 Shell 已在无宿主的 Android 模拟器上通过测试。APK 使用 Termux 上游公开测试签名，请仅从本仓库下载。
+首次启动和 Shell 已在无宿主的 Android 模拟器上通过测试。APK 使用 Termux-X 独立签名。此前安装公开测试签名版的用户需要卸载旧版后首次安装。依赖共享 UID 的插件也需要使用同一把新密钥签名。
 NOTES
     gh release create "$tag" --draft "${flags[@]}" --target "$(git rev-parse HEAD)" \
         --title "Termux-X $name" --notes-file "$notes"

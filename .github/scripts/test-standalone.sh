@@ -8,7 +8,7 @@ diagnose() {
     adb logcat -d -s TermuxInstaller TermuxActivity TermuxService AndroidRuntime | tail -120 || true
 }
 trap diagnose ERR
-apk=$(find upstream/termux-app/app/build/outputs/apk/debug -name '*x86_64*.apk' -print -quit)
+apk=dist/Termux-X-x86_64.apk
 adb install "$apk"
 adb shell am start -W -n com.termux/com.termux.app.TermuxActivity
 for attempt in {1..35}; do
