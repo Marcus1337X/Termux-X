@@ -1,6 +1,15 @@
 package com.termux.x.ui
 
+import android.Manifest
 import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import android.content.Context
 import android.content.ContextWrapper
 import android.util.LruCache
@@ -326,6 +335,9 @@ internal fun TerminalScreen(backend: TerminalSessions? = null) {
     }
     var directoryPath by remember { mutableStateOf<List<String>>(emptyList()) }
     var projectPath by remember { mutableStateOf<List<String>>(emptyList()) }
+    var systemStoragePath by remember { mutableStateOf<List<String>>(emptyList()) }
+    var systemStorageSortOrder by remember(context) { mutableStateOf(FileToolSortPrefs.loadSystemStorageSort(context)) }
+    var systemStorageTypeFilter by remember { mutableStateOf(FileTypeFilter.All) }
     var directorySortOrder by remember(context) { mutableStateOf(FileToolSortPrefs.loadDirectorySort(context)) }
     var projectSortOrder by remember(context) { mutableStateOf(FileToolSortPrefs.loadProjectSort(context)) }
     var directoryTypeFilter by remember { mutableStateOf(FileTypeFilter.All) }
@@ -335,10 +347,12 @@ internal fun TerminalScreen(backend: TerminalSessions? = null) {
     var createFileModalProjectOnly by remember { mutableStateOf<Boolean?>(null) }
 
     val filesVisible = selectedTab == BottomNavTab.Tools && activeToolsSubTool == ToolsSubTool.Files
-    val currentFilePath = FileToolMockData.toHomeSegments(
-        fileToolSection,
-        if (fileToolSection == FileToolSection.Directory) directoryPath else projectPath,
-    )
+    val sectionPath = when (fileToolSection) {
+        FileToolSection.Directory -> directoryPath
+        FileToolSection.Project -> projectPath
+        FileToolSection.SystemStorage -> systemStoragePath
+    }
+    val currentFilePath = FileToolMockData.toHomeSegments(fileToolSection, sectionPath)
     LaunchedEffect(context, storageInitialized, filesVisible, currentFilePath, filesRevision) {
         if (!storageInitialized || !filesVisible) return@LaunchedEffect
         val cached = directoryCache.get(currentFilePath)
@@ -434,7 +448,8 @@ internal fun TerminalScreen(backend: TerminalSessions? = null) {
                 entries
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (error: Exception) {
+                if (FileToolMockData.sectionOf(segments) == FileToolSection.SystemStorage) throw error
                 cached.orEmpty()
             }
         }
@@ -463,6 +478,41 @@ internal fun TerminalScreen(backend: TerminalSessions? = null) {
             isError = isError,
             version = (fileToast?.version ?: 0) + 1,
         )
+    }
+
+    var onStorageGranted by remember { mutableStateOf<(() -> Unit)?>(null) }
+    fun finishStorageRequest() {
+        val then = onStorageGranted
+        onStorageGranted = null
+        if (RealFileStorage.hasSystemStorageAccess(context)) {
+            then?.invoke()
+        } else {
+            showFileToast("需要授予系统存储权限", isError = true)
+        }
+    }
+    val storagePermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        finishStorageRequest()
+    }
+    val storageSettings = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        finishStorageRequest()
+    }
+    fun openSystemStorage(onGranted: () -> Unit) {
+        if (RealFileStorage.hasSystemStorageAccess(context)) {
+            onGranted()
+            return
+        }
+        if (onStorageGranted != null) return
+        onStorageGranted = onGranted
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageLegacy()) {
+            try {
+                storageSettings.launch(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                    Uri.fromParts("package", context.packageName, null)))
+            } catch (_: ActivityNotFoundException) {
+                finishStorageRequest()
+            }
+        } else {
+            storagePermissions.launch(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE))
+        }
     }
 
     LaunchedEffect(liveState?.error) {
@@ -816,10 +866,20 @@ internal fun TerminalScreen(backend: TerminalSessions? = null) {
                     showTerminalSettings = true
                 },
                 onSelectFileSection = { section ->
-                    if (fileToolSection != section) {
+                    if (section == FileToolSection.SystemStorage) {
+                        openSystemStorage {
+                            focusManager.clearFocus(force = true)
+                            keyboardController?.hide()
+                            setImeLockedHidden()
+                            fileSelectedIds = emptySet()
+                            systemStoragePath = emptyList()
+                            fileToolSection = section
+                        }
+                    } else if (fileToolSection != section) {
                         fileSelectedIds = emptySet()
+                        if (section == FileToolSection.Directory) directoryPath = emptyList()
+                        fileToolSection = section
                     }
-                    fileToolSection = section
                 },
                 onNoteGroupClick = {
                     focusManager.clearFocus(force = true)
@@ -899,10 +959,6 @@ internal fun TerminalScreen(backend: TerminalSessions? = null) {
                             liveTerminalCols = cols
                             liveTerminalRows = rows
                         }
-                        surface.onUserTextSizeChanged = { px ->
-                            savedTerminalTextSizePx = px
-                            TerminalDisplayPrefs.saveTextSizePx(context, px)
-                        }
                         surface.setTerminalTextSizePx(effectiveTerminalTextSizePx)
                         surface.setTerminalTypeface(terminalTypeface)
                         surface.setColorPreset(terminalColorPreset)
@@ -958,10 +1014,12 @@ internal fun TerminalScreen(backend: TerminalSessions? = null) {
                     val activeFileSortOrder = when (fileToolSection) {
                         FileToolSection.Directory -> directorySortOrder
                         FileToolSection.Project -> projectSortOrder
+                        FileToolSection.SystemStorage -> systemStorageSortOrder
                     }
                     val activeFileTypeFilter = when (fileToolSection) {
                         FileToolSection.Directory -> directoryTypeFilter
                         FileToolSection.Project -> projectTypeFilter
+                        FileToolSection.SystemStorage -> systemStorageTypeFilter
                     }
                     val listing = directoryListing?.takeIf { it.path == currentFilePath }
                         ?: directoryCache.get(currentFilePath)?.let { DirectoryListing(currentFilePath, it) }
@@ -984,29 +1042,28 @@ internal fun TerminalScreen(backend: TerminalSessions? = null) {
                                 )
                             }
                         },
-                        directoryPath = directoryPath,
-                        projectPath = projectPath,
+                        sectionPath = sectionPath,
                         sortOrder = activeFileSortOrder,
                         typeFilter = activeFileTypeFilter,
                         selectedIds = fileSelectedIds,
                         canOpenTerminal = liveState?.canChangeDirectory ?: true,
-                        onDirectoryPathChange = {
-                            directoryPath = it
-                            fileSelectedIds = emptySet()
-                        },
-                        onProjectPathChange = {
-                            projectPath = it
-                            fileSelectedIds = emptySet()
-                        },
-                        onNavigateToHomeDirectory = { targetHomeSegments ->
-                            fileSelectedIds = emptySet()
-                            if (targetHomeSegments.firstOrNull() == FileToolMockData.PROJECT_STORAGE_DIR_NAME) {
-                                fileToolSection = FileToolSection.Project
-                                projectPath = targetHomeSegments.drop(1)
-                            } else {
-                                fileToolSection = FileToolSection.Directory
-                                directoryPath = targetHomeSegments
+                        onSectionPathChange = { path ->
+                            when (fileToolSection) {
+                                FileToolSection.Directory -> directoryPath = path
+                                FileToolSection.Project -> projectPath = path
+                                FileToolSection.SystemStorage -> systemStoragePath = path
                             }
+                            fileSelectedIds = emptySet()
+                        },
+                        onNavigateToHomeDirectory = { path ->
+                            fileSelectedIds = emptySet()
+                            val location = FileToolMockData.sectionOf(path)
+                            when (location) {
+                                FileToolSection.Directory -> directoryPath = path
+                                FileToolSection.Project -> projectPath = path.drop(1)
+                                FileToolSection.SystemStorage -> systemStoragePath = path.drop(1)
+                            }
+                            fileToolSection = location
                         },
                         onRequestShowImeWindowMode = setImeAllowShow,
                         onSortOrderChange = { newOrder ->
@@ -1019,12 +1076,17 @@ internal fun TerminalScreen(backend: TerminalSessions? = null) {
                                     projectSortOrder = newOrder
                                     FileToolSortPrefs.saveProjectSort(context, newOrder)
                                 }
+                                FileToolSection.SystemStorage -> {
+                                    systemStorageSortOrder = newOrder
+                                    FileToolSortPrefs.saveSystemStorageSort(context, newOrder)
+                                }
                             }
                         },
                         onTypeFilterChange = { newFilter ->
                             when (fileToolSection) {
                                 FileToolSection.Directory -> directoryTypeFilter = newFilter
                                 FileToolSection.Project -> projectTypeFilter = newFilter
+                                FileToolSection.SystemStorage -> systemStorageTypeFilter = newFilter
                             }
                             fileSelectedIds = emptySet()
                         },
@@ -1345,11 +1407,7 @@ internal fun TerminalScreen(backend: TerminalSessions? = null) {
         // 顶层：文件工具「新建文件/文件夹/项目目录」弹窗（全屏暗色遮罩覆盖底部导航栏）
         val isCreateProjectOnly = createFileModalProjectOnly
         if (isCreateProjectOnly != null) {
-            val currentSectionSegments = when (fileToolSection) {
-                FileToolSection.Directory -> directoryPath
-                FileToolSection.Project -> projectPath
-            }
-            val targetHomeSegments = FileToolMockData.toHomeSegments(fileToolSection, currentSectionSegments)
+            val targetHomeSegments = currentFilePath
             val existingNames = remember(directoryListing, targetHomeSegments) {
                 val entries = directoryListing?.takeIf { it.path == targetHomeSegments }?.entries
                     ?: directoryCache.get(targetHomeSegments).orEmpty()
@@ -1534,6 +1592,8 @@ internal fun TerminalScreen(backend: TerminalSessions? = null) {
                 purpose = activeTransfer.purpose,
                 filesRevision = filesRevision,
                 loadDirectory = loadDirectoryForPicker,
+                initialSection = fileToolSection,
+                openSystemStorage = { openSystemStorage(it) },
                 sourceParentSegments = activeTransfer.sourceParentSegments,
                 sourceNodes = activeTransfer.sourceNodes,
                 onCreateFolderAt = { targetSegments, folderName ->
@@ -1695,6 +1755,8 @@ internal fun TerminalScreen(backend: TerminalSessions? = null) {
                     purpose = DirectoryPickerPurpose.Compress,
                     filesRevision = filesRevision,
                     loadDirectory = loadDirectoryForPicker,
+                    initialSection = fileToolSection,
+                    openSystemStorage = { openSystemStorage(it) },
                     sourceParentSegments = activeCompress.sourceParentSegments,
                     sourceNodes = activeCompress.sourceNodes,
                     archiveFileName = finalZipName,
@@ -1829,6 +1891,8 @@ internal fun TerminalScreen(backend: TerminalSessions? = null) {
                     purpose = DirectoryPickerPurpose.Extract,
                     filesRevision = filesRevision,
                     loadDirectory = loadDirectoryForPicker,
+                    initialSection = fileToolSection,
+                    openSystemStorage = { openSystemStorage(it) },
                     sourceParentSegments = activeExtract.sourceParentSegments,
                     sourceNodes = listOf(activeExtract.archiveNode),
                     archiveFileName = trimmedFolder,
@@ -2078,6 +2142,7 @@ internal fun TerminalScreen(backend: TerminalSessions? = null) {
                 purpose = DirectoryPickerPurpose.Copy,
                 filesRevision = filesRevision,
                 loadDirectory = loadDirectoryForPicker,
+                openSystemStorage = { openSystemStorage(it) },
                 sourceParentSegments = listOf("__notes_virtual__"),
                 sourceNodes = exportNodes,
                 onCreateFolderAt = { targetSegments, folderName ->

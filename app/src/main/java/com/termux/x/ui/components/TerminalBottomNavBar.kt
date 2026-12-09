@@ -43,6 +43,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -187,22 +189,19 @@ fun TerminalBottomNavBar(
                     .fillMaxHeight(),
             )
         } else if (activeToolsSubTool == ToolsSubTool.Files) {
-            // 工具·文件页左侧：目录模式胶囊（暖琥珀文件夹徽章）
-            FileSectionModeCapsule(
-                label = FileToolSection.Directory.title,
-                isSelected = fileSection == FileToolSection.Directory,
-                accentColor = LeafGreenDarkColors.AccentAmber,
-                badgeOnEnd = true,
-                onClick = { onSelectFileSection(FileToolSection.Directory) },
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight(),
-            ) { iconColor ->
-                FileFolderIcon(
-                    color = iconColor,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
+            val onSystemStorage = fileSection == FileToolSection.SystemStorage
+            val displayedLocation = if (onSystemStorage) FileToolSection.SystemStorage else FileToolSection.Directory
+            val nextLocation = if (fileSection == FileToolSection.Directory) {
+                FileToolSection.SystemStorage
+            } else FileToolSection.Directory
+            ScopeToggleChip(
+                label = displayedLocation.title,
+                accent = if (onSystemStorage) LeafGreenDarkColors.AccentBlue else LeafGreenDarkColors.AccentAmber,
+                onClickLabel = "打开${nextLocation.title}",
+                onClick = { onSelectFileSection(nextLocation) },
+                modifier = Modifier.weight(1f),
+                height = NAV_BAR_HEIGHT,
+            )
         } else {
             // 工具·便签页左侧：分组管理胶囊（暖琥珀分组徽章）
             FileSectionModeCapsule(
@@ -636,6 +635,7 @@ private fun ModeSwitchCapsule(
                         Modifier.clip(CircleShape)
                     },
                 )
+                .semantics { contentDescription = "工具" }
                 .clickable(
                     interactionSource = toolsInteraction,
                     indication = null,

@@ -95,60 +95,9 @@ import com.termux.x.ui.model.FileNode
 import com.termux.x.ui.model.FileToolMockData
 import com.termux.x.ui.model.FileToolSection
 import com.termux.x.ui.theme.LeafGreenDarkColors
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-
-/**
- * 1. 「路径」自适应底部弹窗：
- * 展示真实绝对路径（支持换行与长按选中），复制按钮写入剪贴板并保留当前选中态。
- */
-@Composable
-fun FilePathDialog(
-    absolutePath: String,
-    onDismiss: () -> Unit,
-    onCopied: () -> Unit,
-) {
-    val clipboardManager = LocalClipboardManager.current
-
-    AdaptiveBottomSheet(onDismiss = onDismiss) { requestDismiss ->
-        SheetTitleHeader(title = "路径")
-
-        Spacer(modifier = Modifier.height(14.dp))
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(UnifiedSheetTokens.CardShape)
-                .background(UnifiedSheetTokens.InnerCardBg)
-                .border(1.dp, UnifiedSheetTokens.SubtleBorder, UnifiedSheetTokens.CardShape)
-                .padding(horizontal = 14.dp, vertical = 14.dp),
-        ) {
-            SelectionContainer {
-                Text(
-                    text = absolutePath,
-                    style = TextStyle(
-                        color = LeafGreenDarkColors.TextPrimary,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 13.5.sp,
-                        lineHeight = 20.sp,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                    ),
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(18.dp))
-
-        SheetDualActionButtons(
-            confirmLabel = "复制",
-            onCancel = requestDismiss,
-            onConfirm = {
-                clipboardManager.setText(AnnotatedString(absolutePath))
-                onCopied()
-            },
-        )
-    }
-}
 
 /**
  * 2. 「命名」自适应底部弹窗：
@@ -348,7 +297,7 @@ fun FilePropertiesSheet(
     val offsetY = remember { Animatable(with(density) { unifiedHeight.toPx() }) }
     var isClosing by remember { mutableStateOf(false) }
 
-    val sizeDisplay = remember(node.id, node.children.size, node.knownChildCount, node.childrenUnlisted, node.sizeBytes, node.sizeText) {
+    val sizeDisplay = remember(node.id, node.knownChildCount, node.childrenUnlisted, node.sizeBytes, node.sizeText) {
         node.displaySize
     }
 
@@ -1220,6 +1169,8 @@ fun TargetDirectoryPickerSheet(
     purpose: DirectoryPickerPurpose,
     filesRevision: Int,
     loadDirectory: suspend (List<String>) -> List<FileNode>,
+    initialSection: FileToolSection = FileToolSection.Directory,
+    openSystemStorage: (onGranted: () -> Unit) -> Unit,
     sourceParentSegments: List<String>,
     sourceNodes: List<FileNode>,
     archiveFileName: String? = null,
@@ -1229,7 +1180,16 @@ fun TargetDirectoryPickerSheet(
     onLockImeHidden: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var currentSegments by remember { mutableStateOf<List<String>>(emptyList()) }
+    val initialRoot = remember(initialSection) { FileToolMockData.toHomeSegments(initialSection, emptyList()) }
+    var currentSegments by remember(initialRoot) { mutableStateOf(initialRoot) }
+    val section = FileToolMockData.sectionOf(currentSegments)
+    val storageRoot = remember(section) { FileToolMockData.toHomeSegments(section, emptyList()) }
+    val inSubDirectory = currentSegments != storageRoot
+    val parentSegments = when {
+        inSubDirectory -> currentSegments.dropLast(1)
+        currentSegments != initialRoot -> initialRoot
+        else -> null
+    }
     var showNewFolderDialog by remember { mutableStateOf(false) }
     var isExecuting by remember { mutableStateOf(false) }
     var localToast by remember { mutableStateOf<String?>(null) }
@@ -1287,7 +1247,7 @@ fun TargetDirectoryPickerSheet(
                 showNewFolderDialog = false
                 onLockImeHidden()
             }
-            currentSegments.isNotEmpty() -> currentSegments = currentSegments.dropLast(1)
+            parentSegments != null -> currentSegments = parentSegments
             else -> animateDismiss()
         }
     }
@@ -1329,13 +1289,19 @@ fun TargetDirectoryPickerSheet(
         }
     }
 
-    var allEntriesInCurrent by remember { mutableStateOf<List<FileNode>>(emptyList()) }
-    var isLoadingCurrent by remember { mutableStateOf(true) }
+    var listing by remember(currentSegments, filesRevision) { mutableStateOf<Result<List<FileNode>>?>(null) }
     LaunchedEffect(currentSegments, filesRevision) {
-        isLoadingCurrent = true
-        allEntriesInCurrent = loadDirectory(currentSegments)
-        isLoadingCurrent = false
+        listing = try {
+            Result.success(loadDirectory(currentSegments))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
     }
+    val isLoadingCurrent = listing == null
+    val allEntriesInCurrent = listing?.getOrNull().orEmpty()
+    val loadError = listing?.exceptionOrNull()?.let { it.message ?: "无法读取目录" }
 
     val subDirectories = remember(allEntriesInCurrent, currentSegments) {
         val isRoot = currentSegments.isEmpty()
@@ -1346,16 +1312,13 @@ fun TargetDirectoryPickerSheet(
     val displayPath = remember(currentSegments) {
         FileToolMockData.toDisplayPath(currentSegments)
     }
-    val inSubDirectory = currentSegments.isNotEmpty()
-    val pathBarSection = remember(currentSegments) {
-        if (currentSegments.firstOrNull() == FileToolMockData.PROJECT_STORAGE_DIR_NAME) {
-            FileToolSection.Project
-        } else {
-            FileToolSection.Directory
-        }
+    val pinnedLocations = if (inSubDirectory) emptyList() else when (section) {
+        FileToolSection.Directory -> listOf(FileToolSection.SystemStorage, FileToolSection.Project)
+        FileToolSection.SystemStorage -> listOf(FileToolSection.Directory, FileToolSection.Project)
+        FileToolSection.Project -> listOf(FileToolSection.SystemStorage, FileToolSection.Directory)
     }
 
-    val validationError = remember(
+    val validationError = loadError ?: remember(
         purpose,
         allEntriesInCurrent,
         sourceParentSegments,
@@ -1441,22 +1404,18 @@ fun TargetDirectoryPickerSheet(
 
                 // 路径栏：直接复用目录主界面的 FilePathBar（与下方目录项共享 14dp + 34dp 图标垂直基准轴）
                 FilePathBar(
-                    section = pathBarSection,
+                    section = section,
                     displayPath = displayPath,
-                    canNavigateUp = inSubDirectory,
+                    canNavigateUp = parentSegments != null,
                     inElevatedSurface = true,
                     onClick = {
-                        if (!isExecuting && inSubDirectory) {
-                            currentSegments = currentSegments.dropLast(1)
-                        }
+                        if (!isExecuting && parentSegments != null) currentSegments = parentSegments
                     },
                 )
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                // 目录列表区（根目录始终置顶专属入口「项目存储」，不暴露底层 project-storage 目录项）
-                val showPinnedProjectStorage = !inSubDirectory
-                if (!showPinnedProjectStorage && subDirectories.isEmpty()) {
+                if (pinnedLocations.isEmpty() && subDirectories.isEmpty()) {
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -1481,55 +1440,65 @@ fun TargetDirectoryPickerSheet(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         contentPadding = PaddingValues(bottom = 8.dp),
                     ) {
-                        if (showPinnedProjectStorage) {
-                            item(key = "pinned_project_storage_entry") {
-                                val pinnedInteraction = remember { MutableInteractionSource() }
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(54.dp)
-                                        .clip(UnifiedSheetTokens.CardShape)
-                                        .background(LeafGreenDarkColors.SurfaceTopHighlight.copy(alpha = 0.72f))
-                                        .border(
-                                            width = 1.dp,
-                                            color = LeafGreenDarkColors.AccentPurple.copy(alpha = 0.55f),
-                                            shape = UnifiedSheetTokens.CardShape,
-                                        )
-                                        .clickable(pinnedInteraction, null, enabled = !isExecuting) {
-                                            currentSegments = listOf(FileToolMockData.PROJECT_STORAGE_DIR_NAME)
+                        items(pinnedLocations, key = { "storage-root-${it.name}" }) { location ->
+                            val accent = when (location) {
+                                FileToolSection.Directory -> LeafGreenDarkColors.AccentAmber
+                                FileToolSection.Project -> LeafGreenDarkColors.AccentPurple
+                                FileToolSection.SystemStorage -> LeafGreenDarkColors.AccentBlue
+                            }
+                            val label = if (location == FileToolSection.Project) "项目存储" else location.title
+                            val pinnedInteraction = remember { MutableInteractionSource() }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(54.dp)
+                                    .clip(UnifiedSheetTokens.CardShape)
+                                    .background(LeafGreenDarkColors.SurfaceTopHighlight.copy(alpha = 0.72f))
+                                    .border(
+                                        width = 1.dp,
+                                        color = accent.copy(alpha = 0.55f),
+                                        shape = UnifiedSheetTokens.CardShape,
+                                    )
+                                    .clickable(pinnedInteraction, null, enabled = !isExecuting) {
+                                        val destination = FileToolMockData.toHomeSegments(location, emptyList())
+                                        if (location == FileToolSection.SystemStorage) {
+                                            openSystemStorage { currentSegments = destination }
+                                        } else {
+                                            currentSegments = destination
                                         }
-                                        .padding(horizontal = 14.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    SquircleIconBadge(
-                                        tintColor = LeafGreenDarkColors.AccentPurple,
-                                        size = 34.dp,
-                                        cornerRadius = 10.dp,
-                                    ) {
-                                        ProjectFolderIcon(
-                                            color = LeafGreenDarkColors.AccentPurple,
-                                            modifier = Modifier.size(20.dp),
-                                        )
                                     }
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Text(
-                                        text = "项目存储",
-                                        modifier = Modifier.weight(1f),
-                                        style = TextStyle(
-                                            color = LeafGreenDarkColors.TextPrimary,
-                                            fontFamily = LeafGreenDarkColors.UiFontFamily,
-                                            fontSize = 14.5.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            platformStyle = PlatformTextStyle(includeFontPadding = false),
-                                        ),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    ChevronRightSmallIcon(
-                                        color = LeafGreenDarkColors.AccentPurple,
-                                        modifier = Modifier.size(14.dp),
-                                    )
+                                    .padding(horizontal = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                SquircleIconBadge(
+                                    tintColor = accent,
+                                    size = 34.dp,
+                                    cornerRadius = 10.dp,
+                                ) {
+                                    when (location) {
+                                        FileToolSection.Project -> ProjectFolderIcon(accent, Modifier.size(20.dp))
+                                        FileToolSection.Directory -> HomeHouseIcon(accent, Modifier.size(20.dp))
+                                        FileToolSection.SystemStorage -> SystemStorageIcon(accent, Modifier.size(20.dp))
+                                    }
                                 }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Text(
+                                    text = label,
+                                    modifier = Modifier.weight(1f),
+                                    style = TextStyle(
+                                        color = LeafGreenDarkColors.TextPrimary,
+                                        fontFamily = LeafGreenDarkColors.UiFontFamily,
+                                        fontSize = 14.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                ChevronRightSmallIcon(
+                                    color = accent,
+                                    modifier = Modifier.size(14.dp),
+                                )
                             }
                         }
                         items(
@@ -1626,9 +1595,9 @@ fun TargetDirectoryPickerSheet(
 
                     FileQuickNavIconRow(
                         inSubDirectory = inSubDirectory,
-                        enabled = !isExecuting,
-                        onReturnRootClick = { currentSegments = emptyList() },
-                        onReturnUpClick = { currentSegments = currentSegments.dropLast(1) },
+                        enabled = !isExecuting && loadError == null,
+                        onReturnRootClick = { currentSegments = storageRoot },
+                        onReturnUpClick = { if (parentSegments != null) currentSegments = parentSegments },
                         onCreateClick = { showNewFolderDialog = true },
                     )
                 }

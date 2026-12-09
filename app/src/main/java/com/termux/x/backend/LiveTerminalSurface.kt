@@ -3,7 +3,6 @@ package com.termux.x.backend
 import android.content.Context
 import android.graphics.Typeface
 import android.view.KeyEvent
-import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
@@ -48,7 +47,6 @@ internal class LiveTerminalSurface(
     var onModifiersConsumed: () -> Unit = {}
     var onRequestIme: () -> Unit = {}
     var onTerminalMetricsChanged: ((cols: Int, rows: Int, textSizePx: Int) -> Unit)? = null
-    var onUserTextSizeChanged: ((Int) -> Unit)? = null
 
     init {
         terminal.isFocusable = true
@@ -128,12 +126,6 @@ internal class LiveTerminalSurface(
         if (!active && terminal.hasFocus()) {
             terminal.clearFocus()
         }
-        updateCursorBlink()
-    }
-
-    fun screenChanged(session: TerminalSession) {
-        if (terminal.currentSession !== session) return
-        terminal.onScreenUpdated()
         updateCursorBlink()
     }
 

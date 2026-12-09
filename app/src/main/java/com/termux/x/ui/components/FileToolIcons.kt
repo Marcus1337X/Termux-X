@@ -196,6 +196,28 @@ fun FileDocumentIcon(
     })
 }
 
+@Composable
+internal fun SystemStorageIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val corner = CornerRadius(w * 0.13f)
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(w * 0.24f, h * 0.07f),
+            size = Size(w * 0.52f, h * 0.86f),
+            cornerRadius = corner,
+        )
+        drawRoundRect(
+            color = color.darken(0.45f),
+            topLeft = Offset(w * 0.31f, h * 0.17f),
+            size = Size(w * 0.38f, h * 0.58f),
+            cornerRadius = CornerRadius(w * 0.05f),
+        )
+        drawCircle(color = color.lighten(0.35f), radius = w * 0.035f, center = Offset(w * 0.5f, h * 0.84f))
+    }
+}
+
 /**
  * 立体实心小屋图标（用于路径栏与返回根目录）。
  */
@@ -484,29 +506,6 @@ fun OpExtractIcon(color: Color, modifier: Modifier = Modifier) {
             lineTo(w * 0.68f, h * 0.34f)
         }
         drawPath(arrowHead, color, style = Stroke(strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round))
-    }
-}
-
-@Composable
-fun OpPathLinkIcon(color: Color, modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier) {
-        val strokePx = 1.7.dp.toPx()
-        val w = size.width
-        val h = size.height
-        drawRoundRect(
-            color = color,
-            topLeft = Offset(w * 0.10f, h * 0.34f),
-            size = Size(w * 0.44f, h * 0.32f),
-            cornerRadius = CornerRadius(h * 0.16f),
-            style = Stroke(strokePx),
-        )
-        drawRoundRect(
-            color = color,
-            topLeft = Offset(w * 0.46f, h * 0.34f),
-            size = Size(w * 0.44f, h * 0.32f),
-            cornerRadius = CornerRadius(h * 0.16f),
-            style = Stroke(strokePx),
-        )
     }
 }
 

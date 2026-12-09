@@ -2,6 +2,8 @@ package com.termux.x.ui.model
 
 import android.content.Context
 import android.os.Build
+import android.os.Environment
+import com.termux.shared.android.PermissionUtils
 import android.system.Os
 import android.system.OsConstants
 import androidx.compose.runtime.Immutable
@@ -25,7 +27,8 @@ enum class FileToolSection(
     val title: String,
     val rootDisplayPath: String,
 ) {
-    Directory(title = "目录", rootDisplayPath = "~/home"),
+    Directory(title = "应用存储", rootDisplayPath = "~/home"),
+    SystemStorage(title = "系统存储", rootDisplayPath = "/sdcard"),
     Project(title = "项目", rootDisplayPath = "~/project-storage"),
 }
 
@@ -56,11 +59,6 @@ enum class FileSearchExcludeMode(val label: String) {
         ExcludeFiles -> None
     }
 
-    fun matches(node: FileNode): Boolean = when (this) {
-        None -> true
-        ExcludeDirectories -> !node.isDirectory
-        ExcludeFiles -> node.isDirectory
-    }
 }
 
 /**
@@ -158,6 +156,7 @@ object FileToolSortPrefs {
     private const val PREFS_NAME = "termux_x_file_sort_prefs"
     private const val KEY_DIRECTORY_SORT = "directory_sort_order"
     private const val KEY_PROJECT_SORT = "project_sort_order"
+    private const val KEY_SYSTEM_STORAGE_SORT = "system_storage_sort_order"
 
     fun loadDirectorySort(context: Context): EntrySortOrder =
         loadKey(context, KEY_DIRECTORY_SORT)
@@ -171,6 +170,13 @@ object FileToolSortPrefs {
 
     fun saveProjectSort(context: Context, order: EntrySortOrder) {
         saveKey(context, KEY_PROJECT_SORT, order)
+    }
+
+    fun loadSystemStorageSort(context: Context): EntrySortOrder =
+        loadKey(context, KEY_SYSTEM_STORAGE_SORT)
+
+    fun saveSystemStorageSort(context: Context, order: EntrySortOrder) {
+        saveKey(context, KEY_SYSTEM_STORAGE_SORT, order)
     }
 
     private fun loadKey(context: Context, key: String): EntrySortOrder {
@@ -237,19 +243,11 @@ data class FileNode(
     val modifiedAtMs: Long = 0L,
     val permissions: String = if (type == FileEntryType.File) "rw-r--r-- (0644)" else "rwxr-xr-x (0755)",
     val content: String = "",
-    val children: List<FileNode> = emptyList(),
     val knownChildCount: Int? = null,
     val childrenUnlisted: Boolean = false,
 ) {
     val isDirectory: Boolean
         get() = type == FileEntryType.Folder || type == FileEntryType.ProjectFolder
-
-    val subtitle: String
-        get() = when (type) {
-            FileEntryType.Folder -> "目录"
-            FileEntryType.ProjectFolder -> "项目目录"
-            FileEntryType.File -> sizeText.ifEmpty { formatFileSize(sizeBytes) }
-        }
 
     val displayTime: String
         get() = formatSmartEntryTimestamp(resolveTimestampMs())
@@ -262,7 +260,7 @@ data class FileNode(
         }
 
     val itemCount: Int
-        get() = knownChildCount ?: children.size
+        get() = knownChildCount ?: 0
 
     val displaySize: String
         get() = if (isDirectory) {
@@ -429,10 +427,22 @@ object RealFileStorage {
     fun projectStorageDir(context: Context): File =
         File(homeDir(context), FileToolMockData.PROJECT_STORAGE_DIR_NAME)
 
+    fun hasSystemStorageAccess(context: Context): Boolean =
+        (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && Environment.isExternalStorageManager()) ||
+            ((Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || Environment.isExternalStorageLegacy()) &&
+                PermissionUtils.checkStoragePermission(context, true))
+
+    @Suppress("DEPRECATION")
+    private fun systemStorageRoot(): File = Environment.getExternalStorageDirectory()
+
     fun resolveFile(context: Context, homeSegments: List<String>, name: String? = null): File {
-        val root = homeDir(context)
+        val onSystemStorage = FileToolMockData.sectionOf(homeSegments) == FileToolSection.SystemStorage
+        val root = if (onSystemStorage) {
+            check(hasSystemStorageAccess(context)) { "需要授予系统存储权限" }
+            systemStorageRoot()
+        } else homeDir(context)
         var target = root
-        for (segment in homeSegments) {
+        for (segment in if (onSystemStorage) homeSegments.drop(1) else homeSegments) {
             target = File(target, segment)
         }
         if (name != null) {
@@ -449,8 +459,10 @@ object RealFileStorage {
     fun toRealAbsolutePath(context: Context, homeSegments: List<String>, nodeName: String? = null): String =
         runCatching { resolveFile(context, homeSegments, nodeName).absolutePath }.getOrElse {
             val all = if (nodeName != null) homeSegments + nodeName else homeSegments
-            val base = homeDir(context).absolutePath
-            if (all.isEmpty()) base else "$base/${all.joinToString("/")}"
+            val onSystemStorage = FileToolMockData.sectionOf(homeSegments) == FileToolSection.SystemStorage
+            val base = if (onSystemStorage) systemStorageRoot().absolutePath else homeDir(context).absolutePath
+            val relative = if (onSystemStorage) all.drop(1) else all
+            if (relative.isEmpty()) base else "$base/${relative.joinToString("/")}"
         }
 
     fun initialize(context: Context) {
@@ -470,9 +482,6 @@ object RealFileStorage {
         projectStorageDir(context).mkdirs()
     }
 
-    fun scanHomeTree(context: Context): List<FileNode> =
-        scanChildren(homeDir(context), emptyList(), depth = 0)
-
     /** Lists the current directory without opening any of its children. */
     fun scanDirectory(
         context: Context,
@@ -483,10 +492,7 @@ object RealFileStorage {
         if (FileToolMockData.isProjectStorageRoot(homeSegments) && !directory.exists()) return emptyList()
         val files = directory.listFiles() ?: error("无法读取目录：${directory.absolutePath}")
         val entries = scanChildren(
-            dir = directory,
             parentSegments = homeSegments,
-            depth = 0,
-            depthLimit = 1,
             files = files,
             previousById = previousEntries.associateBy { it.id },
         )
@@ -664,13 +670,20 @@ object RealFileStorage {
         val rootDir: File
         val startSegments: List<String>
         val excludeProjectAtRoot: Boolean
-        when (scope) {
-            FileSearchScope.Global -> {
+        when {
+            section == FileToolSection.SystemStorage -> {
+                val rootSegments = FileToolMockData.toHomeSegments(section, emptyList())
+                startSegments = if (scope == FileSearchScope.Global) rootSegments else currentHomeSegments
+                rootDir = resolveFile(context, startSegments)
+                if (startSegments.size > 1 && isSymbolicLink(rootDir)) return emptyList()
+                excludeProjectAtRoot = false
+            }
+            scope == FileSearchScope.Global -> {
                 rootDir = homeDir(context)
                 startSegments = emptyList()
                 excludeProjectAtRoot = false
             }
-            FileSearchScope.InDirectory -> {
+            else -> {
                 var dir = homeDir(context)
                 for (segment in currentHomeSegments) {
                     dir = File(dir, segment)
@@ -727,7 +740,6 @@ object RealFileStorage {
                 modifiedAtMs = mods[i],
                 permissions = formatPosixPermissions(modes[i]),
                 content = "",
-                children = emptyList(),
                 knownChildCount = null,
                 childrenUnlisted = isDir && !isSymlink,
             )
@@ -749,32 +761,15 @@ object RealFileStorage {
         return results
     }
 
-    fun scanSearchDirectory(context: Context, segments: List<String>): List<FileNode> {
-        var directory = homeDir(context)
-        for (segment in segments) {
-            directory = File(directory, segment)
-            if (isSymbolicLink(directory)) return emptyList()
-        }
-        return scanChildren(resolveFile(context, segments), segments, depth = segments.size)
-    }
-
-    fun scanDirectoryTree(context: Context, homeSegments: List<String>): List<FileNode> =
-        scanChildren(resolveFile(context, homeSegments), homeSegments, depth = 0)
-
     private fun scanChildren(
-        dir: File,
         parentSegments: List<String>,
-        depth: Int,
-        depthLimit: Int = MAX_SCAN_DEPTH,
-        files: Array<File>? = null,
-        previousById: Map<String, FileNode> = emptyMap(),
+        files: Array<File>,
+        previousById: Map<String, FileNode>,
     ): List<FileNode> {
-        if (depth >= depthLimit) return emptyList()
-        val rawFiles = files ?: dir.listFiles() ?: return emptyList()
         val isUnderProjectRoot =
             parentSegments.size == 1 && parentSegments[0] == FileToolMockData.PROJECT_STORAGE_DIR_NAME
         val idPrefix = if (parentSegments.isEmpty()) "" else parentSegments.joinToString("/", postfix = "/")
-        val nodes = rawFiles.mapNotNull { file ->
+        val nodes = files.mapNotNull { file ->
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
             val path = file.absolutePath
             val linkStat = runCatching { Os.lstat(path) }.getOrNull() ?: return@mapNotNull null
@@ -794,19 +789,13 @@ object RealFileStorage {
                 file.lastModified()
             }
             val modMs = modifiedAt.takeIf { it > 0L } ?: System.currentTimeMillis()
-            val canReadChildren = isDir && !isSymlink && depth + 1 < depthLimit
-            val childrenUnlisted = isDir && !isSymlink && !canReadChildren
+            val childrenUnlisted = isDir && !isSymlink
             val permissions = formatPosixPermissions(stat.st_mode)
             val cached = previousById[relId]?.takeIf { it.modifiedAtMs == modMs }
             if (cached != null && cached.type == entryType && cached.sizeBytes == sizeBytes &&
                 cached.permissions == permissions && cached.childrenUnlisted == childrenUnlisted
             ) return@mapNotNull cached
 
-            val children = if (canReadChildren) {
-                scanChildren(file, parentSegments + file.name, depth + 1, depthLimit)
-            } else {
-                emptyList()
-            }
             FileNode(
                 id = relId,
                 name = file.name,
@@ -815,7 +804,6 @@ object RealFileStorage {
                 modifiedAtMs = modMs,
                 permissions = permissions,
                 content = "",
-                children = children,
                 knownChildCount = if (childrenUnlisted) cached?.knownChildCount else null,
                 childrenUnlisted = childrenUnlisted,
             )
@@ -940,6 +928,9 @@ object RealFileStorage {
             val dst = resolveFile(context, targetHomeSegments, name)
             check(src.exists()) { "源对象不存在：$name" }
             check(!dst.exists()) { "目标已存在同名项：$name" }
+            check(!src.isDirectory || !dst.canonicalPath.startsWith(src.canonicalPath + File.separator)) {
+                "不能操作到目录自身或其子目录"
+            }
             dst.parentFile?.mkdirs()
             copyTree(src, dst)
             dst.setLastModified(now)
@@ -961,6 +952,9 @@ object RealFileStorage {
             val dst = resolveFile(context, targetHomeSegments, name)
             check(src.exists()) { "源对象不存在：$name" }
             check(!dst.exists()) { "目标已存在同名项：$name" }
+            check(!src.isDirectory || !dst.canonicalPath.startsWith(src.canonicalPath + File.separator)) {
+                "不能操作到目录自身或其子目录"
+            }
             dst.parentFile?.mkdirs()
             val renamed = src.renameTo(dst)
             if (!renamed) {
@@ -1314,7 +1308,6 @@ object RealFileStorage {
 object FileToolMockData {
     const val REAL_HOME_PATH = "/data/data/com.termux/files/home"
     const val PROJECT_STORAGE_DIR_NAME = "project-storage"
-    const val REAL_PROJECT_STORAGE_PATH = "$REAL_HOME_PATH/$PROJECT_STORAGE_DIR_NAME"
 
     private val SORT_NEWEST_FIRST = Comparator<FileNode> { a, b ->
         val dirCmp = (if (a.isDirectory) 0 else 1) - (if (b.isDirectory) 0 else 1)
@@ -1395,28 +1388,29 @@ object FileToolMockData {
         return nodes.sortedWith(comparator)
     }
 
+    // NUL cannot be part of a Linux filename, so a HOME entry cannot shadow this internal root.
+    private const val SYSTEM_STORAGE_SEGMENT = "\u0000system-storage"
+
+    fun sectionOf(segments: List<String>): FileToolSection = when (segments.firstOrNull()) {
+        PROJECT_STORAGE_DIR_NAME -> FileToolSection.Project
+        SYSTEM_STORAGE_SEGMENT -> FileToolSection.SystemStorage
+        else -> FileToolSection.Directory
+    }
+
     /**
      * 将界面当前模式路径映射为相对于 HOME 的真实分段路径。
      */
     fun toHomeSegments(section: FileToolSection, sectionSegments: List<String>): List<String> =
         when (section) {
             FileToolSection.Directory -> sectionSegments
+            FileToolSection.SystemStorage -> listOf(SYSTEM_STORAGE_SEGMENT) + sectionSegments
             FileToolSection.Project -> listOf(PROJECT_STORAGE_DIR_NAME) + sectionSegments
         }
 
-    /**
-     * 生成真实绝对路径（不带 ~ 别名）。
-     */
-    fun toRealAbsolutePath(homeSegments: List<String>, nodeName: String? = null): String {
-        val all = if (nodeName != null) homeSegments + nodeName else homeSegments
-        return if (all.isEmpty()) REAL_HOME_PATH else "$REAL_HOME_PATH/${all.joinToString("/")}"
-    }
-
     /** Display the short path used by the file browser, search and directory picker. */
     fun toDisplayPath(homeSegments: List<String>): String {
-        val isProjectPath = homeSegments.firstOrNull() == PROJECT_STORAGE_DIR_NAME
-        val section = if (isProjectPath) FileToolSection.Project else FileToolSection.Directory
-        val relative = if (isProjectPath) homeSegments.drop(1) else homeSegments
+        val section = sectionOf(homeSegments)
+        val relative = if (section == FileToolSection.Directory) homeSegments else homeSegments.drop(1)
         return if (relative.isEmpty()) section.rootDisplayPath
         else section.rootDisplayPath + "/" + relative.joinToString("/")
     }
@@ -1470,31 +1464,6 @@ object FileToolMockData {
                 delete = !hasProtectedRoot,
             )
         }
-    }
-
-    /**
-     * 解析某路径下可见节点；目录根视图下若不显示系统保留 project-storage 也可浏览，此处直接完整展示以支持统一路径身份校验。
-     */
-    fun resolveNodes(
-        homeRoot: List<FileNode>,
-        homeSegments: List<String>,
-        directoriesOnly: Boolean = false,
-        excludeProjectStorageAtRoot: Boolean = false,
-        sortOrder: EntrySortOrder = EntrySortOrder.NewestFirst,
-        typeFilter: FileTypeFilter = FileTypeFilter.All,
-    ): List<FileNode> {
-        var current = homeRoot
-        for (segment in homeSegments) {
-            val match = current.firstOrNull { it.isDirectory && it.name == segment }
-                ?: return emptyList()
-            current = match.children
-        }
-        val filtered = current.filter { node ->
-            (!directoriesOnly || node.isDirectory) &&
-                !(excludeProjectStorageAtRoot && homeSegments.isEmpty() && node.name == PROJECT_STORAGE_DIR_NAME) &&
-                typeFilter.matches(node)
-        }
-        return sortNodes(filtered, sortOrder)
     }
 
     private fun indexOfAsciiIgnoreCase(name: String, queryLower: String): Int {
@@ -1564,112 +1533,6 @@ object FileToolMockData {
         c == '_' || c == '-' || c == '.' || c == ' ' || c == '/'
 
     /**
-     * 递归搜索文件/目录，并按匹配程度从高到低排序（不再强行将目录置顶于文件之上）：
-     * - 根目录默认 Global（跨 HOME 与 ~/project-storage）；子目录默认 InDirectory（仅当前目录及全部子目录）；
-     * - 支持通过 excludeMode 排除目录或排除文件。
-     */
-    fun searchNodes(
-        homeRoot: List<FileNode>,
-        currentHomeSegments: List<String>,
-        section: FileToolSection,
-        query: String,
-        scope: FileSearchScope,
-        excludeMode: FileSearchExcludeMode = FileSearchExcludeMode.None,
-        typeFilter: FileTypeFilter = FileTypeFilter.All,
-        startsAtCurrentDirectory: Boolean = false,
-    ): List<FileSearchHit> {
-        val trimmedQuery = query.trim()
-        if (trimmedQuery.isEmpty()) return emptyList()
-        val queryLower = trimmedQuery.lowercase(Locale.ROOT)
-        val asciiQuery = queryLower.all { it.code < 128 }
-
-        val results = ArrayList<FileSearchHit>(64)
-
-        fun walk(
-            entries: List<FileNode>,
-            parentSegments: List<String>,
-            excludeProjectStorageAtHomeRoot: Boolean,
-        ) {
-            var cachedDisplayParent: String? = null
-            for (node in entries) {
-                if (Thread.currentThread().isInterrupted) throw InterruptedException()
-                val isProjectContainer = parentSegments.isEmpty() &&
-                    node.isDirectory &&
-                    node.name == PROJECT_STORAGE_DIR_NAME
-                if (isProjectContainer && excludeProjectStorageAtHomeRoot) {
-                    continue
-                }
-                if (!isProjectContainer && excludeMode.matches(node) && typeFilter.matches(node)) {
-                    val score = computeSearchMatchScore(node.name, node.isDirectory, queryLower, parentSegments.size, asciiQuery)
-                    if (score >= 0) {
-                        val displayParent = cachedDisplayParent
-                            ?: toDisplayPath(parentSegments).also { cachedDisplayParent = it }
-                        results.add(
-                            FileSearchHit(
-                                node = node,
-                                parentHomeSegments = parentSegments,
-                                displayParentPath = displayParent,
-                                matchScore = score,
-                            ),
-                        )
-                    }
-                }
-                if (node.isDirectory && node.children.isNotEmpty()) {
-                    walk(
-                        entries = node.children,
-                        parentSegments = parentSegments + node.name,
-                        excludeProjectStorageAtHomeRoot = false,
-                    )
-                }
-            }
-        }
-
-        when (scope) {
-            FileSearchScope.InDirectory -> {
-                var startEntries = homeRoot
-                for (segment in if (startsAtCurrentDirectory) emptyList() else currentHomeSegments) {
-                    val match = startEntries.firstOrNull { it.isDirectory && it.name == segment }
-                        ?: return emptyList()
-                    startEntries = match.children
-                }
-                walk(
-                    entries = startEntries,
-                    parentSegments = currentHomeSegments,
-                    excludeProjectStorageAtHomeRoot = (section == FileToolSection.Directory && currentHomeSegments.isEmpty()),
-                )
-            }
-            FileSearchScope.Global -> {
-                walk(
-                    entries = homeRoot,
-                    parentSegments = emptyList(),
-                    excludeProjectStorageAtHomeRoot = false,
-                )
-            }
-        }
-
-        // 严格按匹配程度降序排列；同分按名称短优先、修改时间新优先、名称升序稳定兜底
-        results.sortWith(SEARCH_HIT_COMPARATOR)
-        return results
-    }
-
-    fun calculateRecursiveStats(node: FileNode): Pair<Long, Int> {
-        if (!node.isDirectory) return node.sizeBytes to 1
-        var totalBytes = 0L
-        var itemCount = 0
-        for (child in node.children) {
-            itemCount++
-            if (child.isDirectory) {
-                val (subBytes, subCount) = calculateRecursiveStats(child)
-                totalBytes += subBytes
-                itemCount += subCount
-            } else {
-                totalBytes += child.sizeBytes
-            }
-        }
-        return totalBytes to itemCount
-    }
-
-    /**
      * 校验单个文件名或目录名是否合法（禁止空、仅空白、.、..、斜杠、反斜杠、NUL）。
      */
     fun validateSingleEntryName(raw: String): String? {
@@ -1717,22 +1580,6 @@ object FileToolMockData {
      * 计算目标路径是否合法（覆盖复制、移动、压缩三大场景的全部冲突与项目根保护规则）。
      * 返回 null 表示允许确认执行，非 null 为具体拦截提示原因。
      */
-    fun validateTransferTarget(
-        purpose: DirectoryPickerPurpose,
-        homeRoot: List<FileNode>,
-        sourceParentSegments: List<String>,
-        sourceNodes: List<FileNode>,
-        targetSegments: List<String>,
-        archiveFileName: String? = null,
-    ): String? = validateTransferTargetEntries(
-        purpose = purpose,
-        targetEntries = resolveNodes(homeRoot, targetSegments),
-        sourceParentSegments = sourceParentSegments,
-        sourceNodes = sourceNodes,
-        targetSegments = targetSegments,
-        archiveFileName = archiveFileName,
-    )
-
     fun validateTransferTargetEntries(
         purpose: DirectoryPickerPurpose,
         targetEntries: List<FileNode>,
@@ -1806,107 +1653,5 @@ object FileToolMockData {
             if (candidate[i] != ancestor[i]) return false
         }
         return true
-    }
-
-    fun addNodeAtPath(
-        homeRoot: List<FileNode>,
-        targetHomeSegments: List<String>,
-        newNode: FileNode,
-    ): List<FileNode> {
-        val adjustedNode = if (isProjectStorageRoot(targetHomeSegments) && newNode.isDirectory) {
-            newNode.copy(type = FileEntryType.ProjectFolder)
-        } else if (!isProjectStorageRoot(targetHomeSegments) && newNode.type == FileEntryType.ProjectFolder) {
-            newNode.copy(type = FileEntryType.Folder)
-        } else {
-            newNode
-        }
-        return transformDirectoryChildren(homeRoot, targetHomeSegments) { children ->
-            sortNodes(children + adjustedNode)
-        }
-    }
-
-    fun renameNodeAtPath(
-        homeRoot: List<FileNode>,
-        parentHomeSegments: List<String>,
-        nodeId: String,
-        newName: String,
-    ): List<FileNode> {
-        val now = System.currentTimeMillis()
-        val fullTime = formatFullEntryTimestamp(now)
-        return transformDirectoryChildren(homeRoot, parentHomeSegments) { children ->
-            sortNodes(
-                children.map { child ->
-                    if (child.id == nodeId) {
-                        child.copy(name = newName, modifiedAtMs = now, modifiedTime = fullTime)
-                    } else {
-                        child
-                    }
-                },
-            )
-        }
-    }
-
-    fun updateFileContentAtPath(
-        homeRoot: List<FileNode>,
-        parentHomeSegments: List<String>,
-        nodeId: String,
-        newContent: String,
-    ): List<FileNode> {
-        val bytes = newContent.toByteArray(Charsets.UTF_8).size.toLong()
-        val now = System.currentTimeMillis()
-        val fullTime = formatFullEntryTimestamp(now)
-        return transformDirectoryChildren(homeRoot, parentHomeSegments) { children ->
-            children.map { child ->
-                if (child.id == nodeId && !child.isDirectory) {
-                    child.copy(
-                        content = newContent,
-                        sizeBytes = bytes,
-                        sizeText = formatFileSize(bytes),
-                        modifiedAtMs = now,
-                        modifiedTime = fullTime,
-                    )
-                } else {
-                    child
-                }
-            }
-        }
-    }
-
-    fun deleteNodesAtPath(
-        homeRoot: List<FileNode>,
-        parentHomeSegments: List<String>,
-        nodeIds: Set<String>,
-    ): List<FileNode> = transformDirectoryChildren(homeRoot, parentHomeSegments) { children ->
-        children.filterNot { it.id in nodeIds }
-    }
-
-    fun cloneNodeWithFreshIds(node: FileNode, idGenerator: () -> String): FileNode {
-        val now = System.currentTimeMillis()
-        val fullTime = formatFullEntryTimestamp(now)
-        return node.copy(
-            id = idGenerator(),
-            modifiedAtMs = now,
-            modifiedTime = fullTime,
-            children = node.children.map { cloneNodeWithFreshIds(it, idGenerator) },
-        )
-    }
-
-    private fun transformDirectoryChildren(
-        nodes: List<FileNode>,
-        targetSegments: List<String>,
-        transform: (List<FileNode>) -> List<FileNode>,
-    ): List<FileNode> {
-        if (targetSegments.isEmpty()) {
-            return transform(nodes)
-        }
-        val head = targetSegments.first()
-        val tail = targetSegments.drop(1)
-        return nodes.map { node ->
-            if (node.isDirectory && node.name == head) {
-                node.copy(children = transformDirectoryChildren(node.children, tail, transform))
-            } else {
-                node
-            }
-        }
     }
 }

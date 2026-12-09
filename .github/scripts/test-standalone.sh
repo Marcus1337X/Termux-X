@@ -39,7 +39,10 @@ adb shell dumpsys input_method | grep -m1 mServedView || true
 adb shell input keyevent KEYCODE_T KEYCODE_O KEYCODE_U KEYCODE_C KEYCODE_H KEYCODE_SPACE KEYCODE_A KEYCODE_L KEYCODE_I KEYCODE_V KEYCODE_E
 adb shell input keyevent KEYCODE_ENTER
 for attempt in {1..10}; do
-    if adb shell run-as com.termux test -f files/home/alive; then exit 0; fi
+    if adb shell run-as com.termux test -f files/home/alive; then
+        python3 .github/scripts/test-storage-navigation.py
+        exit 0
+    fi
     sleep 1
 done
 adb shell run-as com.termux ls -la files/home

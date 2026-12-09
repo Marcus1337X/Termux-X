@@ -119,7 +119,6 @@ import kotlinx.coroutines.launch
 
 private val NoteCardBgIdle = LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.50f)
 private val NoteCardBorderIdle = LeafGreenDarkColors.SurfaceBorder.copy(alpha = 0.72f)
-private val NoteSearchBg = LeafGreenDarkColors.SurfaceContainer.copy(alpha = 0.62f)
 
 /**
  * 统一搜索关键字高亮渲染：对名称中所有忽略大小写的命中区间进行琥珀高亮标记。
@@ -515,33 +514,12 @@ fun NotesToolScreen(
                 )
             }
             Spacer(modifier = Modifier.width(6.dp))
-            val scopeInteraction = remember { MutableInteractionSource() }
             val isGlobalScope = searchScope == EditSearchScope.Global
-            val scopeAccent = if (isGlobalScope) LeafGreenDarkColors.AccentBlue else LeafGreenDarkColors.AccentAmber
-            Box(
-                modifier = Modifier
-                    .height(28.dp)
-                    .clip(CircleShape)
-                    .background(scopeAccent.copy(alpha = 0.15f))
-                    .border(0.85.dp, scopeAccent.copy(alpha = 0.58f), CircleShape)
-                    .clickable(scopeInteraction, null) {
-                        searchScope = if (isGlobalScope) EditSearchScope.InGroup else EditSearchScope.Global
-                    }
-                    .padding(horizontal = 10.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = searchScope.label,
-                    style = TextStyle(
-                        color = scopeAccent,
-                        fontFamily = LeafGreenDarkColors.UiFontFamily,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                    ),
-                    maxLines = 1,
-                )
-            }
+            ScopeToggleChip(
+                label = searchScope.label,
+                accent = if (isGlobalScope) LeafGreenDarkColors.AccentBlue else LeafGreenDarkColors.AccentAmber,
+                onClick = { searchScope = if (isGlobalScope) EditSearchScope.InGroup else EditSearchScope.Global },
+            )
         }
 
         Spacer(modifier = Modifier.height(12.dp))

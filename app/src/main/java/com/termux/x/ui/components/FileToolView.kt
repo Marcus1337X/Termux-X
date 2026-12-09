@@ -125,14 +125,12 @@ fun FileToolScreen(
         excludeMode: FileSearchExcludeMode,
         typeFilter: FileTypeFilter,
     ) -> List<FileSearchHit>,
-    directoryPath: List<String>,
-    projectPath: List<String>,
+    sectionPath: List<String>,
     sortOrder: EntrySortOrder,
     typeFilter: FileTypeFilter,
     selectedIds: Set<String>,
     canOpenTerminal: Boolean,
-    onDirectoryPathChange: (List<String>) -> Unit,
-    onProjectPathChange: (List<String>) -> Unit,
+    onSectionPathChange: (List<String>) -> Unit,
     onNavigateToHomeDirectory: (targetHomeSegments: List<String>) -> Unit,
     onRequestShowImeWindowMode: () -> Unit,
     onSortOrderChange: (EntrySortOrder) -> Unit,
@@ -146,7 +144,7 @@ fun FileToolScreen(
     modifier: Modifier = Modifier,
 ) {
     var viewMode by remember { mutableStateOf(FileViewMode.List) }
-    var searchQuery by remember { mutableStateOf("") }
+    var searchQuery by remember(section) { mutableStateOf("") }
     var isSearchFocused by remember { mutableStateOf(false) }
     var searchExcludeMode by remember { mutableStateOf(FileSearchExcludeMode.None) }
     val haptic = LocalHapticFeedback.current
@@ -161,18 +159,14 @@ fun FileToolScreen(
     }
 
     val isSearching = searchQuery.isNotBlank()
-    val currentSectionSegments = when (section) {
-        FileToolSection.Directory -> directoryPath
-        FileToolSection.Project -> projectPath
-    }
     // 根目录默认全局搜索，子目录内默认目录内递归搜索（自动决定，无需手动切换）
-    val effectiveSearchScope = if (currentSectionSegments.isEmpty()) {
+    val effectiveSearchScope = if (sectionPath.isEmpty()) {
         FileSearchScope.Global
     } else {
         FileSearchScope.InDirectory
     }
-    val currentHomeSegments = remember(section, currentSectionSegments) {
-        FileToolMockData.toHomeSegments(section, currentSectionSegments)
+    val currentHomeSegments = remember(section, sectionPath) {
+        FileToolMockData.toHomeSegments(section, sectionPath)
     }
     val excludeProjectStorage = section == FileToolSection.Directory && currentHomeSegments.isEmpty()
     val currentEntries = remember(directoryEntries, excludeProjectStorage, sortOrder, typeFilter) {
@@ -252,34 +246,15 @@ fun FileToolScreen(
 
     fun navigateToRoot() {
         resetSearchState()
-        when (section) {
-            FileToolSection.Directory -> if (directoryPath.isNotEmpty()) {
-                onDirectoryPathChange(emptyList())
-            }
-            FileToolSection.Project -> if (projectPath.isNotEmpty()) {
-                onProjectPathChange(emptyList())
-            }
-        }
+        if (sectionPath.isNotEmpty()) onSectionPathChange(emptyList())
     }
 
     fun navigateUp() {
         resetSearchState()
-        when (section) {
-            FileToolSection.Directory -> if (directoryPath.isNotEmpty()) {
-                onDirectoryPathChange(directoryPath.dropLast(1))
-            }
-            FileToolSection.Project -> if (projectPath.isNotEmpty()) {
-                onProjectPathChange(projectPath.dropLast(1))
-            }
-        }
+        if (sectionPath.isNotEmpty()) onSectionPathChange(sectionPath.dropLast(1))
     }
 
-    fun enterDirectory(name: String) {
-        when (section) {
-            FileToolSection.Directory -> onDirectoryPathChange(directoryPath + name)
-            FileToolSection.Project -> onProjectPathChange(projectPath + name)
-        }
-    }
+    fun enterDirectory(name: String) = onSectionPathChange(sectionPath + name)
 
     fun toggleSelectItem(id: String) {
         val next = if (id in selectedIds) selectedIds - id else selectedIds + id
@@ -306,11 +281,11 @@ fun FileToolScreen(
     }
 
     // 返回键逻辑：优先退出选择模式 -> 重置搜索 -> 返回上一级目录
-    BackHandler(enabled = isSelectionMode || isSearching || isSearchFocused || currentSectionSegments.isNotEmpty()) {
+    BackHandler(enabled = isSelectionMode || isSearching || isSearchFocused || sectionPath.isNotEmpty()) {
         when {
             isSelectionMode -> onSelectedIdsChange(emptySet())
             isSearching || isSearchFocused -> resetSearchState()
-            currentSectionSegments.isNotEmpty() -> navigateUp()
+            sectionPath.isNotEmpty() -> navigateUp()
         }
     }
 
@@ -356,11 +331,11 @@ fun FileToolScreen(
         FilePathBar(
             section = section,
             displayPath = displayPath,
-            canNavigateUp = currentSectionSegments.isNotEmpty(),
+            canNavigateUp = sectionPath.isNotEmpty(),
             onClick = {
                 if (isSelectionMode) {
                     onSelectedIdsChange(emptySet())
-                } else if (currentSectionSegments.isNotEmpty()) {
+                } else if (sectionPath.isNotEmpty()) {
                     navigateUp()
                 }
             },
@@ -620,7 +595,7 @@ fun FileToolScreen(
             }
             if (!isSelectionMode) {
                 FileQuickNavIconRow(
-                    inSubDirectory = currentSectionSegments.isNotEmpty(),
+                    inSubDirectory = sectionPath.isNotEmpty(),
                     onReturnRootClick = { navigateToRoot() },
                     onReturnUpClick = { navigateUp() },
                     onCreateClick = { onRequestCreateEntry(isProjectRoot) },
@@ -1488,10 +1463,10 @@ fun FilePathBar(
 ) {
     val shape = remember { RoundedCornerShape(15.dp) }
     val interactionSource = remember { MutableInteractionSource() }
-    val badgeTint = if (section == FileToolSection.Directory) {
-        LeafGreenDarkColors.AccentAmber
-    } else {
-        LeafGreenDarkColors.AccentPurple
+    val badgeTint = when (section) {
+        FileToolSection.Directory -> LeafGreenDarkColors.AccentAmber
+        FileToolSection.Project -> LeafGreenDarkColors.AccentPurple
+        FileToolSection.SystemStorage -> LeafGreenDarkColors.AccentBlue
     }
 
     Row(
@@ -1508,16 +1483,10 @@ fun FilePathBar(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         SquircleIconBadge(tintColor = badgeTint, size = 34.dp, cornerRadius = 10.dp) {
-            if (section == FileToolSection.Directory) {
-                HomeHouseIcon(
-                    color = LeafGreenDarkColors.AccentAmber,
-                    modifier = Modifier.size(19.dp),
-                )
-            } else {
-                ProjectFolderIcon(
-                    color = LeafGreenDarkColors.AccentPurple,
-                    modifier = Modifier.size(20.dp),
-                )
+            when (section) {
+                FileToolSection.Directory -> HomeHouseIcon(badgeTint, Modifier.size(19.dp))
+                FileToolSection.Project -> ProjectFolderIcon(badgeTint, Modifier.size(20.dp))
+                FileToolSection.SystemStorage -> SystemStorageIcon(badgeTint, Modifier.size(19.dp))
             }
         }
 
@@ -2225,14 +2194,6 @@ private fun hasValidFileExtension(rawName: String): Boolean {
     if (dotIndex <= 0 || dotIndex >= trimmed.lastIndex) return false
     val ext = trimmed.substring(dotIndex + 1)
     return ext.isNotEmpty() && ext.none { it.isWhitespace() }
-}
-
-private fun isValidFolderName(rawName: String): Boolean {
-    val trimmed = rawName.trim()
-    return trimmed.isNotEmpty() &&
-        trimmed != "." &&
-        trimmed != ".." &&
-        trimmed.none { it == '/' || it == '\\' || it == '\u0000' }
 }
 
 /**
