@@ -16,8 +16,12 @@ def nodes():
     return tuple(ElementTree.fromstring(xml).iter("node"))
 
 
+def bounds(node):
+    return tuple(map(int, re.findall(r"\d+", node.get("bounds"))))
+
+
 def position(node):
-    left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
+    left, top, right, bottom = bounds(node)
     return (left + right) // 2, (top + bottom) // 2
 
 
@@ -43,16 +47,31 @@ def wait_for(search, description):
     raise AssertionError(f"UI did not show {description}")
 
 
-def tap(label, hold=False):
+def tap(label):
     x, y = map(str, wait_for(lambda node_list: find(node_list, label), label))
-    if hold:
-        adb("shell", "input", "swipe", x, y, x, y, "650")
-    else:
-        adb("shell", "input", "tap", x, y)
+    adb("shell", "input", "tap", x, y)
+
+
+def select_file(label):
+    def locate_or_scroll(node_list):
+        match = find(node_list, label)
+        if match:
+            return match
+        scrollable = [bounds(node) for node in node_list if node.get("scrollable") == "true"]
+        if scrollable:
+            left, top, right, bottom = max(scrollable, key=lambda item: item[3] - item[1])
+            x = str((left + right) // 2)
+            height = bottom - top
+            adb("shell", "input", "swipe", x, str(top + height * 3 // 4),
+                x, str(top + height // 4), "400")
+        return None
+
+    x, y = map(str, wait_for(locate_or_scroll, label))
+    adb("shell", "input", "swipe", x, y, x, y, "650")
 
 
 def check_picker(source, labels):
-    tap(source, hold=True)
+    select_file(source)
     tap("复制")
 
     def ordered(node_list):
